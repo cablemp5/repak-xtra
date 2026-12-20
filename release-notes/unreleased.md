@@ -5,7 +5,9 @@
 - Removed New this week, rim lighting, and the safety section in Settings
 - Updated crash messages to explain the strongest clue and suggest what to try next
 - Grouped crash suspects by reason and added session details, repeat matches, and next steps to each crash report
-- Added a yellow File match badge and a red System badge for graphics and memory crashes
+- Added a yellow File match badge and a blue System badge for graphics and memory crashes
+- Clarified the View log and See next steps buttons on crash notifications
+- Fixed restoring mods when the same folder uses different slashes or capitalization
 - Fixed crash tests getting stuck before any mods changed or losing track of mods after a folder switch
 - Fixed crash tests using the wrong report and mistaking a failed game check for a closed game
 - Fixed incomplete mod restores after a crash test and explained when a mod conflict may be involved

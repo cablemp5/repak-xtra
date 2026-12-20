@@ -62,6 +62,12 @@ function repeatNote(c: SavedCrash, reports: SavedCrash[]) {
   return count > 1 ? `Same ${f.asset_path ? 'file' : 'error'} in ${count} reports` : ''
 }
 
+function matchAction(count: number, path?: string | null) {
+  const asset = /\/Meshes\/(?:SK|SM)_/i.test(path ?? '') ? 'model' : /\/Textures\/T_/i.test(path ?? '') ? 'texture' : 'file'
+  const verb = count === 1 ? 'replaces' : `and ${plural(count - 1, 'other')} replace`
+  return `${verb} the ${asset} named in the crash report`
+}
+
 function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[]; mods: ReportSource['mods'] }) {
   const alert = useAlert()
   const [open, setOpen] = useState(false)
@@ -73,7 +79,9 @@ function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[];
   const [Icon, badge] = match ? [FileSearch, 'File match']
     : f?.oom || f?.faulting_class === 'GPU driver' ? [Monitor, 'System']
     : externalCrash(f) ? [Layers, 'Software'] : [CircleHelp, 'Unknown']
-  const line = summary && summaryLine(summary)
+  const action = match ? matchAction(names.length, f?.asset_path) : ''
+  const operation = match && f?.message?.match(/\bwhile (reading|loading) (?:an? |the )?(mesh|texture)\b/i)
+  const line = [operation && `Rivals crashed while ${operation[1]?.toLowerCase()} a ${operation[2]?.toLowerCase() === 'mesh' ? 'model' : 'texture'}.`, summary && summaryLine(summary)].filter(Boolean).join(' ')
   const source = c.onAt === 'now' ? 'No saved mod list. These matches are enabled now.' : 'Checked installed files against the saved list of enabled mods.'
   const session = [
     f?.seconds_since_start != null && `Played ${duration(f.seconds_since_start)}`,
@@ -101,7 +109,7 @@ function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[];
   const details = fields.flatMap(([key, value]) => value ? [key + ' · ' + value] : [])
   const copy = async () => {
     try {
-      await copyText(scrub([whenText(c.time), title ?? c.type, session, line, step, ...details, names.length && source, stack].filter(Boolean).join('\n')))
+      await copyText(scrub([whenText(c.time), title ?? `${names[0]} ${action}`, session, line, step, ...details, names.length && source, stack].filter(Boolean).join('\n')))
       alert.success('Report copied')
     } catch (e) { alert.error('Could not copy report', String(e)) }
   }
@@ -109,9 +117,9 @@ function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[];
     <li className="rd-row crs-row">
       <button type="button" className="crs-summary" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="clue-tag" data-kind={badge}><Icon size={14} aria-hidden="true" />{badge}</span>
-        <span className="rd-name">{match && names[0] ? <>
-          <ModName name={names[0]} />{names.length > 1 ? ` + ${names.length - 1}` : ''}
-        </> : title === 'Cause unknown' ? 'Game crash' : title}</span>
+        {match && names[0] ? <span className="rd-name crs-match">
+          <ModName name={names[0]} /><span>{action}</span>
+        </span> : <span className="rd-name">{title === 'Cause unknown' ? 'Game crash' : title}</span>}
         <span className="rd-meta crs-time">{whenText(c.time)}</span>
         <ChevronRight size={15} className="su-caret" aria-hidden="true" />
       </button>
@@ -190,6 +198,7 @@ export default function CrashReports() {
 }
 
 if (import.meta.env.DEV) {
+  console.assert(matchAction(1, '/Game/Meshes/SK_A') === 'replaces the model named in the crash report' && matchAction(2).startsWith('and 1 other replace'), 'explain a match without claiming a cause')
   console.assert(duration(754) === '12m 34s' && duration(0) === '0s', 'show session length even for startup crashes')
   const f = { id: 'a', time: 1, asset_path: '/Game/A/Skin' }
   const a = { type: 'Crash', time: 1, facts: f }

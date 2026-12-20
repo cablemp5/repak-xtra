@@ -1,6 +1,6 @@
 // repakxtra: find the crashing mod by launch tests: baseline, halve, confirm, reproduce; each run is saved before any file changes
 import { invoke } from '@tauri-apps/api/core'
-import { type KeepDeps, flipAll, stem } from './keepOne'
+import { type KeepDeps, flipAll, stem as modStem } from './keepOne'
 import { isModLoader, nameKey } from './loadoutStore'
 import { APP_NAME, MOD_LOADERS } from './edition'
 
@@ -16,7 +16,9 @@ type Diagnosis =
 type Decision = Diagnosis | { kind: 'run'; run: Bisect }
 export type Outcome = { kind: 'run'; run: Bisect } | { kind: 'partial'; missing: string[] } | (Diagnosis & { missing?: string[] })
 
-const folderKey = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+const folderKey = (path: string) => path.replace(/\\/g, '/').replace(/^\/\/\?\/UNC\//i, '//').replace(/^\/\/\?\//, '').replace(/\/+$/, '').toLowerCase()
+// Compare saved and scanned files by the same Windows key. Pass the original path to the switch.
+export const testStem = (path: string) => folderKey(modStem(path))
 const inFolder = (root: string, paths: string[]) => Boolean(root) && paths.every(p => folderKey(p).startsWith(folderKey(root) + '/'))
 
 async function completeList(b: Bisect) {
@@ -126,10 +128,10 @@ export const gameRunning = () => invoke<boolean>('check_game_running').then(Bool
 
 /** what changed in the mod list since the start, or null: added or removed mods make the answers mean something else */
 export function drift(now: Mod[], b: Bisect): string | null {
-  const have = new Set(now.map(m => stem(m.path)))
-  const start = new Set(b.start.map(stem))
-  const gone = b.start.filter(p => !have.has(stem(p))).length
-  const added = now.filter(m => m.enabled !== false && !isModLoader(m.path) && !start.has(stem(m.path))).length // a loader is never tested
+  const have = new Set(now.map(m => testStem(m.path)))
+  const start = new Set(b.start.map(testStem))
+  const gone = b.start.filter(p => !have.has(testStem(p))).length
+  const added = now.filter(m => m.enabled !== false && !isModLoader(m.path) && !start.has(testStem(m.path))).length // a loader is never tested
   if (!gone && !added) return null
   return [gone && `${gone} of the tested mods ${gone === 1 ? 'is' : 'are'} gone`, added && `${added} other mod${added === 1 ? ' was' : 's were'} turned on`]
     .filter(Boolean).join(' and ') + '.'
@@ -137,23 +139,23 @@ export function drift(now: Mod[], b: Bisect): string | null {
 
 /** mods with two files in the folder (an on and an off copy of one name): the test refuses them rather than guess */
 export function duplicates(now: Mod[], start: string[]) {
-  const want = new Set(start.map(stem))
+  const want = new Set(start.map(testStem))
   const count = new Map<string, number>()
-  for (const m of now) if (want.has(stem(m.path))) count.set(stem(m.path), (count.get(stem(m.path)) ?? 0) + 1)
-  return [...new Set(now.filter(m => (count.get(stem(m.path)) ?? 0) > 1).map(m => nameKey(m.path)))]
+  for (const m of now) if (want.has(testStem(m.path))) count.set(testStem(m.path), (count.get(testStem(m.path)) ?? 0) + 1)
+  return [...new Set(now.filter(m => (count.get(testStem(m.path)) ?? 0) > 1).map(m => nameKey(m.path)))]
 }
 
 /** Start mods whose on/off state is not what this test (its `off`) needs. */
 const mismatched = (now: Mod[], b: Bisect, off: string[]) => {
-  const offStems = new Set(off.map(stem))
-  const start = new Set(b.start.map(stem))
-  return now.filter(m => start.has(stem(m.path)) && (m.enabled !== false) === offStems.has(stem(m.path))).length
+  const offStems = new Set(off.map(testStem))
+  const start = new Set(b.start.map(testStem))
+  return now.filter(m => start.has(testStem(m.path)) && (m.enabled !== false) === offStems.has(testStem(m.path))).length
 }
 
 /** Is the mod setup on disk the one this test needs? The answer only means something then. Null when it is. */
 export async function verify(b: Bisect) {
   let now: Mod[]
-  try { now = await completeList(b) } catch (e) { return `The mod list could not be read: ${String(e)}` }
+  try { now = await completeList(b) } catch (e) { return `The mod list could not be read: ${e instanceof Error ? e.message : String(e)}` }
   const hand = mismatched(now, b, testOff(b))
   const changed = drift(now, b) ?? (hand ? `${hand === 1 ? '1 mod was' : `${hand} mods were`} switched by hand.` : null)
   return changed && `Your mods changed during this test: ${changed} Stop and restore mods, then start testing again.`
@@ -167,16 +169,17 @@ const serial = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) => (...a: A
   return run
 }
 
-async function planSwitch(b: Bisect, off: string[], strict: boolean) {
-  const want = new Map(b.start.map(p => [stem(p), true]))
-  for (const p of off) want.set(stem(p), false)
+async function planSwitch(b: Bisect, off: string[], mode: 'start' | 'test' | 'restore') {
+  const want = new Map(b.start.map(p => [testStem(p), true]))
+  for (const p of off) want.set(testStem(p), false)
   let now: Mod[]
-  try { now = await completeList(b) } catch (e) { return `The mod list could not be read: ${String(e)}` }
+  try { now = await completeList(b) } catch (e) { return `The mod list could not be read: ${e instanceof Error ? e.message : String(e)}` }
   const twice = duplicates(now, b.start)
   if (twice.length) return `${twice.join(', ')} ${twice.length === 1 ? 'is' : 'are'} in the mods folder twice, once on and once off. Delete the extra copy, then try again.`
-  const changed = strict ? drift(now, b) : null
+  const changed = mode === 'restore' ? null : drift(now, b)
+  if (mode === 'start' && (changed || mismatched(now, b, []))) return 'The enabled mods changed. Close this window and check your Library before starting.'
   if (changed) return `Your mods changed during this test: ${changed} Stop and restore mods, then start testing again.`
-  return now.filter(m => want.has(stem(m.path)) && (m.enabled !== false) !== want.get(stem(m.path)))
+  return now.filter(m => want.has(testStem(m.path)) && (m.enabled !== false) !== want.get(testStem(m.path)))
 }
 
 async function apply(d: KeepDeps, plan: Mod[] | string) {
@@ -196,7 +199,7 @@ export const gameOpen = async (d: KeepDeps) => {
 
 /** Read the entire folder before saving anything. Save before the first switch so a restart can undo it. */
 async function goTo(d: KeepDeps, from: Bisect | null, to: Bisect) {
-  const plan = await planSwitch(to, testOff(to), true)
+  const plan = await planSwitch(to, testOff(to), from ? 'test' : 'start')
   if (typeof plan === 'string') { d.alert.warning('Nothing changed', plan); return null }
   if (!save(to)) { d.alert.warning('Nothing changed', 'The test could not be saved, so no mods were switched.'); return null }
   const refused = await apply(d, plan)
@@ -209,13 +212,17 @@ async function goTo(d: KeepDeps, from: Bisect | null, to: Bisect) {
   return null
 }
 
-/** after a restart: finishes a cut-off switch; changed means files moved, so play before the restart was with other mods */
+// An unfinished test stays saved while the player returns to Settings.
+let paused = false
+export function pauseBisect() { paused = true }
+
 export const resumeBisect = serial(async (d: KeepDeps, b: Bisect): Promise<{ refused?: string; changed: boolean }> => {
+  paused = false
   const saved = readBisect()
   if (!saved || saved.restoring) return { refused: 'This test was already stopped.', changed: false }
   if (!(await verify(b))) return { changed: false }
   if (await gameOpen(d)) return { refused: 'Close the game, then reopen this.', changed: false }
-  const refused = await apply(d, await planSwitch(b, testOff(b), true))
+  const refused = await apply(d, await planSwitch(b, testOff(b), 'test'))
   return { refused: refused ?? undefined, changed: true }
 })
 
@@ -258,7 +265,8 @@ let began = 0   // when that test started (ms); 0 for a run saved without it
 type Listed = { id?: string; time: number }
 /** whether a crash belongs to a test: while one runs, or made before the last one ended, so the toast stays quiet */
 export async function crashOfTest(folder?: string | null) {
-  if (readBisect()) return true
+  const saved = readBisect()
+  if (saved) return !saved.restoring && !paused
   const end = ended, begin = began   // read before the wait: a test ending meanwhile says nothing about this crash
   if (!end) return false
   const id = folder?.split(/[\\/]/).pop()
@@ -268,8 +276,8 @@ export async function crashOfTest(folder?: string | null) {
 }
 
 function missingMods(now: Mod[], start: string[]) {
-  const installed = new Set(now.map(m => stem(m.path)))
-  return start.filter(p => !installed.has(stem(p)))
+  const installed = new Set(now.map(m => testStem(m.path)))
+  return start.filter(p => !installed.has(testStem(p)))
 }
 
 export const restoreBisect = serial((d: KeepDeps, b: Bisect) => restore(d, b))
@@ -280,7 +288,7 @@ async function restore(d: KeepDeps, b: Bisect) {
     return null
   }
   if (await gameOpen(d)) return null
-  const refused = await apply(d, await planSwitch(b, [], false))
+  const refused = await apply(d, await planSwitch(b, [], 'restore'))
   if (refused) { d.alert.warning('Mods not restored yet', refused); return null }
   const now = await completeList(b).catch(() => null)
   if (!now || duplicates(now, b.start).length || mismatched(now, b, [])) {
@@ -299,6 +307,11 @@ async function restore(d: KeepDeps, b: Bisect) {
 
 if (import.meta.env.DEV) {
   console.assert(inFolder('C:/Game/~mods/', ['C:\\Game\\~mods\\sub\\a.pak']) && !inFolder('C:/Game/~mods', ['C:/Game/~mods2/a.pak']), 'saved test folder boundary')
+  const original = 'C:\\Mods\\sub\\A.pak'
+  const saved = firstTest([original])
+  const off = [{ path: 'c:/mods/sub/A.pak_disabled', enabled: false }]
+  console.assert(!drift(off, saved) && !missingMods(off, saved.start).length && mismatched(off, saved, []) === 1, 'a changed Windows path spelling still needs restoring')
+  console.assert(duplicates([...off, { path: original }], saved.start).length === 1, 'one on and off pair across separator styles')
   const mods = Array.from({ length: 30 }, (_, i) => `m${i}.pak`)
   console.assert(missingMods([{ path: 'a.pak' }], ['a.pak', 'b.pak']).join() === 'b.pak', 'report missing mods after restoring the others')
   console.assert(halve(['a', 'b', 'c']).join('|') === 'a,b|c', 'odd counts keep the bigger half on')

@@ -821,11 +821,14 @@ fn watch_mods_folder(window: &Window, game_path: &Path, watcher_state: &WatcherS
 // A complete scan of a different folder cannot tell us which test files are missing.
 fn crash_test_mods(state: &Arc<Mutex<AppState>>, expected: &Path) -> Result<Vec<ModEntry>, String> {
     let root = state.lock().unwrap().game_path.clone();
-    if root != expected {
+    if root != expected && !matches!((root.canonicalize(), expected.canonicalize()), (Ok(a), Ok(b)) if a == b) {
         return Err(format!("Select the original mods folder in Settings > General, then try again: {}", expected.display()));
     }
-    let (mods, _) = walk_mods(state, &root, None, &|_| (), &|| false, true)?;
-    if state.lock().unwrap().game_path != root { return Err("The mods folder changed. Try again.".into()); }
+    // Walk with the saved spelling so every returned path uses the same prefix as the test.
+    let saved = expected.to_path_buf();
+    if !saved.is_dir() { return Err("The original mods folder is unavailable. Check the folder and try again.".into()); }
+    let (mods, _) = walk_mods(state, &saved, None, &|_| (), &|| false, true)?;
+    if !saved.is_dir() || state.lock().unwrap().game_path != root { return Err("The mods folder changed. Try again.".into()); }
     Ok(mods)
 }
 
@@ -4564,6 +4567,25 @@ mod list_mods_tests {
         assert!(matches!(crash_test_mods(&r.state, &r.mods), Err(e) if e.contains("original mods folder")));
         r.state.lock().unwrap().game_path = r.mods.clone();
         assert_eq!(names(&crash_test_mods(&r.state, &r.mods).unwrap()), [HAT]);
+    }
+
+    #[test]
+    fn crash_recovery_requires_a_directory() {
+        let r = Renamed::new();
+        let file = r.mods.join(HAT);
+        r.state.lock().unwrap().game_path = file.clone();
+        assert!(crash_test_mods(&r.state, &file).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn crash_recovery_preserves_saved_paths_across_windows_spellings() {
+        let r = Renamed::new();
+        for picked in [r.mods.to_string_lossy().replace('\\', "/"), r.mods.with_file_name("~MODS").to_string_lossy().into_owned()] {
+            r.state.lock().unwrap().game_path = picked.into();
+            let rows = crash_test_mods(&r.state, &r.mods).unwrap();
+            assert_eq!(rows[0].path.as_os_str(), r.mods.join(HAT).as_os_str());
+        }
     }
 
     #[test]

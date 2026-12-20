@@ -35,12 +35,12 @@ export function openSuspects(payload: CrashPayload) {
   window.dispatchEvent(new CustomEvent(OPEN, { detail: { payload, previous: previousCrashes.has(payload.crash_folder ?? '') } }))
 }
 
-/** short labels so they never break mid-word; See suspects closes the toast so it does not sit over its dialog */
+/** Open the log directly or dismiss the toast to show the next steps. */
 export function withSuspects(details: { label: string; onClick: () => void }, payload: CrashPayload, dismiss?: () => void): ReactNode {
   return (
     <span className="cs-toast-actions">
       <button type="button" className="toast-action-btn is-short is-quiet" onClick={e => { e.stopPropagation(); details.onClick() }}>{details.label}</button>
-      <button type="button" className="toast-action-btn is-short" onClick={e => { e.stopPropagation(); dismiss?.(); openSuspects(payload) }}>What to try</button>
+      <button type="button" className="toast-action-btn is-short" onClick={e => { e.stopPropagation(); dismiss?.(); openSuspects(payload) }}>See next steps</button>
     </span>
   )
 }

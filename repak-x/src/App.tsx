@@ -1647,8 +1647,8 @@ function App() {
 
       // Show persistent error toast for crashes
       const crashId: number = alert.crash(payload.title, await crashSummary(payload), {
-        action: withSuspects({ // repakxtra: See suspects beside Details
-          label: 'Log',
+        action: withSuspects({
+          label: 'View log',
           onClick: () => {
             // Appended, not assigned. Replacing the entries threw away the
             // install and startup history that explains the crash.

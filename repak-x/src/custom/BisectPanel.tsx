@@ -4,9 +4,9 @@ import { invoke } from '@tauri-apps/api/core'
 import { motion } from 'framer-motion'
 import { Check, CircleCheck, CircleHelp, CircleX, Gamepad2, RotateCcw, TriangleAlert, Undo2 } from 'lucide-react'
 import { useDialogFocus } from './dialogFocus'
-import { type Bisect, type Outcome, OPEN_BISECT, answerBisect, estimate, estimateLikely, firstTest, gameOpen, gameRunning, likelyIn, readBisect, restoreBisect, resumeBisect, returnTo, startBisect, suspects, testOff } from './crashBisect'
+import { type Bisect, type Outcome, OPEN_BISECT, answerBisect, estimate, estimateLikely, firstTest, gameOpen, gameRunning, likelyIn, pauseBisect, readBisect, restoreBisect, resumeBisect, returnTo, startBisect, suspects, testOff, testStem as stem } from './crashBisect'
 import { Step } from './FirstRun'
-import { type KeepDeps, stem, turnOffWithUndo } from './keepOne'
+import { type KeepDeps, turnOffWithUndo } from './keepOne'
 import { isModLoader, nameKey } from './loadoutStore'
 import { recentCrashes } from './setupReport'
 import { ModName, plural } from './modName'
@@ -154,6 +154,7 @@ export default function BisectPanel({ deps, mods }: { deps: KeepDeps; mods: Mod[
           </div>
         </>}
         {view.step === 'test' && !view.run.restoring && <Test key={`${view.run.tests}-${view.run.phase}`} run={view.run} resumed={Boolean(view.resumed)} busy={busy} deps={d} loader={loader}
+          pause={() => { pauseBisect(); close() }} clearNote={() => setNote(null)}
           answer={crashed => work(async () => {
             cue('tap')
             const o = await answerBisect(d, view.run, crashed)
@@ -180,8 +181,8 @@ export default function BisectPanel({ deps, mods }: { deps: KeepDeps; mods: Mod[
 }
 
 /** answers open once the game was seen running and then closed (a crash closes it too), or when the player says so */
-function Test({ run, resumed, busy, deps, loader, answer, undo, stop }: {
-  run: Bisect; resumed: boolean; busy: boolean; deps: KeepDeps; loader: boolean; answer: (crashed: boolean) => void; undo: () => void; stop: () => void
+function Test({ run, resumed, busy, deps, loader, answer, undo, pause, clearNote, stop }: {
+  run: Bisect; resumed: boolean; busy: boolean; deps: KeepDeps; loader: boolean; answer: (crashed: boolean) => void; undo: () => void; pause: () => void; clearNote: () => void; stop: () => void
 }) {
   const [running, setRunning] = useState(false)
   const [unknown, setUnknown] = useState(false)
@@ -201,14 +202,14 @@ function Test({ run, resumed, busy, deps, loader, answer, undo, stop }: {
   const [ready, setReady] = useState(!resumed)
   // the resume had to switch files: play from before the restart was with other mods, so only a new launch counts
   const [fixed, setFixed] = useState(false)
-  const [stuck, setStuck] = useState(false)   // the resume could not set the mods: Check again, or Stop and restore mods
+  const [stuck, setStuck] = useState(false)
   const [resumeTry, setResumeTry] = useState(0)
   useEffect(() => {
     if (ready) return
     let live = true
     resumeBisect(deps, run).then(r => {
       if (!live) return
-      if (r.refused) { setStuck(true); deps.alert.warning('Mods not set for this test', r.refused) }
+      if (r.refused) { setStuck(true); deps.alert.warning('Test paused.', r.refused) }
       // files had to switch: a game closed while this waited ran other mods, so only a new launch counts
       else { setStuck(false); setFixed(r.changed); setReady(true); if (r.changed) { setPlayed(false); setLaunched(false); since.current = null; setAttempt(a => a + 1) } }
     })
@@ -275,6 +276,10 @@ function Test({ run, resumed, busy, deps, loader, answer, undo, stop }: {
   const waiting = busy || live || !played || !ready
   return <>
     <div className="modal-body cs-body bs-body">
+      {stuck ? <>
+        <p className="cs-note">Your progress is saved. Some mods may still be off. To resume later, open Settings, then Crash reports and choose Find the crashing mod.</p>
+        <button type="button" className="bs-link" disabled={busy} onClick={() => { clearNote(); setStuck(false); setResumeTry(n => n + 1) }}>Check again</button>
+      </> : <>
       <div className="bs-summary">
         <h3>{resumed && !played && !launched && <span className="bs-resumed">Resuming your saved test. </span>}{what}</h3>
         <p className="bs-counts">{run.start.length - offNow.length} on · {offNow.length} off · {plural(run.candidates.length, 'suspect')} left</p>
@@ -301,7 +306,6 @@ function Test({ run, resumed, busy, deps, loader, answer, undo, stop }: {
         </Step>
       </ol>
       {!unknown && launched && !played && !running && <button type="button" className="bs-link" onClick={() => { setStarting(false); setPlayed(true) }}>The game closed before {APP_NAME} saw it running</button>}
-      {stuck && <button type="button" className="bs-link" onClick={() => { setStuck(false); setResumeTry(n => n + 1) }}>Check again</button>}
       {!unknown && resumed && ready && !fixed && !launched && !played && !running && <button type="button" className="bs-link" onClick={() => setPlayed(true)}>I already played this test before {APP_NAME} closed</button>}
       {offNow.length > 1 && run.phase !== 'confirm' && run.phase !== 'reproduce' && (
         <details className="bs-off">
@@ -309,10 +313,12 @@ function Test({ run, resumed, busy, deps, loader, answer, undo, stop }: {
           <ul className="cs-list">{offNow.map(p => <li key={p}><span className="cs-name"><ModName name={nameKey(p)} /></span></li>)}</ul>
         </details>
       )}
+      </>}
     </div>
     <div className="modal-footer cs-footer">
-      {run.prev && <button type="button" className="lo-text-btn bs-back" disabled={busy || live || !ready} onClick={undo}><Undo2 size={14} aria-hidden="true" />Undo last answer</button>}
-      {played && <button type="button" className="lo-text-btn bs-back" disabled={busy || live || !ready} onClick={() => { cue('navigate'); setPlayed(false); setLaunched(false); setStarting(false); since.current = null; clearTimeout(unseen.current); setAttempt(a => a + 1) }}><CircleHelp size={14} aria-hidden="true" />Test again</button>}
+      {stuck && <button type="button" className="lo-text-btn bs-back" disabled={busy} onClick={pause}>Close for now</button>}
+      {!stuck && run.prev && <button type="button" className="lo-text-btn bs-back" disabled={busy || live || !ready} onClick={undo}><Undo2 size={14} aria-hidden="true" />Undo last answer</button>}
+      {!stuck && played && <button type="button" className="lo-text-btn bs-back" disabled={busy || live || !ready} onClick={() => { cue('navigate'); setPlayed(false); setLaunched(false); setStarting(false); since.current = null; clearTimeout(unseen.current); setAttempt(a => a + 1) }}><CircleHelp size={14} aria-hidden="true" />Test again</button>}
       {/* the way back, always in the same place */}
       <button type="button" className="lo-text-btn bs-stop" disabled={busy || live || (!ready && !stuck)} onClick={stop}
         title="Ends the test and turns every mod back on or off exactly as before it started"><RotateCcw size={14} aria-hidden="true" />Stop and restore mods</button>

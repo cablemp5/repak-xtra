@@ -2445,9 +2445,11 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .crs-summary .su-caret { transition: transform 150ms ease; }
 .crs-summary[aria-expanded="true"] .su-caret { transform: rotate(90deg); }
 .crs-summary .rd-name { font-size: var(--fs-group); font-weight: 600; }
+.crs-match { display: flex; align-items: baseline; gap: 4px; white-space: normal; }
+.crs-match .mn { flex: none; max-width: 40%; }
 .clue-tag { --clue: #f5a524; display: inline-flex; gap: 4px; align-items: center; padding: 4px 8px; border-radius: 6px; color: color-mix(in srgb, var(--clue) 82%, var(--text-primary)); background: color-mix(in srgb, var(--clue) 10%, transparent); font-size: var(--fs-small); font-weight: 600; }
 .clue-tag[data-kind="File match"] { --clue: #f4cd4b; }
-.clue-tag[data-kind="System"] { --clue: #ff7279; }
+.clue-tag[data-kind="System"] { --clue: #346bf1; color: color-mix(in srgb, var(--clue) 66%, var(--text-primary)); }
 .clue-tag[data-kind="Unknown"] { --clue: var(--text-secondary); }
 .clue-tag[data-kind="Software"] { --clue: #ec8bbf; }
 [data-theme="light"] .clue-tag { color: color-mix(in srgb, var(--clue) 40%, black); }
@@ -2598,7 +2600,7 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 [data-theme="light"] .toast-action-btn.is-quiet { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18); }
 [data-theme="light"] .toast-action-btn.is-quiet:hover { background: rgba(0, 0, 0, 0.06); }
 /* the toast widens for its two buttons, and a long asset path breaks and stops at three lines */
-.toast-container:has(.cs-toast-actions) { width: 560px; max-width: calc(100vw - 32px); }
+.toast-container:has(.cs-toast-actions) { width: 560px !important; max-width: calc(100vw - 32px); }
 .toast-item:has(.cs-toast-actions) { align-items: center !important; }
 .toast-item:has(.cs-toast-actions) .toast-content { flex: 1; min-width: 0; }
 .toast-item:has(.cs-toast-actions) .toast-description { overflow-wrap: anywhere; }
