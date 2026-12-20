@@ -12,6 +12,8 @@
 - Fixed animated previews whose colors drifted from the still
 - Fixed mods made before the latest game patch waiting on a mappings check, since that patch moved no material layout
 - Fixed files the app replaces being left half written when a save failed or the game had the file open
+- Sped up batch updates and reduced peak memory use in Mod Updater
+- Fixed Mod Updater clearing temporary files while an update was still stopping
 - Loadout cards with mods that are not installed now show an amber tint and the "not installed" count above the name, and partly on cards get a grey tint
 - Added separate uninstall options for saved data and managed game files, keeping shared data while another copy remains
 - Added separate Dash and Dash reset sounds for Black Panther under Heroes in the Sound Editor
