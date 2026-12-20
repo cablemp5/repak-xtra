@@ -30,7 +30,8 @@
   },
   {
    "id": "black-panther",
-   "name": "Black Panther"
+   "name": "Black Panther",
+   "heroId": "1026"
   },
   {
    "id": "ult-team",

@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open as pick } from '@tauri-apps/plugin-dialog'
-import { AudioLines, Check, ChevronDown, Download, FileAudio, FolderOpen, Lock, Play, Search, Square, Undo2, Volume2, X } from 'lucide-react'
+import { Check, ChevronDown, Download, FileAudio, FolderOpen, Lock, Play, Search, Square, Undo2, Volume2, X } from 'lucide-react'
 import { getHeroImageById, useHeroImages } from '../utils/heroImages'
 import data from '../data/sound_slots.json'
 import { oldNames } from './heroAliases'
@@ -24,21 +24,45 @@ const SHOW_ADD_FOLDER = false // a folder still fills slots by name when dropped
 
 type Slot = { id: string; group: string; name: string }
 type State = { names: Record<string, string>; can_play_original: boolean }
-const GROUPS = data.groups as { id: string; name: string }[]
+type Reverted = { slot: Slot; name: string; wav: Blob }
+const GROUPS = data.groups
 const SLOTS = data.slots as Slot[]
+const groupOf = (s: Slot) => GROUPS.find(g => g.id === s.group)
+const heroOf = (s: Slot) => groupOf(s)?.heroId ?? /^ult-(\d+)-/.exec(s.id)?.[1]
 /** Names groups had before: files named after those still find their slots. */
 const OLD_GROUPS: Record<string, string[]> = {
   'ult-team': ['Ult lines: your team', 'Ally ult voice lines', 'Ally Ultimate'],
   'ult-enemy': ['Ult lines: enemies', 'Enemy ult voice lines'],
 }
-/** The rail's two sections: the game's own sounds, then each hero's ult lines. */
 const RAIL = [
-  { label: 'Gameplay', groups: GROUPS.filter(g => !g.id.startsWith('ult-')) },
+  { label: 'Gameplay', groups: GROUPS.filter(g => !g.heroId && !g.id.startsWith('ult-')) },
+  { label: 'Heroes', groups: GROUPS.filter(g => g.heroId) },
   { label: 'Voice Lines', groups: GROUPS.filter(g => g.id.startsWith('ult-')) },
 ]
+const words = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+function matchesSound(s: Slot, q: string, saved?: string) {
+  const group = groupOf(s)?.name ?? ''
+  return [s.name, ...oldNames(s.name)].some(n => (' ' + words(`${group} ${n}`)).includes(' ' + q))
+    || Boolean(saved && words(saved).includes(q))
+}
 const MAX_SECONDS = 30
 const AUDIO = ['wav', 'mp3', 'ogg', 'flac', 'm4a']
 const EMPTY_STATE: State = { names: {}, can_play_original: false }
+/** Keep the saved WAV, not its source path. An upload may have moved and a preset may include random noise. */
+export async function revertSounds(slots: Slot[]) {
+  const { names } = await invoke<State>('sounds_state')
+  const removed: Reverted[] = [], failed: string[] = []
+  for (const slot of slots) {
+    const name = names[slot.id]
+    if (!name) continue
+    try {
+      const wav = new Blob([await invoke<ArrayBuffer>('sounds_get', { slot: slot.id })])
+      await invoke('sounds_clear', { slot: slot.id })
+      removed.push({ slot, name, wav })
+    } catch (e) { failed.push(`${slot.name}: ${String(e)}`) }
+  }
+  return { removed, failed }
+}
 const PREVIEW_KIT_HELP = 'The sound decoder is missing. Reinstall the app or install the optional kit in Setup.'
 
 const norm = (s: string) => s.toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9]/g, '')
@@ -55,6 +79,11 @@ const slotFor = (path: string) => {
 }
 
 if (import.meta.env?.DEV) {
+  const heroes = RAIL.find(section => section.label === 'Heroes')!.groups
+  const dash = slotFor('Black Panther Dash.wav')!
+  console.assert(heroes[0]?.id === dash.group && heroOf(dash) === '1026' && RAIL.filter(section => section.groups.some(g => g.id === dash.group)).length === 1, 'Black Panther appears once, in Heroes, with the right portrait')
+  console.assert(matchesSound(dash, 'black panther dash') && matchesSound(dash, words('chime.wav'), 'Double_Chime.wav') && !matchesSound(dash, 'chime'), 'search includes the group, slot and saved file')
+  console.assert(!matchesSound(SLOTS.find(s => s.id === 'overtime')!, 'over time'), 'overtime and over time are different sounds')
   const friendly = GROUPS.find(g => g.id === 'ult-team')?.name
   const id = (name: string) => slotFor(`C:\\x\\${friendly} ${name}.wav`)?.id
   console.assert(id('Hulk') === 'ult-1011-hero-hulk-team' && id('Bruce Banner') === 'ult-1011-banner-team', "a hero's form keeps its own slot")
@@ -101,7 +130,7 @@ export function nextPlay(now: Playing | null, e: { t: 'click' | 'started'; key: 
   if (e.t === 'started') return now?.key === e.key ? { key: e.key, started: true } : now
   return now?.key === e.key ? null : { key: e.key, started: false }
 }
-/** What a slot's icon shows: its picture (Play on hover), then Stop from the click on (`load` is the time before the audio starts, drawn as Stop too). Pure. */
+/** Show Stop from the click, including while the clip loads. */
 export const iconPhase = (now: Playing | null, key: string): 'rest' | 'load' | 'stop' => now?.key !== key ? 'rest' : now.started ? 'stop' : 'load'
 if (import.meta.env?.DEV) {
   const a = 'head-hit:yours', b = 'head-hit:game'
@@ -114,6 +143,18 @@ if (import.meta.env?.DEV) {
   console.assert(iconPhase(other, b) === 'load' && iconPhase(other, a) === 'rest', 'another slot takes over')
   console.assert(nextPlay(other, { t: 'started', key: a }) === other, 'a replaced play starting late changes nothing')
   console.assert(nextPlay(on, { t: 'ended' }) === null, 'back to rest when it ends')
+}
+
+function Listen({ label, title, phase, yours, disabled, onClick }: {
+  label: string; title: string; phase: ReturnType<typeof iconPhase>; yours?: boolean; disabled: boolean; onClick: () => void
+}) {
+  const action = `${phase === 'rest' ? 'Play' : 'Stop'} ${title}`
+  return <button type="button" className={`snd-listen t-icon-swap${yours ? ' is-yours' : ''}`} data-state={phase === 'rest' ? 'a' : 'b'}
+    onClick={onClick} disabled={disabled} aria-busy={phase === 'load'} aria-label={action} title={action}>
+    {/* transitions.dev: Icon swap. Play becomes Stop from the click on */}
+    <span className="snd-listen-glyph"><Play size={12} className="t-icon" data-icon="a" aria-hidden /><Square size={10} className="t-icon" data-icon="b" aria-hidden /></span>
+    <span className={`snd-listen-text${phase === 'load' ? ' t-shimmer' : ''}`}>{label}</span>
+  </button>
 }
 
 /** where a menu of height h goes beside its button: below, else above, else the larger room, cut to fit */
@@ -256,7 +297,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
   useHeroImages()
   const shown = useView() === 'sounds'
   const [group, setGroup] = useState(GROUPS[0].id)
-  const [query, setQuery] = useState('') // Search sounds: slots of every group whose name (or group) matches
+  const [query, setQuery] = useState('')
   const [soundState, setSt] = useState<State | null>(null)
   const st = soundState ?? EMPTY_STATE
   const previewKitMissing = soundState?.can_play_original === false
@@ -269,6 +310,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
   playingNow.current = playing
   const [making, setMaking] = useState<string | null>(null)
   const audio = useRef<{ el: HTMLAudioElement; url: string } | null>(null)
+  const progress = useRef<HTMLSpanElement>(null)
   const newest = useRef<Record<string, number>>({}) // per slot, the latest drop or pick that reached it: an earlier one never lands over it
   const dropSeq = useRef(0) // numbers each drop or pick when it happens (a folder's files share their drop's number)
   const [batches, setBatches] = useState(0) // folders or file sets being read: Install waits for all of them
@@ -444,16 +486,45 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
     if (typeof path === 'string' && !clearingRef.current) await fillByName([path])
   }
   const [unsetting, setUnsetting] = useState<Record<string, number>>({}) // slot -> clears not yet saved and read back: no play until then, it would read the old sound
+  const restore = async (removed: Reverted[], cut: number) => {
+    setBatches(n => n + 1)
+    try {
+      const { names } = await inOrder(() => invoke<State>('sounds_state'))
+      for (const { slot, name, wav } of removed) {
+        if (names[slot.id] || newest.current[slot.id] !== cut) continue
+        await put(slot, name, async () => ({ wav: new Uint8Array(await wav.arrayBuffer()), cut: false }), cut)
+      }
+    } catch (e) { alert.warning('Could not restore sounds', String(e)) }
+    finally { setBatches(n => n - 1) }
+  }
+  const revert = async (slots: Slot[], cut: number) => {
+    try {
+      const { removed, failed } = await inOrder(() => revertSounds(slots))
+      if (failed.length) { cue('warning'); alert.warning(failed.length === 1 ? 'One sound was not cleared' : `${failed.length} sounds were not cleared`, failed.join(', ')) }
+      const [first] = removed
+      if (!first) return
+      const title = removed.length === 1 ? `${first.slot.name} reverted` : `${removed.length} sounds reverted`
+      const id = alert.info(title, undefined, { duration: 10000, action: { label: 'Undo', onClick: () => {
+        if (clearingRef.current || pending.current) {
+          alert.info(clearingRef.current ? 'Wait for Clear all to finish, then try Undo again.' : 'Wait for Install to finish, then try Undo again.')
+          return
+        }
+        alert.dismissAlert(id)
+        void restore(removed, cut)
+      } } })
+    } catch (e) { alert.warning('Could not revert sounds', String(e)) }
+  }
   const clear = async (slot: Slot) => {
     if (clearingRef.current) return
-    newest.current[slot.id] = ++dropSeq.current // a folder import still running never fills it again
+    const cut = ++dropSeq.current
+    newest.current[slot.id] = cut // a folder import still running never fills it again
     if (playing?.key.startsWith(`${slot.id}:`)) stop()
     setUnsetting(u => ({ ...u, [slot.id]: (u[slot.id] ?? 0) + 1 }))
     // the slot clears at once; a read already asked for is dropped so it cannot bring the name back, and the read after a failure does
     ++asked.current
     setSt(v => v && { ...v, names: Object.fromEntries(Object.entries(v.names).filter(([id]) => id !== slot.id)) })
     try {
-      await inOrder(() => invoke('sounds_clear', { slot: slot.id })).catch(e => alert.warning(slot.name, String(e)))
+      await revert([slot], cut)
       void refresh()
       await readBack() // a newer read still pending writes the state, not this one: the slot stays held until it lands
     } finally {
@@ -476,9 +547,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
     stop()
     setClearing(true)
     try {
-      const failed: string[] = []
-      await inOrder(async () => { for (const s of SLOTS) await invoke('sounds_clear', { slot: s.id }).catch(e => { failed.push(`${s.name}: ${String(e)}`) }) })
-      if (failed.length) { cue('warning'); alert.warning(failed.length === 1 ? 'One sound was not cleared' : `${failed.length} sounds were not cleared`, failed.join(', ')) }
+      await revert(SLOTS, cut)
       await refresh()
     } finally {
       clearingRef.current = false
@@ -501,7 +570,14 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
       audio.current = { el, url }
       el.onended = () => { if (audio.current?.el === el) stop() }
       await el.play() // resolves once the audio starts: the loader gives way to Stop
-      if (token === playToken.current) setPlaying(p => (playingNow.current = nextPlay(p, { t: 'started', key })))
+      if (token !== playToken.current) return
+      setPlaying(p => (playingNow.current = nextPlay(p, { t: 'started', key })))
+      const tick = () => {
+        if (audio.current?.el !== el || el.ended) return
+        if (progress.current && el.duration) progress.current.style.transform = `scaleX(${el.currentTime / el.duration})`
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
     } catch (e) {
       if (token !== playToken.current) return
       stop() // its audio and blob URL go too, not just the loader
@@ -554,10 +630,8 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
       setMaking(null)
     }
   }
-  const words = (t: string) => ` ${t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} ` // spaces kept: "overtime" is not "over time"
-  const q = words(query).trim()
-  const groupOf = (s: Slot) => GROUPS.find(g => g.id === s.group)?.name ?? ''
-  const inGroup = q ? SLOTS.filter(s => [s.name, ...oldNames(s.name)].some(n => words(`${groupOf(s)} ${n}`).includes(` ${q}`))) : SLOTS.filter(s => s.group === group)
+  const q = words(query)
+  const inGroup = SLOTS.filter(s => q ? matchesSound(s, q, st.names[s.id]) : s.group === group)
 
   return (
     <section className="lo-screen snd-screen" hidden={!shown} aria-label="Sound Editor">
@@ -565,7 +639,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
       <header className="lo-screen-head snd-toolbar">
         <label className="lp-search lo-search">
           <Search size={14} aria-hidden="true" />
-          <input value={query} placeholder="Search sounds" aria-label="Search sounds in every group"
+          <input value={query} placeholder="Search sounds" aria-label="Search sounds and filenames in every group"
             aria-describedby={previewKitMissing ? previewKitHelpId : undefined} onChange={e => setQuery(e.target.value)}
             onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') setQuery('') }} />
           {query && <button type="button" className="lo-icon" aria-label="Clear search" title="Clear search" onClick={() => setQuery('')}><X size={13} /></button>}
@@ -619,14 +693,11 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
           {!inGroup.length && <li className="snd-none">No sound matches “{query.trim()}”. Try a group name, like Announcer.</li>}
           {inGroup.map(s => {
             const name = st.names[s.id]
-            const portrait = getHeroImageById(/^ult-(\d+)-/.exec(s.id)?.[1])
+            const portrait = getHeroImageById(heroOf(s))
             const kind = name ? 'yours' : 'game'
             const phase = iconPhase(playing, `${s.id}:${kind}`)
             const gamePhase = name ? iconPhase(playing, `${s.id}:game`) : 'rest'
-            const isGamePlaying = gamePhase !== 'rest'
-            const slotLabel = s.group === 'ult-team' || s.group === 'ult-enemy' ? `${s.name}, ${groupOf(s)}` : s.name
-            const what = name ?? 'In-game sound'
-            const previewLabel = `${phase === 'rest' ? 'Play' : 'Stop'} ${slotLabel}: ${name ?? 'in-game sound'}`
+            const slotLabel = s.group.startsWith('ult-') ? `${s.name}, ${groupOf(s)?.name}` : s.name
             const needsKit = !name && previewKitMissing // not before the first read: the link would flash on every row
             const busy = reading[s.id]?.name
             const held = Boolean(busy) || Boolean(unsetting[s.id]) // reading a file, or clearing: nothing to play yet
@@ -637,25 +708,18 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
                   {portrait ? <img src={portrait} alt="" /> : <Volume2 size={16} aria-hidden />}
                 </span>
                 <span className="snd-text">
-                  <span className="snd-name">{s.name}{q && <span className="snd-in"> · {groupOf(s)}</span>}</span>
+                  <span className="snd-name">{s.name}{q && <span className="snd-in"> · {groupOf(s)?.name}</span>}</span>
                   {busy ? <span className="snd-hint"><span className="t-shimmer">Reading {busy}</span></span>
                     : needsKit ? <span className="snd-hint snd-kit-line">In-game sound<button type="button" className="snd-kit-link" onClick={openPreviewSetup} title={PREVIEW_KIT_HELP}>Preview setup</button></span>
-                    // transitions.dev: Icon swap. Play becomes Stop from the click on
-                    : <button type="button" className={`snd-listen t-icon-swap${name ? ' is-yours' : ''}`} data-state={phase === 'rest' ? 'a' : 'b'} onClick={() => void play(s, kind)}
-                      disabled={held || clearing} aria-busy={phase === 'load'} aria-label={previewLabel} title={previewLabel}>
-                      <span className="snd-listen-glyph"><Play size={12} className="t-icon" data-icon="a" aria-hidden /><Square size={10} className="t-icon" data-icon="b" aria-hidden /></span>
-                      <span className={`snd-listen-text${phase === 'load' ? ' t-shimmer' : ''}`}>{what}</span>
-                    </button>}
+                    : <span className="snd-audition">
+                      <Listen label={name ?? 'In-game sound'} title={`${slotLabel}: ${name ?? 'in-game sound'}`} phase={phase} yours={Boolean(name)} disabled={held || clearing} onClick={() => void play(s, kind)} />
+                      {name && (previewKitMissing
+                        ? <button type="button" className="snd-kit-link" onClick={openPreviewSetup} title={PREVIEW_KIT_HELP}>Preview setup</button>
+                        : <Listen label="Original" title={`the in-game sound for ${slotLabel}`} phase={gamePhase} disabled={held || clearing} onClick={() => void play(s, 'game')} />)}
+                    </span>}
                 </span>
                 <span className="snd-tools">
-                  {name && <>
-                    <button type="button" className="lo-icon snd-game t-icon-swap" data-state={isGamePlaying ? 'b' : 'a'} disabled={!st.can_play_original || held || clearing} onClick={() => void play(s, 'game')}
-                      title={st.can_play_original ? (isGamePlaying ? 'Stop' : 'Play the in-game sound') : PREVIEW_KIT_HELP}
-                      aria-label={`Play the in-game sound for ${slotLabel}`} aria-pressed={isGamePlaying}>
-                      <AudioLines size={14} className="t-icon" data-icon="a" aria-hidden /><Square size={11} className="t-icon" data-icon="b" aria-hidden />
-                    </button>
-                    <button type="button" className="lo-icon snd-revert" disabled={Boolean(busy) || clearing || Boolean(making)} onClick={() => void clear(s)} title="Use the in-game sound again" aria-label={`Revert ${slotLabel} to the in-game sound`}><Undo2 size={14} aria-hidden /></button>
-                  </>}
+                  {name && <button type="button" className="snd-revert" disabled={held || clearing || Boolean(making)} onClick={() => void clear(s)} title="Use the in-game sound again" aria-label={`Revert ${slotLabel} to the in-game sound`}><Undo2 size={14} aria-hidden />Revert</button>}
                   <span className="snd-pick" role="group" aria-label={`Choose a sound for ${slotLabel}`}>
                     <button type="button" className="snd-pick-btn" aria-label={`Built in for ${slotLabel}`} aria-haspopup="menu" aria-expanded={menuFor?.slot.id === s.id} disabled={Boolean(busy) || clearing}
                       onClick={e => { const anchor = e.currentTarget; setMenuFor(m => m?.slot.id === s.id ? null : { slot: s, anchor }) }} title="Pick one of the app's own sounds">
@@ -665,6 +729,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
                       title="Upload an audio file, or drop one on the row"><FileAudio size={14} aria-hidden="true" />Upload</button>
                   </span>
                 </span>
+                {(phase === 'stop' || gamePhase === 'stop') && <span ref={progress} className="snd-progress" aria-hidden />}
               </li>
             )
           })}
