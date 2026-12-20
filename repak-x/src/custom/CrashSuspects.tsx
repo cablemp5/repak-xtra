@@ -95,9 +95,6 @@ export const flaggedMods = (on: Mod[]) => on.flatMap(m => {
   return v && keptVerdict(v) && !v.reason.startsWith(ENCRYPTED) && (v.kind === 'vfx' || v.kind === 'risky') ? [{ path: m.path, why: shortWhy(verdictLabel(v.kind), v.reason), full: v.reason }] : []
 })
 
-/** The report names the hero: by id, or by the crashed file's folder (xtra_crash.rs hero_skin: any characters/NNNN) */
-export const heroNamed = (p: CrashPayload) => Boolean(p.character_id) || /(^|\/)characters\/\d{4}\//i.test(p.asset_path ?? '')
-
 /** The mod's file was written after the crash (seconds): a new copy, not the one the game had. */
 export const replacedAfter = (m: Mod, crashTime?: number) => Boolean(crashTime && m.modified_date && m.modified_date > crashTime)
 
@@ -111,8 +108,9 @@ function guidance(suspects: Suspect[] | null, place: ReturnType<typeof crashPlac
     : !suspects.length ? 'No matching mods found. Try testing in groups.'
     : !suspects.some(s => s.mod.enabled) ? 'Matching mods are already off. Launch Rivals again.'
     : suspects.some(s => s.tier === 'asset' && s.mod.enabled && !replacedAfter(s.mod, time)) ? 'Turn off mods that replace the file, then retry.'
-    : suspects.every(s => !s.mod.enabled || replacedAfter(s.mod, time)) || suspects.some(s => s.tier === 'asset' && s.mod.enabled)
+    : suspects.every(s => !s.mod.enabled || replacedAfter(s.mod, time))
       ? 'The matching files have changed since the crash. Try launching again.'
+    : suspects.some(s => s.tier === 'asset' && s.mod.enabled) ? 'The file match changed. Try the other matches one at a time.'
     : suspects.some(s => s.tier === 'asset') ? 'File matches are already off. Try the others one at a time.'
     : suspects.every(s => s.tier === 'hero') ? 'Only the hero matches. Test one mod at a time.'
     : 'Turn off one possible match at a time, then retry.'
@@ -172,7 +170,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
       setFailed(found.failed)
       setSuspects(s)
       // a crash outside the game's code pre-checks only mods holding the crashed file, skipping any turned off or replaced since
-      setPicked(new Set(picks(s, heroNamed(crash.payload), place?.notMods).filter(x => x.mod.enabled && !replacedAfter(x.mod, time)).map(x => x.mod.path)))
+      setPicked(new Set(picks(s, place?.notMods).filter(x => x.mod.enabled && !replacedAfter(x.mod, time)).map(x => x.mod.path)))
     })()
     return () => { live = false }
   }, [crash])   // once per opening: the list does not reshuffle while it is open
@@ -229,6 +227,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
           </>}
         </div>
         <div className="modal-footer cs-footer">
+          {suspects && canTurnOff && <button type="button" className="lo-text-btn cs-test" onClick={testGroups}>Test in groups</button>}
           <button type="button" className="lo-text-btn" onClick={close}>{canTurnOff ? 'Cancel' : 'Close'}</button>
           {suspects !== null && !canTurnOff && (
             <button type="button" className="btn-primary" onClick={testGroups}>Find the crashing mod</button>
@@ -266,6 +265,7 @@ if (import.meta.env.DEV) {
   console.assert(guidance([off, { ...asset, tier: 'hero' }], null, false).includes('already off'), 'never ask to disable an inactive file match')
   console.assert(guidance([asset], crashPlace({ faulting_class: 'Windows' }), false).includes('replace the file'), 'a Windows frame does not outweigh a file match')
   console.assert(guidance([off, { ...asset, tier: 'skin', mod: { path: 'b', enabled: true, modified_date: 2 } }], null, false, 1).includes('changed since the crash'), 'do not suggest testing a different copy')
+  console.assert(guidance([{ ...asset, mod: { ...asset.mod, modified_date: 2 } }, { ...asset, tier: 'skin' }], null, false, 1).includes('other'), 'an unchanged skin match remains available if the exact file was replaced')
   console.assert(guidance([asset], crashPlace({ oom: true }), false).includes('memory'), 'memory guidance takes priority')
   const s = heroSuspects(on, details, heroes, '1026')
   console.assert(s.map(x => x.mod.path).join() === 'a.pak,b.pak' && s[0].reason === 'Black Panther', 'hero suspects: own id and multi-hero files', s)
@@ -279,7 +279,5 @@ if (import.meta.env.DEV) {
   // the backend's own wording (xtra_mesh.rs, xtra_broken.rs, xtra_layout.rs), not paraphrases
   console.assert(shortWhy('X', "A game update rebuilt the skeleton this mod's mesh is bound to, and the mesh has bones it no longer has (root_b). The game can crash loading it. Turn it off until its author updates it.") === "X. A game update rebuilt the skeleton this mod's mesh is bound to" && shortWhy('X', "Its Niagara effects are in the layout of an older game build, whatever the file's date says (an earlier update made with old game mappings, or an old mod installed again). The game can crash on them. The Mod Updater rebuilds them on the new game files.") === "X. Its Niagara effects are in the layout of an older game build" && shortWhy('X', "A game update changed how animations are stored, and its 2 animations are still in the old form, so the emote does not play and the game can crash. The Mod Updater rewrites them in the new layout.") === "X. A game update changed how animations are stored" && shortWhy('X', "Made for an older game version: 2 of its files use a game class the game no longer has. The game can crash when it loads them. A newer version from its author fixes it.") === "X. Made for an older game version" && shortWhy('X', "The game's BP_X has 1 object, 1 variable, and 1 function this copy lacks (A, B, C).") === "X. The game's BP_X has 1 object, 1 variable, and 1 function this copy lacks" && shortWhy('X', '(odd)') === 'X', 'evidence openings of the real reasons, a list stays whole')
   console.assert(shortWhy('X', '2 objects in its WBP_Battle_Kill_1026_V3 are saved in an older layout than the game reads (A, B).') === 'X. 2 objects in its WBP_Battle_Kill_1026_V3 are saved in an older layout than the game reads', 'a layout-only reason, an opening over 80 characters kept whole for the ellipsis')
-  console.assert(!heroNamed({ asset_path: '/Game/Marvel/Characters/1033' }), 'a path ending at the hero folder is not one (xtra_heroes.rs)')
-  console.assert(heroNamed({ asset_path: '/Game/Marvel/characters/1033/1033001/Meshes/SK' }) && !heroNamed({ asset_path: '/Game/Marvel/UI/T_Icon' }) && heroNamed({ character_id: '1026' }), "the crashed file's folder names the hero")
   console.assert(replacedAfter({ path: 'a', modified_date: 200 }, 100) && !replacedAfter({ path: 'a', modified_date: 50 }, 100) && !replacedAfter({ path: 'a' }, 100), 'a file written after the crash')
 }

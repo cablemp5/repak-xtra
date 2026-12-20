@@ -67,12 +67,12 @@ function crashPlaceText(c: CrashFacts | null | undefined): { text: string; top: 
 
 /** More changed mods than this, such as a loadout switch, are listed but not pre-checked: a batch is no one suspect. */
 const MAX_CHANGED_PICKS = 3
-/** rows checked on open: no big batches of changes, no hero-only matches from the game log, and only crashed-file mods when notMods */
-export function picks<T extends { tier: Tier }>(rows: T[], heroNamed: boolean, notMods = false): T[] {
+/** rows checked on open: no big batches of changes, no hero-only matches, and only crashed-file mods when notMods */
+export function picks<T extends { tier: Tier }>(rows: T[], notMods = false): T[] {
   if (notMods) return rows.filter(r => r.tier === 'asset')
   const top = prechecked(rows)
   const tier = top[0]?.tier
-  return (tier === 'changed' && top.length > MAX_CHANGED_PICKS) || (tier === 'hero' && !heroNamed) ? [] : top
+  return (tier === 'changed' && top.length > MAX_CHANGED_PICKS) || tier === 'hero' ? [] : top
 }
 
 /** The setup report's lines for the newest crash. `tiers` undefined: the check failed. */
@@ -126,9 +126,9 @@ if (import.meta.env.DEV) {
   console.assert(prechecked([{ tier: 'hero', n: 1 }, { tier: 'changed', n: 2 }, { tier: 'flagged', n: 3 }]).map(r => r.n).join() === '3', 'flagged rows before changed and hero rows')
   const m = (path: string, tier: Tier) => ({ mod: { path }, tier })
   const c = (n: number, tier: Tier) => Array.from({ length: n }, (_, i) => m(`${tier}${i}`, tier))
-  console.assert(picks(c(3, 'changed'), true).length === 3 && picks(c(4, 'changed'), true).length === 0, 'a few changed mods are checked, a batch is not')
-  console.assert(picks(c(2, 'hero'), false).length === 0 && picks(c(2, 'hero'), true).length === 2, "the log's hero alone checks nothing")
-  console.assert(picks([...c(1, 'asset'), ...c(2, 'flagged')], true, true).map(r => r.tier).join() === 'asset' && picks(c(2, 'flagged'), true, true).length === 0, 'outside the game only the crashed file holder')
+  console.assert(picks(c(3, 'changed')).length === 3 && picks(c(4, 'changed')).length === 0, 'a few changed mods are checked, a batch is not')
+  console.assert(picks(c(2, 'hero')).length === 0, 'hero alone checks nothing')
+  console.assert(picks([...c(1, 'asset'), ...c(2, 'flagged')], true).map(r => r.tier).join() === 'asset' && picks(c(2, 'flagged'), true).length === 0, 'outside the game only the crashed file holder')
   console.assert(!crashPlace({ faulting_class: 'Windows', faulting_module: 'VCRUNTIME140' })!.notMods, 'a Windows frame keeps the pre-checks')
   console.assert(best([m('a', 'hero'), m('b', 'changed'), m('a', 'flagged')]).map(r => `${r.mod.path}:${r.tier}`).join() === 'a:flagged,b:changed', 'each mod once, at its closest tier')
   const inStack = crashPlace({ faulting_class: 'game', stack: ['Marvel-Win64-Shipping + 1 (game)', 'gameoverlayrenderer64 + 2 (third-party)'], third_party: ['GameOverlayRenderer64.dll'] })

@@ -2439,18 +2439,18 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .rd-empty-btn { align-self: flex-start; margin-top: 4px; }
 /* Settings > Crash reports (custom/CrashReports.tsx): its folder button on the title's row, rows as Recently deleted */
 .crs-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-.crs-row { display: block; padding: 14px 16px; overflow-wrap: anywhere; }
+.crs-row { display: block; padding: 12px 16px; overflow-wrap: anywhere; }
 .crs-summary { display: grid; grid-template-columns: auto 1fr auto; align-items: center; width: 100%; gap: 8px; padding: 0; border: 0; background: none; text-align: left; color: var(--text-secondary); cursor: pointer; font: inherit; }
 .crs-summary:hover { color: var(--text-primary); }
 .crs-summary .su-caret { transition: transform 150ms ease; }
 .crs-summary[aria-expanded="true"] .su-caret { transform: rotate(90deg); }
 .crs-summary .rd-name { font-weight: 600; white-space: normal; }
-.crs-row .rd-text { margin: 4px 0 0 23px; gap: 3px; line-height: 1.45; }
+.crs-row .rd-text { margin: 4px 0 0 24px; gap: 4px; line-height: 1.45; }
 .crs-time, .crs-session { font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
 .crs-time { text-align: right; }
-.crs-step { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; margin-top: 4px; color: var(--text-primary); font-size: var(--fs-body); }
+.crs-step { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin-top: 4px; color: var(--text-primary); font-size: var(--fs-body); }
 .crs-step > span { flex: 1 1 240px; }
-.crs-extra { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.crs-extra { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .crs-extra .cs-sub { white-space: pre-wrap; }
 .crs-extra > button { align-self: flex-start; }
 /* A crash's Details from the game's log (CrashLog.tsx): the fold toggle under the row's lines, then small labeled parts */
@@ -2612,6 +2612,7 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 .cs-modal .modal-header > .modal-close { grid-column: 2; grid-row: 1 / span 2; }   /* beside the title and lead, so neither row grows to its height */
 .cs-modal .cs-body:empty { display: none; }
 .cs-modal .cs-footer { flex-wrap: wrap; }
+.cs-footer .cs-test { margin-right: auto; }
 .cs-group .cs-list { border: 0; }
 .cs-group .cs-list li { min-height: 32px; padding: 4px 0; border: 0; }
 .modal-overlay:has(> .cs-modal) { z-index: 2001; }

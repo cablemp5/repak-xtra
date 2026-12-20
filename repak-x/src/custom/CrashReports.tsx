@@ -29,16 +29,22 @@ function reportAdvice(c: RecentCrash, facts: CrashFacts | null, mods: ReportSour
   const title = c.type === 'Crash' ? 'Cause unknown' : c.type
   if (!c.asset) return { title, step: 'No game file was named. Check recent mod changes first.' }
   if (!c.held) return { title, step: 'Could not check which mods replace the reported file. Check recent changes.' }
-  const now = c.onAt === 'now'
-  if (!c.held.length) return { title, step: now
-    ? 'No mods on now replace the reported file. Check recent changes.'
-    : 'No mods enabled at the crash replace this file. Check recent changes.' }
+  if (!c.held.length) return { title, step: c.onAt === 'now'
+    ? 'No mods on now replace this file. Check recent changes.'
+    : 'None of the installed mods on the saved list match this file now. Check recent changes.' }
+  const one = c.held.length === 1
+  if (c.onAt === 'now') return { title: null, step: one
+    ? 'This mod matches now. Check if it was on at the crash.'
+    : 'These mods match now. Check which were on at the crash.' }
   const keys = new Set(c.held.map(onKey))
   const active = mods.filter(m => m.enabled && keys.has(onKey(m.path)))
-  const step = !active.length ? 'Matches are already off. Launch Rivals again.'
-    : active.every(m => replacedAfter(m, c.time)) ? 'The matching files have changed since the crash. Launch Rivals again.'
-    : now ? 'These mods match now. Check which were on at the crash before testing.'
-    : `Try turning off ${active.length === 1 ? 'the matching mod' : 'the matching mods'}, then relaunch Rivals.`
+  const candidates = active.filter(m => !replacedAfter(m, c.time))
+  const target = candidates.length === 1 && candidates[0]
+    ? one ? 'the matching mod' : nameKey(candidates[0].path)
+    : `the ${candidates.length} selected mods`
+  const step = !active.length ? (one ? 'This match is already off.' : 'These matches are already off.') + ' Launch Rivals again.'
+    : !candidates.length ? (active.length === 1 ? 'The matching file has changed' : 'The matching files have changed') + ' since the crash. Launch Rivals again.'
+    : `Try turning off ${target}, then relaunch Rivals.`
   return { title: null, step }
 }
 
@@ -66,7 +72,8 @@ function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[];
   const names = c.held?.map(nameKey) ?? []
   const match = title === null
   const line = summary && summaryLine(summary)
-  const label = names.length === 1 ? 'replaces' : 'replace'
+  const label = c.onAt === 'now' ? 'Current matches · no saved mod list' : 'Current file matches from the saved list of enabled mods'
+  const evidence = names.length ? `${label} · ${names.join(', ')}` : ''
   const session = [
     f?.seconds_since_start != null && `Played ${duration(f.seconds_since_start)}`,
     summary && plural(summary.mounted.length, 'mod') + ' loaded',
@@ -78,7 +85,7 @@ function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[];
     c.asset && 'File ' + c.asset,
     f?.faulting_module && 'Module ' + f.faulting_module,
     f?.faulting_class === 'GPU driver' && f.gpu_driver && 'Driver ' + f.gpu_driver,
-  ].filter(Boolean).join('  ·  ')
+  ].filter(Boolean).join(' · ')
   const details = [
     f?.message ?? c.type, f?.detail, f?.asset_path ?? c.asset,
     f?.thread && 'Thread · ' + f.thread,
@@ -87,7 +94,7 @@ function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[];
   ].filter(Boolean).join('\n')
   const copy = async () => {
     try {
-      await copyText(scrub([whenText(c.time), title ?? c.type, session, line, clue, ...names, details].filter(Boolean).join('\n')))
+      await copyText(scrub([whenText(c.time), title ?? c.type, session, line, clue, evidence, step, details].filter(Boolean).join('\n')))
       alert.success('Report copied')
     } catch (e) { alert.error('Could not copy report', String(e)) }
   }
@@ -96,7 +103,7 @@ function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[];
       <button type="button" className="crs-summary" aria-expanded={open} onClick={() => setOpen(!open)}>
         <ChevronRight size={15} className="su-caret" aria-hidden="true" />
         <span className="rd-name">{match && names[0] ? <>
-          <ModName name={names[0]} />{names.length > 1 ? ` + ${names.length - 1}` : ''} {c.onAt === 'now' ? '· current file match' : label + ' the reported file'}
+          <ModName name={names[0]} />{names.length > 1 ? ` + ${names.length - 1}` : ''} · {c.onAt === 'now' ? 'current file match' : 'current file match from the saved mod list'}
         </> : title}</span>
         <span className="rd-meta crs-time">{whenText(c.time)}</span>
       </button>
@@ -109,7 +116,7 @@ function ReportRow({ c, reports, mods }: { c: SavedCrash; reports: SavedCrash[];
           {c.id && f && !externalCrash(f) && <button type="button" className="lo-text-btn" onClick={() => openSuspects({ ...f, crash_folder: c.id })}>Review mods</button>}
         </div>
         {open && <div className="crs-extra">
-          {(!match || names.length > 1) && names.length > 0 && <span className="rd-meta">{c.onAt === 'now' ? 'File matches now' : 'File matches at crash'} · {names.join(', ')}</span>}
+          {evidence && <span className="rd-meta">{evidence}</span>}
           <pre className="cs-sub">{details}</pre>
           <button type="button" className="lo-text-btn" onClick={copy}>Copy report</button>
           {why && <span className="rd-meta">{why}</span>}
@@ -173,6 +180,11 @@ if (import.meta.env.DEV) {
   const report = { time: 10, type: 'Crash', asset: 'File', held: [mod.path], onAt: 'crash' as const }
   const summary = (m = mod, c: RecentCrash = report) => reportAdvice(c, null, [m])
   console.assert(reportAdvice(report, { oom: true }, [mod]).title?.includes('memory'), 'memory takes priority over file matches')
+  const newer = { path: 'B.pak', enabled: true, modified_date: 12 }
+  const mixed = { ...report, held: [mod.path, newer.path] }
+  console.assert(reportAdvice(mixed, null, [mod, newer]).step.includes('turning off A,'), 'mixed copies should name the one unchanged match')
+  console.assert(reportAdvice({ ...mixed, onAt: 'now' }, null, [newer]).step.includes('now'), 'missing history takes priority over modified dates')
+  console.assert(summary(mod, { ...report, held: [] }).step.includes('installed'), 'deleted files cannot be checked')
   console.assert(summary().step.includes('turning off'), 'an active file match can be tested')
   console.assert(summary({ ...mod, enabled: false }).step.includes('already off'), 'do not tell the user to turn off a disabled match')
   console.assert(reportAdvice(report, null, [{ ...mod, modified_date: 12 }]).step.includes('changed'), 'a different copy is not the same evidence')
