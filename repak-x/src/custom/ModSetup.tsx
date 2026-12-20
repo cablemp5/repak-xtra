@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowRight, Info } from 'lucide-react'
+import { ArrowRight, Check, Info, Minus } from 'lucide-react'
 import InstallRows, { type Install, LAUNCHERS } from './InstallPicker'
 import { LoadoutExamples } from './WelcomeIntro'
 import { cue } from './sounds'
@@ -38,16 +38,18 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
   const launcher = game && LAUNCHERS[game.launcher]
 
   // Work never waits for animation. A step can only advance after its operation succeeds.
+  const canAdvance = running && shown < completed
   useEffect(() => {
-    if (!running || shown >= completed) return
-    const delay = document.documentElement.dataset.motion === 'off' ? 0 : 900
+    if (!canAdvance) return
+    const delay = document.documentElement.dataset.motion === 'off' || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1350
     // oxlint-disable-next-line no-restricted-globals -- minimum reading time for each step
     const timer = setTimeout(() => {
       setShown(shown + 1)
       if (shown === 3) { setStage('done'); onBusy(false); cue('success') }
+      else if (delay) cue('select')
     }, delay)
     return () => clearTimeout(timer)
-  }, [running, shown, completed, onBusy])
+  }, [canAdvance, shown, onBusy])
 
   async function start(choice?: Install | 'browse') {
     if (running) return
@@ -113,33 +115,43 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
   }[stage]
   const fileAction = !files || files === 'installed' || files === 'other' ? 'keep' : bypassAction(files)
   const fileStep = {
-    install: ['Installing modding files', 'Modding files installed'],
-    update: ['Updating modding files', 'Modding files updated'],
-    enable: ['Enabling modding files', 'Modding files enabled'],
-    keep: ['Checking modding files', 'Kept existing modding files'],
+    install: ['Preparing the game', 'We’re adding the files the game needs to read custom skins and sounds.', 'Game ready for custom skins and sounds'],
+    update: ['Updating your setup', 'We found an older version of the files that let the game read mods.', 'Updated support for custom mods'],
+    enable: ['Turning mods back on', 'We found your setup and can use it again without reinstalling your mods.', 'Turned mod support back on'],
+    keep: ['Checking your setup', 'We’re checking what’s already in your game folder so we can reuse it.', 'Kept your existing setup'],
   }[fileAction]
   const loaderStep = {
-    check: ['Checking the mod loader', ''],
-    keep: ['Checking the mod loader', 'Mod loader already active'],
-    install: ['Installing the mod loader', 'Mod loader installed'],
-    update: ['Updating the mod loader', 'Mod loader updated'],
+    check: ['Checking how mods load', 'We’re checking what loads your mods when the game starts.', ''],
+    keep: ['Checking how mods load', 'You already have the tool that loads your enabled mods when the game starts.', 'Kept your current mod loader'],
+    install: ['Setting up mods for launch', 'Choose which mods to turn on in Library. The game will load them at launch.', 'Enabled mods will load at launch'],
+    update: ['Updating how mods load', 'We’re updating the tool that loads your enabled mods when the game starts.', 'Updated how mods load at launch'],
   }[loaderAction]
   const steps = [
-    ['Finding Marvel Rivals', 'Found Marvel Rivals'],
+    ['Finding Marvel Rivals', 'We’ll look for your game folder. If we find two copies, you can pick one.', 'Found Marvel Rivals'],
     fileStep, loaderStep,
-    ['Checking preview tools', previews ? 'Previews available' : 'Previews unavailable'],
+    ['Checking skin previews', 'We’re checking if this PC can create 3D previews for Loadouts.', previews ? 'Skin previews available in Loadouts' : 'Previews unavailable. Mods still work.'],
   ]
+  const progress = Math.min(completed, shown + 1)
   const source = launcher && <small>{launcher[1]}{launcher[0]}</small>
   return (
     <>
       {(stage === 'idle' || ready) && <button className="fr-info" aria-expanded={details} aria-controls={details ? 'fr-details' : undefined} aria-label="Setup details" title="Setup details" onClick={() => showDetails(!details)}><Info size={16} /></button>}
       <div className="fr-cover fr-setup">
         <div className={running ? 'fr-copy fr-current' : 'fr-copy'} aria-live="polite" aria-atomic="true">
-          {running && <div>Step {shown + 1} of {steps.length} {shown > 0 && source}</div>}
+          {running && <div><span>Step <b key={shown}>{shown + 1}</b> of {steps.length}</span> {shown > 0 && source}</div>}
           <h2 id="fr-setup-title" key={running ? shown : stage}>{running ? steps[shown]?.[0] ?? heading : heading}</h2>
-          {stage === 'idle' && <p>We’ll find Marvel Rivals and get the files ready. Your mods and loadouts stay in place.</p>}
+          {running && <>
+            <p key={shown}>{steps[shown]?.[1]}</p>
+            <div className="fr-progress" role="progressbar" aria-label="Mod setup" aria-valuenow={progress} aria-valuemax={steps.length}>
+              <span style={{ transform: `scaleX(${progress / steps.length})` }} />
+            </div>
+          </>}
+          {stage === 'idle' && <p>We’ll find Marvel Rivals and get the game ready to load your mods. We’ll keep any mods and loadouts you already have.</p>}
           {ready && <ul className="fr-results">
-            {steps.map(([, label], n) => <li key={n}>{label}{n === 0 && source}</li>)}
+            {steps.map(([, , label], n) => <li key={n} style={{ animationDelay: `calc(${n} * var(--stagger-stagger))` }}>
+              {n === 3 && !previews ? <Minus aria-hidden="true" /> : <Check aria-hidden="true" strokeWidth={2.75} />}
+              {label}{n === 0 && source}
+            </li>)}
           </ul>}
           {stage === 'choose' && <InstallRows installs={installs.map(i => ({ ...i, current: false }))} busy={null} onPick={i => void start(i)} />}
           {stage === 'game' && <p>Close the game so setup can finish safely, then try again.</p>}
@@ -147,9 +159,12 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
           {error && <p role="alert">{error}</p>}
         </div>
         {details ? <aside id="fr-details" className="fr-files">
-          <strong>What changes?</strong>
-          <p>Setup checks your game folder and installs or updates the files needed to load mods. Your downloaded mods stay in place.</p>
-          <p>To stop loading mods, open Setup and turn off Loader and bypass.</p>
+          <strong>Your game folder</strong>
+          <p>Setup finds Marvel Rivals and adds any missing files the game needs to read mods. It updates older versions and keeps your mods and loadouts.</p>
+          <strong>When you start the game</strong>
+          <p>The game loads the mods you turn on in Library. You can switch them off individually or turn off Loader and bypass in Setup to stop them all.</p>
+          <strong>Skin previews</strong>
+          <p>Setup checks whether this PC can make pictures for Loadouts. You can install mods even if previews aren’t available.</p>
           <details><summary>Setup files</summary><code>{files === 'other' ? 'Existing modding files kept' : <>dsound.dll<br />MarvelRivalsUTOCSignatureBypass.asi</>}<br />{LOADER_PAK}</code></details>
         </aside> : <LoadoutExamples revealed={running ? shown : steps.length} />}
       </div>
