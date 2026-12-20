@@ -310,9 +310,7 @@ async fn check_in(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, wo
         return checked(VfxCheck { verdict: "unknown", why: Some("classes"), ..none() });
     };
     // never deferred: none is a mod that was replaced meanwhile
-    let result = finish(mod_path, usmap, mods_dir, paks, work, bases, &details.files, all_known, &rels, true, false, &was, !details.unlisted, build, None, None).await;
-    save_found();
-    let mut materials = result?.ok_or_else(|| CHANGED.to_string())?;
+    let mut materials = finish(mod_path, usmap, mods_dir, paks, work, bases, &details.files, all_known, &rels, true, false, &was, !details.unlisted, build, None).await?.ok_or_else(|| CHANGED.to_string())?;
     // Niagara needs its own Library verdict. Use the shader result here, without saving a general clearance.
     if let Some(output) = repair_output.filter(|_| all_known && materials.materials_verified()) {
         let (game, source) = (paks.to_owned(), utoc.clone());
@@ -394,7 +392,7 @@ fn save_found() {
 
 /// the rest of a check after the material extract: may defer the deep search, and keeps nothing for a mod replaced since
 #[allow(clippy::too_many_arguments)]
-async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work: &Path, bases: &[PathBuf], files: &[String], all_known: bool, rels: &[String], deep: bool, defer: bool, was: &crate::xtra_uat_cli::Files, whole: bool, build: &str, decoded: Option<&str>, batch: Option<&Path>) -> Result<Option<VfxCheck>, String> {
+async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work: &Path, bases: &[PathBuf], files: &[String], all_known: bool, rels: &[String], deep: bool, defer: bool, was: &crate::xtra_uat_cli::Files, whole: bool, build: &str, decoded: Option<&str>) -> Result<Option<VfxCheck>, String> {
     let utoc = selected_toc(mod_path)?;
     // the mappings the mod's decode is of: any others at the end, and nothing is kept
     let mappings = decoded.map_or_else(|| crate::xtra_vfx::usmap_hash(usmap), str::to_string);
@@ -404,7 +402,7 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
     let t_decode = t.elapsed().as_secs_f64();
     // the game's current copies, extracted and decoded once per game build and USMAP, shared by every mod
     let vanilla = crate::xtra_vfx::vanilla_for(build, usmap);
-    let (_, game_json) = crate::xtra_niagara::game_copies_from(&paks.to_string_lossy(), usmap, rels, work, &vanilla, &NoOpProgressSink, batch).await?;
+    let (_, game_json) = crate::xtra_niagara::game_copies(&paks.to_string_lossy(), usmap, rels, work, &vanilla, &NoOpProgressSink).await?;
     let current = shader_of(&game_json, rels);
     let t_game = t.elapsed().as_secs_f64();
     if defer && verdicts(&mine, &current, &[]).values().any(|b| *b == Built::Unknown) {
@@ -469,6 +467,9 @@ async fn finish(mod_path: &Path, usmap: &str, mods_dir: &Path, paks: &Path, work
             }
         }
         older.push(here);
+    }
+    if deep {
+        save_found();
     }
     let t_deep = t.elapsed().as_secs_f64();
     let mut out = none();
@@ -599,14 +600,6 @@ fn load_scanned(store: &Path) -> Scanned {
     std::fs::read_to_string(store).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
-fn save_scanned(store: &Path, done: &Scanned) {
-    if let Ok(text) = serde_json::to_string(done) {
-        if let Err(e) = crate::xtra_datadir::write_atomic(store, &text) {
-            log::warn!("[vfx check] could not save scan progress: {e}");
-        }
-    }
-}
-
 /// needs a look when never checked as this file, or not since the game's last update. Kept per decoder
 fn scan_miss(done: &Scanned, utoc: &Path, game: u64, build: &str) -> Option<&'static str> {
     let parser = crate::xtra_vfx::parser_id();
@@ -727,43 +720,6 @@ struct Job {
     whole: bool,
 }
 
-// Only indexed game paths can be requested before seeing the mod extract. Bare names still need that extract.
-fn game_materials<'a>(names: impl Iterator<Item = &'a String>, listed: impl Fn(&str) -> bool) -> Vec<String> {
-    let mut seen = HashSet::new();
-    names.filter_map(|name| {
-        let path = name.replace('\\', "/");
-        let file = path.trim_start_matches("../");
-        let rel = file.strip_suffix(".uasset")?;
-        if !rel.starts_with("Marvel/Content/") || rel.split('/').any(|p| p.is_empty() || !p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))) {
-            return None;
-        }
-        (seen.insert(rel.to_lowercase()) && listed(file)).then(|| rel.to_string())
-    }).collect()
-}
-
-// Reuse the extraction only. A failed or incomplete batch leaves each mod's normal request in charge.
-async fn prepare_materials(todo: &[Job], paks: &Path, usmap: &str, build: &str, work: &Path) -> Option<PathBuf> {
-    let listed = crate::xtra_broken::game_assets_if(paks, || false).filter(crate::xtra_broken::whole_list)?;
-    let vanilla = crate::xtra_vfx::vanilla_for(build, usmap);
-    let rels = game_materials(todo.iter().flat_map(|j| &j.names), |file| {
-        listed.contains_key(&crate::xtra_broken::match_key(file))
-            && (!vanilla.join("niagara_extract").join(file).exists() || !vanilla.join("niagara_json").join(file).with_extension("json").exists())
-    });
-    if rels.is_empty() || !crate::xtra_vfx::background_may_run() || crate::xtra_vfx::build_hash(paks).as_deref() != Some(build) {
-        return None;
-    }
-    let game = paks.to_string_lossy();
-    let fill = crate::xtra_niagara::extract_game(&game, &rels, work);
-    let result = crate::xtra_vfx::unless_stopped(uasset_toolkit::trace::scan(paks, "material-game-copies", fill)).await?;
-    match result {
-        Ok(dir) => Some(dir),
-        Err(e) => {
-            log::warn!("[vfx check] game material batch failed: {e}");
-            None
-        }
-    }
-}
-
 /// checks mods with material instances once per file and game update (outdated ones get their flag) and returns how many it looked at
 /// Stops while an update runs, and is skipped while another check runs or the USMAP is not the game's. defer leaves deep-search mods for a second pass
 #[tauri::command]
@@ -792,6 +748,7 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
     let remember = |done: &mut Scanned, utoc: &Path, of: &crate::xtra_uat_cli::Files| {
         let (size, at) = crate::xtra_vfx_names::bundle_stamp(of);
         done.insert(crate::xtra_broken::decoder_key(utoc, parser), (size, at, game, build.clone()));
+        let _ = std::fs::write(&store, serde_json::to_string(&*done).unwrap_or_default()); // each mod: a closed app keeps its progress
     };
     // the mods with work left come first, so progress counts those and not the whole list
     let mut todo = Vec::new();
@@ -862,10 +819,6 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
         }
         todo.push(Job { p, miss, path, utoc, parts, files, names, all_known, whole });
     }
-    // Save the cheap carry-over and empty results together before any progress is reported.
-    if found > 0 {
-        save_scanned(&store, &done);
-    }
     let Some(usmap) = usmap else { return Ok(found) }; // the rest is read once the USMAP matches the game
     // two lanes, so the next mod's extract runs while this one decodes, each with its own folder
     let work = crate::xtra_vfx::run_work_dir("xscan")?;
@@ -884,7 +837,6 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
     if defer {
         drop_decoded();
     }
-    let batch = if defer && todo.len() > 1 { prepare_materials(&todo, &paks, &usmap, &build, &work).await } else { None };
     // (the mappings' identity now: one replaced in place since the decode was made is another key)
     let key = |j: &Job| (j.utoc.clone(), j.parts.clone(), build.clone(), crate::xtra_vfx::usmap_hash(&usmap), j.names.clone());
     let kept = |j: &Job| !defer && has_decoded(&key(j));
@@ -921,7 +873,7 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
                 return Ok(None); // the mappings were replaced while it waited: its kept decode is of the old ones, the next scan reads it
             }
             // deep: older builds are read only for materials that match no current copy, so most mods cost nothing more
-            let r = finish(&j.path, &usmap, &mods_dir, &paks, &lane(i), &bases, &j.files, j.all_known, &rels, true, defer, &j.parts, j.whole, &build, decoded.as_ref().map(|_| made_with.3.as_str()), batch.as_deref()).await;
+            let r = finish(&j.path, &usmap, &mods_dir, &paks, &lane(i), &bases, &j.files, j.all_known, &rels, true, defer, &j.parts, j.whole, &build, decoded.as_ref().map(|_| made_with.3.as_str())).await;
             // left for the deep pass only while the same file and game hold, since a change may have rewritten the extract
             if defer && matches!(r, Ok(None)) && checked_files(&j.utoc).as_ref() == Ok(&j.parts) && crate::xtra_vfx::build_hash(&paks).as_ref() == Some(&build) {
                 // and with the same mappings as when it began
@@ -944,7 +896,6 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
             Ok(Some(c)) => {
                 if !c.again {
                     remember(&mut done, &j.utoc, &j.parts);
-                    save_scanned(&store, &done);
                 }
                 found += 1;
             }
@@ -955,7 +906,7 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
     if !defer {
         drop_decoded(); // what it did not take (a mod that stopped needing it): the next deep pass reads it again
     }
-    save_found(); // flush shared search results once per pass, including a stopped search
+    save_found(); // what a save that failed left, and what a stopped search read
     if let Some(b) = beside.filter(|b| b.exists()) {
         // once no check reads through its links: one that was stopped here may be ending still
         std::thread::spawn(move || {
@@ -981,28 +932,6 @@ impl Drop for Lane {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn batch_only_requests_distinct_game_packages() {
-        let names = ["../../../Marvel/Content/M.uasset", r"Marvel\Content\m.uasset", "M", "Marvel/Content/../Other.uasset",
-            "Marvel/Content/C:/M.uasset", "Marvel/Content/*.uasset", "Marvel/Content/OnlyMod.uasset", "Marvel/Content/N.uasset"].map(String::from);
-        assert_eq!(game_materials(names.iter(), |f| !f.contains("OnlyMod")), ["Marvel/Content/M", "Marvel/Content/N"]);
-    }
-
-    #[test]
-    fn a_partial_write_keeps_the_last_complete_scan() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = dir.path().join("scan.json");
-        let mut done = Scanned::new();
-        done.insert("first".into(), (2, 3, 4, "build".into()));
-        done.insert("second".into(), (3, 4, 5, "build".into()));
-        save_scanned(&store, &done);
-        std::fs::write(dir.path().join("scan.json.partial.tmp"), b"{").unwrap();
-        assert_eq!(load_scanned(&store), done);
-        done.insert("third".into(), (4, 5, 6, "build".into()));
-        save_scanned(&store, &done);
-        assert_eq!(load_scanned(&store), done);
-    }
 
     fn needs_scan(done: &Scanned, utoc: &Path, game: u64, build: &str) -> bool {
         scan_miss(done, utoc, game, build).is_some()
