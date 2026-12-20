@@ -29,7 +29,14 @@ pub(crate) fn paks(state: &State<'_, Arc<Mutex<AppState>>>) -> Result<PathBuf, S
     crate::xtra_broken::paks_dir(&mods).ok_or_else(|| "Set the game folder in Setup first.".to_string())
 }
 
-/// Keep one generation per kind. The caller holds that kind's lock through extraction and use.
+// The editor fetches PNGs after the command returns. Keep prompt generations used
+// in this session through the last read. A later session can sweep them normally.
+fn active_prompts() -> std::sync::MutexGuard<'static, std::collections::HashSet<PathBuf>> {
+    static ACTIVE: std::sync::LazyLock<Mutex<std::collections::HashSet<PathBuf>>> = std::sync::LazyLock::new(Default::default);
+    ACTIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The caller holds that kind's lock through extraction.
 fn build_dir(paks: &Path, usmap: &str, kind: &str) -> (PathBuf, u64) {
     let (dir, g) = dir_of(paks, usmap, kind);
     sweep(&root(), &dir, kind);
@@ -37,21 +44,24 @@ fn build_dir(paks: &Path, usmap: &str, kind: &str) -> (PathBuf, u64) {
 }
 
 fn sweep(root: &Path, dir: &Path, kind: &str) {
+    let prompts = active_prompts();
     if let Ok(entries) = std::fs::read_dir(root) {
         for e in entries.flatten() {
             let name = e.file_name();
             let name = name.to_string_lossy();
             let owner = ["logos-", "widgets-"].into_iter().find(|prefix| name.starts_with(prefix)).unwrap_or("");
-            if owner != kind || e.path() == dir { continue; }
+            if owner != kind || e.path() == dir || prompts.contains(&e.path()) { continue; }
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
 }
 
-/// build_dir's folder without the sweep, for a look that takes no lock
+/// Register a prompt before even a cached lookup, serialized with the sweep.
 fn dir_of(paks: &Path, usmap: &str, kind: &str) -> (PathBuf, u64) {
     let g = crate::xtra_iostore_read::generation_hash(&crate::xtra_iostore_read::game_stamps(paks));
-    (root().join(format!("{kind}{g:016x}-{}", crate::xtra_vfx::usmap_hash(usmap))), g)
+    let dir = root().join(format!("{kind}{g:016x}-{}", crate::xtra_vfx::usmap_hash(usmap)));
+    if kind.is_empty() { active_prompts().insert(dir.clone()); }
+    (dir, g)
 }
 
 /// every KO read is one the person is waiting on: the editor or a preview they asked for
@@ -800,6 +810,21 @@ mod tests {
         needed.insert("Marvel/Content/UI/B".into());
         assert!(!all_cached(&needed, &cached));
         assert!(all_cached(&Default::default(), &std::collections::HashMap::<String, ()>::new()));
+    }
+
+    #[test]
+    fn importing_with_new_mappings_keeps_the_editors_prompt() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("editor");
+        std::fs::create_dir(&dir).unwrap();
+        let png = dir.join("pending.png");
+        std::fs::write(&png, b"active").unwrap();
+        active_prompts().insert(dir.clone());
+        sweep(t.path(), &t.path().join("import"), "");
+        assert!(png.is_file());
+        active_prompts().remove(&dir);
+        sweep(t.path(), &t.path().join("next"), "");
+        assert!(!dir.exists());
     }
 
     #[test]
