@@ -14,9 +14,14 @@ export const pageKeywords = {
 }
 
 // Generic words like "folder" and "loadouts" should find the live controls.
-export const recoveryMatch = (id: keyof typeof pageKeywords, query: string) =>
+const recoveryMatch = (id: keyof typeof pageKeywords, query: string) =>
   (id === 'trash' ? /\b(restore|recover|recently|deleted|recycle|trash|undo)\b/i : /\b(crash|crashes|crashing|troubleshoot|game\s+logs?)\b/i).test(query)
     && matches(pageKeywords[id], query)
+
+export function matchesPage(id: string, label: string, query: string) {
+  if (id === 'trash' && query.trim().toLowerCase() === 'delete') return false // Hold to delete
+  return matches(label, query) || ((id === 'trash' || id === 'crashes') && recoveryMatch(id, query))
+}
 
 export const searchText = (el: HTMLElement) => [
   el.textContent, el.dataset.search, el.title, el.ariaLabel,
@@ -76,8 +81,11 @@ export function SettingsSearch({ value, onChange, onEnter }: { value: string; on
 }
 
 if (import.meta.env.DEV) {
-  console.assert(recoveryMatch('trash', 'restore loadouts') && recoveryMatch('crashes', 'crashing mod'), 'recovery actions are searchable without loading reports')
-  console.assert(recoveryMatch('crashes', 'game log') && recoveryMatch('trash', 'deleted') && !recoveryMatch('trash', 'delete'), 'game log and deleted are destinations, delete is a setting')
-  console.assert(!recoveryMatch('trash', 'loadouts') && !recoveryMatch('crashes', 'folder'), 'ordinary searches do not jump to recovery pages')
+  const trash = (q: string) => matchesPage('trash', 'Recently deleted', q)
+  const crashes = (q: string) => matchesPage('crashes', 'Crash reports', q)
+  console.assert(trash('recent') && crashes('reports') && crashes('cras'), 'partial page names work before opening either page')
+  console.assert(trash('restore loadouts') && crashes('crashing mod'), 'recovery actions are searchable without loading reports')
+  console.assert(crashes('game log') && trash('deleted') && !trash(' Delete '), 'game log and deleted are destinations, delete is a setting')
+  console.assert(!trash('loadouts') && !crashes('folder'), 'ordinary searches do not jump to recovery pages')
   console.assert(matches('Hold to delete (2 s)', 'delete hold') && !matches('Hold to delete', 'delete mods') && matches('Anything', '  '), 'settings search words')
 }

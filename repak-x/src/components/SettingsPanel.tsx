@@ -7,7 +7,7 @@ import RecentlyDeleted from '../custom/RecentlyDeleted' // repakxtra: Settings >
 import CrashReports from '../custom/CrashReports' // repakxtra: Settings > Crash reports
 import { ArchiveRestore, BookOpen, Bug, FileText, Folder, FolderOpen, GraduationCap, HardDrive, Keyboard, List, Palette, RefreshCw, RotateCcw, Settings, Settings2, TriangleAlert } from 'lucide-react' // repakxtra: one icon set, brand logos below stay
 import { useDialogFocus } from '../custom/dialogFocus' // repakxtra
-import { SettingsSearch, matches, pageKeywords, recoveryMatch, searchText, sectionMatches, useSettingsFilter } from '../custom/settingsSearch' // repakxtra: Settings search
+import { SettingsSearch, matches, matchesPage, pageKeywords, searchText, sectionMatches, useSettingsFilter } from '../custom/settingsSearch' // repakxtra: Settings search
 import { NeedsGalacta, useNeedsGalacta } from '../custom/galactaLock' // repakxtra
 import TailInput from './ui/TailInput'
 import ConfirmRow from '../custom/ConfirmRow' // repakxtra: Auto-detect asks before it replaces a saved folder
@@ -107,10 +107,8 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
   useSettingsFilter(contentRef, query, setMatchPages);
   // sidebar label matches take priority over body text (including unmounted pages like Recently deleted and Crash reports)
   const exactLabel = searching ? CATEGORIES.find(c => c.label.toLowerCase() === query.trim().toLowerCase())?.id : undefined;
-  const labels = searching ? CATEGORIES.filter(c => c.id !== 'trash' && c.id !== 'crashes' && matches(c.label, query)).map(c => c.id) : [];
-  const recovery = searching ? CATEGORIES.filter(c =>
-    (c.id === 'trash' || c.id === 'crashes') && recoveryMatch(c.id, query)).map(c => c.id) : [];
-  const matchedPages = searching ? [...new Set([...(exactLabel ? [exactLabel] : []), ...labels, ...recovery, ...matchPages])] : [];
+  const labels = searching ? CATEGORIES.filter(c => matchesPage(c.id, c.label, query)).map(c => c.id) : [];
+  const matchedPages = searching ? [...new Set([...(exactLabel ? [exactLabel] : []), ...labels, ...matchPages])] : [];
   const labelOnlyMatches = CATEGORIES.filter(c => matchedPages.includes(c.id) && !matchPages.includes(c.id));
   const shows = (id: CategoryId) => searching ? id !== 'trash' && id !== 'crashes' : activeCategory === id;
   const mark = (id: CategoryId) => searching && <span data-page={id} hidden />; // where a page starts, for the search
