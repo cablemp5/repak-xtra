@@ -7,7 +7,6 @@ import { nameKey } from './loadoutStore'
 import { ModName } from './modName'
 import { type RecentCrash, recentCrashes, reportSource } from './setupReport'
 import { OPEN_BISECT } from './crashBisect'
-import { APP_NAME } from './edition'
 import CrashLog from './CrashLog'
 import CrashChanges from './CrashChanges'
 
@@ -35,7 +34,7 @@ export default function CrashReports() {
         <span className="crs-actions">
           {/* any time, not only after a crash toast: the game may have crashed while repakxtra was closed */}
           <button type="button" className="lo-text-btn" onClick={() => window.dispatchEvent(new Event(OPEN_BISECT))}><ListChecks size={14} aria-hidden="true" /> Find the crashing mod</button>
-          <button type="button" className="lo-text-btn" onClick={openFolder}><FolderOpen size={14} aria-hidden="true" /> Open crash reports</button>
+          <button type="button" className="lo-text-btn" onClick={openFolder}><FolderOpen size={14} aria-hidden="true" /> Open reports folder</button>
         </span>
       </div>
       <div className="setting-group">
@@ -50,12 +49,12 @@ export default function CrashReports() {
                     <div className="rd-text">
                       <span className="rd-meta crs-time">{when(c.time)}</span>
                       <span className="rd-name">{c.asset ? <>Crashed loading <b>{c.asset}</b></> : `Crashed (${c.type})`}</span>
-                      {!c.asset && <span className="rd-meta">The game crashed in its own code and named no file, so no mod can be matched to it.</span>}
+                      {!c.asset && <span className="rd-meta">The report didn’t name a file. Check recent changes below.</span>}
                       {c.asset && (
                         <span className="rd-meta">
                           {!c.held ? 'Could not check which mods replace that file.'
                             : !c.held.length ? (c.onAt === 'crash' ? 'None of the mods that were on replace that file.' : 'None of the mods on now replace that file.')
-                            : <>{c.onAt === 'crash' ? 'Replaced by, on at the time:' : 'Replaced by, on now:'} {c.held.map((p, i) => <span key={p}>{i ? ', ' : ''}<ModName name={nameKey(p)} /></span>)}</>}
+                            : <>{c.onAt === 'crash' ? 'Enabled at the crash:' : 'Enabled now:'} {c.held.map((p, i) => <span key={p}>{i ? ', ' : ''}<ModName name={nameKey(p)} /></span>)}</>}
                         </span>
                       )}
                       {c.id && <CrashLog id={c.id} time={c.time} alert={alert} modPaths={modPaths} />}
@@ -67,8 +66,7 @@ export default function CrashReports() {
             )}
       </div>
       <p className="setting-subtext crs-note">
-        Only mods that were on when the game crashed are named. For a crash from before {APP_NAME} kept that, the mods on now
-        are named instead. A named mod is a suspect, not a verdict: the game can crash on a file for its own reasons.
+        A file match is a clue. Turn off the matching mod and retry to test it.
       </p>
     </div>
   )

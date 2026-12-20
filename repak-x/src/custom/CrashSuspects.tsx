@@ -8,7 +8,7 @@ import { useDialogFocus } from './dialogFocus'
 import { type KeepDeps, turnOffWithUndo } from './keepOne'
 import { nameKey } from './loadoutStore'
 import { ModName, plural } from './modName'
-import { type CrashFacts, type Tier, type Tiered, best, crashPlace, grouped, picks, reasonFor } from './crashTiers'
+import { type CrashFacts, type Tier, type Tiered, best, crashAdvice, crashPlace, grouped, picks, reasonFor } from './crashTiers'
 import { crashTimeline, whenText } from './crashTimeline'
 import { ENCRYPTED, devSeed, keptVerdict, rawVerdictOf, verdictLabel } from './brokenMods'
 import { noticeKey, reasonHash } from './updateDismiss'
@@ -18,7 +18,6 @@ import CrashLog, { type Summary } from './CrashLog'
 import CrashChanges from './CrashChanges'
 import BisectPanel from './BisectPanel'
 import { OPEN_BISECT } from './crashBisect'
-import { APP_NAME } from './edition'
 
 type Mod = { path: string; enabled?: boolean; modified_date?: number }
 type Details = { character_id?: string | null; character_name?: string | null; files?: string[] }
@@ -38,7 +37,7 @@ export function withSuspects(details: { label: string; onClick: () => void }, pa
   return (
     <span className="cs-toast-actions">
       <button type="button" className="toast-action-btn is-short is-quiet" onClick={e => { e.stopPropagation(); details.onClick() }}>{details.label}</button>
-      <button type="button" className="toast-action-btn is-short" onClick={e => { e.stopPropagation(); dismiss?.(); window.dispatchEvent(new CustomEvent(OPEN, { detail: { payload, previous: previousCrashes.has(payload.crash_folder ?? '') } })) }}>See suspects</button>
+      <button type="button" className="toast-action-btn is-short" onClick={e => { e.stopPropagation(); dismiss?.(); window.dispatchEvent(new CustomEvent(OPEN, { detail: { payload, previous: previousCrashes.has(payload.crash_folder ?? '') } })) }}>What to try</button>
     </span>
   )
 }
@@ -103,6 +102,12 @@ const replacedAfter = (m: Mod, crashTime?: number) => Boolean(crashTime && m.mod
 export const shortWhy = (label: string, reason: string) => { const head = reason.split(/[.:(]|, (?!(?:and )?\d)/)[0].trim(); return head ? `${label}. ${head}` : label }
 
 /** The UECC folder's name, the id the crash's history and log are read by. */
+export async function crashSummary(p: CrashPayload) {
+  const id = crashId(p.crash_folder)
+  const facts = id ? await invoke<CrashFacts | null>('xtra_crash_by_id', { id }).catch(() => null) : null
+  return crashAdvice(facts, p.asset_path)
+}
+
 const crashId = (folder?: string | null) => folder?.split(/[\\/]/).filter(Boolean).pop() ?? ''
 
 const name = nameKey
@@ -176,12 +181,15 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
   }
   const p = crash.payload
   const id = crashId(p.crash_folder)
-  const was = ctx.atCrash ? 'was' : 'is'
-  const unsaved = crash.previous
-    ? `This crash happened before ${APP_NAME} started, and its report does not say which mods were on. These are the mods that are on now.`
-    : 'Which mods were on when it crashed was not saved. These are the mods that are on now.'
+  const unsaved = 'No mod list was saved at the crash. Matches use the mods enabled now.'
   // every row already off: nothing to turn off, the way out is Close (and the test)
   const canTurnOff = Boolean(suspects?.some(s => s.mod.enabled))
+  const next = suspects === null ? 'Checking the report…'
+    : ctx.place || (failed ? 'Could not check the game file. Try again or test mods in groups.'
+      : !suspects.length ? 'No matching mods found. Test mods in groups to narrow down the cause.'
+      : !canTurnOff ? 'The matching mods are already off. Try launching Rivals again.'
+      : suspects[0].tier === 'asset' ? 'These mods replace the file Rivals was loading. Turn off the closest matches and retry.'
+      : 'These are possible matches. Turn off one at a time and retry the same action in Rivals.')
   return (<>{bisect}
     <div className="modal-overlay" onClick={close}>
       <motion.div className="modal-content cs-modal" role="dialog" aria-modal="true" aria-label="Crash suspects" onClick={e => e.stopPropagation()}
@@ -191,19 +199,19 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
           <div>
             <h2>Crash suspects</h2>
             {/* one line of what happened: everything else is folded into Details at the bottom (Hick, Miller) */}
-            <p className="cs-lead">{suspects?.length === 0 ? (failed ? 'The mods could not be checked just now.' : `No mod that ${was} on matches this crash.`) : `These mods that ${ctx.atCrash ? 'were on when it crashed' : 'are on'} match the crash, closest first.`}</p>
+            <p className="cs-lead" role="status">{next}</p>
           </div>
           <button className="modal-close" onClick={close} aria-label="Close">×</button>
         </div>
         <div className="modal-body cs-body">
           {suspects === null
             ? <p className="cs-note">Looking through the mods that are on…</p>
-            : suspects.length === 0 ? (failed ? <p className="cs-note">Open this again to check the mods, or find the crashing mod by testing the game.</p> : null)
+            : suspects.length === 0 ? null
               // one group per match strength, closest first: a heading beats repeating the reason on every row; hero-only matches are weakest
               : <>
-                  {ctx.place && <p className="cs-place">{ctx.place}</p>}
+
                   {!ctx.atCrash && <p className="cs-note">{unsaved}</p>}
-                  {failed && <p className="cs-note">The mods that hold the crashed file or change its hero could not be checked just now. Open this again to check them.</p>}
+                  {failed && ctx.place && <p className="cs-note">The mods that hold the crashed file or change its hero could not be checked just now. Open this again to check them.</p>}
                   {suspects.every(s => s.tier === 'hero') && <p className="cs-note">Only hero matches came up. These mods change the hero the crash names, which makes them less likely the cause.</p>}
                   {grouped(suspects).map(g => (
                     <section key={g.title} className="cs-group" aria-label={g.title}>
@@ -226,7 +234,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
                     </section>
                   ))}
                   {/* the matches are a guess from file names: the test finds the mod for sure */}
-                  <p className="cs-note">Not sure it is one of these? <button type="button" className="bs-link" onClick={() => { close(); window.dispatchEvent(new Event(OPEN_BISECT)) }}>Find the crashing mod</button> by playing.</p>
+                  <p className="cs-note">Still crashing? <button type="button" className="bs-link" onClick={() => { close(); window.dispatchEvent(new Event(OPEN_BISECT)) }}>Find the crashing mod</button> by testing groups.</p>
                 </>}
           {/* the one fold: the crash's own facts, then the same game log line and What changed? as Settings > Crash reports (Jakob) */}
           {suspects !== null && (
@@ -234,9 +242,9 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
               <summary>Details</summary>
               {showFile && <div className="cs-more">
                 {suspects.length === 0 && <>
-                  {ctx.place && <p className="cs-note">{ctx.place}</p>}
+
                   {!ctx.atCrash && <p className="cs-note">{unsaved}</p>}
-                  <p className="cs-note">{`${APP_NAME} can still find it by testing: it switches groups of mods off while you launch the game, and puts them all back at the end.`}</p>
+                  <p className="cs-note">The test turns off groups of mods between launches and restores them at the end.</p>
                 </>}
                 {(p.crash_type || p.asset_path) && <div className="cs-details">
                   {/* the path may break only before a slash, never inside a folder name */}

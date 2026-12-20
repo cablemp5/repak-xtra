@@ -53,14 +53,14 @@ export function crashPlace(c: CrashFacts | null | undefined): { text: string; no
 function crashPlaceText(c: CrashFacts | null | undefined): { text: string; top: boolean } | null {
   if (!c) return null
   const top = (text: string) => ({ text, top: true })
-  if (c.oom) return top('The game ran out of memory. Mods are less likely the cause, unless they add very large textures or models.')
+  if (c.oom) return top('The game ran out of memory. Close other apps and retry with lower texture quality.')
   const mod = c.faulting_module ?? 'a module'
-  if (c.faulting_class === 'GPU driver') return top(`The crash was in the graphics driver (${mod}). Mods are less likely the cause. Updating the driver often fixes this.`)
-  if (c.faulting_class === 'Windows') return { text: `The crash was inside Windows (${mod}), where the game called it. A mod can still be behind it.`, top: false }
+  if (c.faulting_class === 'GPU driver') return top(`The crash was in the graphics driver (${mod}). Check for a driver update and retry.`)
+  if (c.faulting_class === 'Windows') return { text: `The crash was inside Windows (${mod}), which does not identify the cause. Try testing with mods off.`, top: false }
   // a program loaded into the game may be missing from its own list, so modules are matched by stem, not file name
   const stem = (n: string) => n.toLowerCase().replace(/\.(dll|asi|exe)$/, '')
   const other = (c.third_party ?? []).map(stem)
-  if (c.faulting_class === 'third-party' && other.includes(stem(mod))) return top(`The crash was in ${mod}, which is not part of the game (an overlay, a recorder, or another program). Mods are less likely the cause.`)
+  if (c.faulting_class === 'third-party' && other.includes(stem(mod))) return top(`The crash was in ${mod}, a third-party module. Close overlays and recorders and retry.`)
   const inStack = (c.stack ?? []).map(f => f.split(' + ')[0]).find(m => other.includes(stem(m)))
   return inStack ? { text: `${inStack}, which is not part of the game, was running in the crash. Closing that program is a quick test.`, top: false } : null
 }
@@ -87,7 +87,21 @@ export function tierLines(tiers: Tiered[] | undefined, name: (path: string) => s
   ]
 }
 
+/** Keep the next step visible even when there are no matching mods. */
+export function crashAdvice(facts: CrashFacts | null, asset?: string | null): string {
+  if (facts?.oom) return 'Rivals ran out of memory. Close other apps and try again with lower texture quality.'
+  if (facts?.faulting_class === 'GPU driver') return 'Rivals crashed in the graphics driver. Check for a driver update, then retry.'
+  if (crashPlace(facts)?.notMods) return 'Rivals crashed in another program’s module. Close overlays and recorders, then retry.'
+  const file = asset?.split('/').pop()
+  if (file) return `Rivals crashed loading ${file.length > 36 ? file.slice(0, 33) + '…' : file}. Check mods that replace it.`
+  return 'The cause is unknown. Check recent mod changes or test with mods turned off.'
+}
+
 if (import.meta.env.DEV) {
+  console.assert(crashAdvice({ oom: true }, '/Game/A').includes('Close'), 'memory advice wins over file matches')
+  console.assert(crashAdvice({ faulting_class: 'GPU driver' }).includes('driver'), 'driver advice')
+  console.assert(crashAdvice(null, '/Game/Hero/Mesh').includes('Mesh'), 'short asset name')
+  console.assert(crashAdvice(null).includes('unknown'), 'missing evidence never blames a mod')
   console.assert(reasonFor('asset', 'Black Panther') === 'Has the crashed file', 'asset heading')
   console.assert(reasonFor('skin', 'Black Panther') === 'Same Black Panther skin', 'skin heading')
   console.assert(reasonFor('hero', 'Black Panther', true) === 'Black Panther, other skins', 'hero heading')
