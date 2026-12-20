@@ -1116,10 +1116,10 @@ export function VfxUpdaterPanel() {
   const shown = list.filter(m => (!needle || m.name.toLowerCase().includes(needle) || heroMatches(m.hero ?? '', needle)) && (!hero || heroOfName(m.hero) === hero))
   const filteredOut = list.length > 0 && !shown.length
   const emptyHelp = library.current.length
-    ? 'This tool repairs effects and materials after game updates. Add a mod under Advanced or check the mod’s download page for a newer version.'
+    ? 'Add a mod under Advanced or check its download page for an update.'
     : 'Install a mod in Library first. Mods with effects or materials appear here automatically.'
-  const guideHelp = loadError || scanProblems.length ? 'Read the warning in Mod Updater and retry the scan before selecting a mod.'
-    : filteredOut ? 'Click Clear filters to see the mods you can update.'
+  const guideHelp = filteredOut ? 'Click Clear filters to see the mods you can update.'
+    : loadError || scanProblems.length ? 'Read the warning in Mod Updater and retry the scan before selecting a mod.'
     : mods && !list.length ? emptyHelp : undefined
   // groups: chosen files, Needs an update, all others, the run now, and those updated this session
   const updatedNow = (m: Mod) => runs[norm(m.path)]?.status === 'fixed'
@@ -1255,8 +1255,8 @@ export function VfxUpdaterPanel() {
         {mods === null
           ? <ModRowsSkeleton />
           : shown.length === 0
-            ? (loadError || scanProblems.length ? null : <div className="lp-empty vf-empty">
-                <strong>{filteredOut ? 'No mods match your filters' : library.current.length ? 'No effects or materials detected' : 'No mods installed yet'}</strong>
+            ? (!filteredOut && (loadError || scanProblems.length) ? null : <div className="lp-empty vf-empty">
+                <strong>{filteredOut ? 'No mods match your filters' : library.current.length ? 'No effects or materials to repair' : 'No mods installed yet'}</strong>
                 {filteredOut
                   ? <button type="button" className="su-link" onClick={() => { setQ(''); setHero('') }}>Clear filters</button>
                   : <span>{emptyHelp}</span>}

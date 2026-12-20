@@ -382,7 +382,9 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
           </div>
         </div>
         {matches.length === 0
-          ? <p className="lp-empty">No mods match{needle ? ` “${q.trim()}”` : ''}{type ? ` in ${type}` : ''}{hero ? ` for ${hero}` : ''}.</p>
+          ? <p className="lp-empty">{others.length
+            ? <>No mods match. <button type="button" className="su-link" onClick={() => { setQ(''); setHero(''); setType(null) }}>Clear filters</button></>
+            : 'Install another mod in Library to add it here.'}</p>
           : (
             <ul className="mod-rows">
               {matches.slice(0, limit).map(k => (
