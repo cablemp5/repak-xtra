@@ -38,20 +38,25 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
   const launcher = game && LAUNCHERS[game.launcher]
 
   const fileChange = files && files !== 'installed' && files !== 'other' ? bypassAction(files) : undefined
-  const loaderStep = {
+  const loaderStep = ({
     check: ['Checking mod support', 'We’re checking which parts of your setup are already installed.', ''],
     install: ['Installing the mod loader', 'The loader starts your enabled mods each time you launch Marvel Rivals.', 'Installed the mod loader'],
     update: ['Updating the mod loader', 'We’re replacing the older loader without changing your installed mods.', 'Updated the mod loader'],
     keep: ['Verifying the mod loader', 'We’re checking that your existing loader is active and ready for launch.', 'Mod loader already active'],
-  }[loaderAction]
-  const supportStep = fileChange && loaderAction === 'keep' ? {
+  } as const)[loaderAction]
+  const fileStep = fileChange && ({
     enable: ['Restoring mod support', 'We’re turning game support back on without reinstalling your mods.', 'Restored mod support'],
     update: ['Updating mod support', 'We’re updating the files that let Marvel Rivals read your mods.', 'Updated mod support'],
-    install: ['Installing mod support', 'We’re adding the missing files that let Marvel Rivals read your mods.', 'Installed missing support files'],
-  }[fileChange] : loaderStep
+    install: ['Installing mod support', 'We’re adding the missing files that let Marvel Rivals read your mods.', 'Installed mod support'],
+  } as const)[fileChange]
+  const changedLoader = loaderAction !== 'check' && loaderAction !== 'keep'
+  const [title, description, summary] = fileStep && !changedLoader ? fileStep : loaderStep
+  const result = !fileStep || !changedLoader ? summary
+    : fileChange === loaderAction ? `${fileStep[2]} and the mod loader`
+    : `${fileStep[2]} and ${loaderStep[2].replace(/^./, c => c.toLowerCase())}`
   const steps = [
     ['Locating Marvel Rivals', 'We’re finding the game folder where your mods belong.', 'Found Marvel Rivals'],
-    supportStep,
+    [title, description, result],
     ['Checking 3D previews', 'We’re checking whether this PC can render installed skins for Loadouts.', previews ? '3D previews available in Loadouts' : 'Previews unavailable. Mods still work.'],
   ]
   const last = steps.length - 1
