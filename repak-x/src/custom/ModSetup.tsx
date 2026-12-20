@@ -52,12 +52,13 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
   const changedLoader = loaderAction !== 'check' && loaderAction !== 'keep'
   const [title, description, summary] = fileStep && !changedLoader ? fileStep : loaderStep
   const result = !fileStep || !changedLoader ? summary
+    : fileChange === 'install' && loaderAction === 'install' ? 'Installed the bypass and mod loader'
     : fileChange === loaderAction ? `${fileStep[2]} and the mod loader`
     : `${fileStep[2]} and ${loaderStep[2].replace(/^./, c => c.toLowerCase())}`
   const steps = [
-    ['Locating Marvel Rivals', 'We’re finding the game folder where your mods belong.', 'Found Marvel Rivals'],
+    ['Locating Marvel Rivals', 'We’re finding the game folder where your mods belong.', launcher ? 'Found Marvel Rivals on' : 'Found Marvel Rivals'],
     [title, description, result],
-    ['Checking 3D previews', 'We’re checking whether this PC can render installed skins for Loadouts.', previews ? '3D previews available in Loadouts' : 'Previews unavailable. Mods still work.'],
+    ['Checking 3D previews', 'We’re checking whether this PC can render installed skins for Loadouts.', previews ? 'Set up mod previews' : 'Previews unavailable. Mods still work.'],
   ]
   const last = steps.length - 1
 
@@ -166,7 +167,7 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
         </div>
         {details ? <aside id="fr-details" className="fr-files">
           <strong>Your game folder</strong>
-          <p>Setup finds Marvel Rivals and adds any missing files the game needs to read mods. It updates older versions and keeps your mods and loadouts.</p>
+          <p>The bypass lets Marvel Rivals read custom mod files. Setup installs or updates it as needed and keeps your mods and loadouts.</p>
           <strong>When you start the game</strong>
           <p>The game loads the mods you turn on in Library. You can switch them off individually or turn off Loader and bypass in Setup to stop them all.</p>
           <strong>Skin previews</strong>

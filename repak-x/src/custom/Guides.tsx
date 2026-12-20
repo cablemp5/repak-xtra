@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Pause, CircleHelp, FileArchive, FileMusic, Image, Layers, Play, RefreshCw, RotateCcw, Crosshair, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Pause, CircleHelp, FileArchive, FileMusic, Image, Layers, Play, RefreshCw, RotateCcw, Crosshair, X } from 'lucide-react'
 import { useDialogFocus } from './dialogFocus'
 import './guides.css'
 
@@ -49,6 +49,10 @@ function Demo({ topic }: { topic: Topic }) {
   const [playing, setPlaying] = useState(false)
   const last = frame === steps.length - 1
   const [stepName, image, instruction] = steps[frame] ?? steps[0]
+  function move(delta: number) {
+    setPlaying(false)
+    setFrame(frame + delta)
+  }
   const action = playing ? 'Pause' : last ? 'Replay' : 'Play'
   const Icon = playing ? Pause : last ? RotateCcw : Play
   useEffect(() => {
@@ -64,16 +68,15 @@ function Demo({ topic }: { topic: Topic }) {
     <div className="guide-demo">
       <div className="guide-caption">
         <h3>{guides[topic].title}</h3>
-        <button className="lo-text-btn guide-replay" onClick={() => { if (last) setFrame(0); setPlaying(!playing) }}><Icon size={14} />{action}</button>
+        <div className="guide-controls" role="group" aria-label="Guide playback">
+          <button className="guide-skip" title="Previous screenshot" aria-label="Previous screenshot" disabled={frame === 0} onClick={() => move(-1)}><ChevronLeft size={16} /></button>
+          <button className="lo-text-btn guide-replay" onClick={() => { if (last) setFrame(0); setPlaying(!playing) }}><Icon size={14} />{action}</button>
+          <button className="guide-skip" title="Next screenshot" aria-label="Next screenshot" disabled={last} onClick={() => move(1)}><ChevronRight size={16} /></button>
+        </div>
       </div>
       <p aria-live="polite">{instruction}</p>
       <div className="guide-stage">
         <img key={image} src={new URL(`./guides/${image}.webp`, import.meta.url).href} alt={`${guides[topic].title}, step ${frame + 1}: ${stepName}`} />
-      </div>
-      <div className="guide-steps" role="group" aria-label="Guide steps">
-        {steps.map(([step], i) => <button key={step} aria-current={i === frame ? 'step' : undefined} onClick={() => { setPlaying(false); setFrame(i) }}>
-          <span>{i + 1}</span>{step}
-        </button>)}
       </div>
     </div>
   )

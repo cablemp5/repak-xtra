@@ -201,6 +201,7 @@ html[data-motion="off"] :is(.ob-tree li, .ob-spin, .ob-pop) { animation: none !i
 .fr-copy small { gap: 6px; color: var(--text-secondary); font-size: var(--fs-small); font-weight: 400; }
 .fr-results { list-style: none; padding: 0; margin: 20px 0 0; }
 .fr-results li { min-height: 37px; font-size: var(--fs-group); gap: 9px; line-height: 1.4; }
+.fr-results small { font: inherit; color: inherit; }
 .fr-results li > svg { flex: none; color: #3ecf6e; }
 .fr-results li > svg.lucide-minus { color: var(--text-secondary); }
 .fr-setup .fr-current { display: flex; flex-direction: column; justify-content: flex-end; min-height: 292px; }
