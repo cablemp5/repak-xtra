@@ -47,7 +47,7 @@ export function cueFor(target: Element): Cue | null {
   const el = target.closest('button, a[href], [role="button"], [role="tab"], [role="switch"], [role="checkbox"], [role="option"], .custom-dropdown-item, .context-menu-item, input[type="checkbox"]')
   if (!el || el.matches(':disabled, [aria-disabled="true"], .context-menu-item.is-disabled')) return null
   if (el.closest('.sound-pack')) return null // the pack picker plays its own cue, in the pack just picked
-  if (el.matches('.snd-preset-row .lo-icon')) return null // a Built-in sound's Play: the sound itself answers the click
+  if (el.matches('.snd-preset-row .lo-icon, .snd-listen')) return null // play the preview without a click over it
   const on = el.getAttribute('aria-checked') === 'true' || (el as HTMLInputElement).checked === true
   if (el.matches('[role="switch"], [role="checkbox"], input[type="checkbox"]')) return ['toggle', { direction: on ? 'back' : 'forward' }]
   if (el.closest('.lo-media-arrow')) return ['navigate', { direction: el.classList.contains('is-prev') ? 'back' : 'forward', emphasis: 'subtle' }]
@@ -136,6 +136,8 @@ if (import.meta.env.DEV) {
   console.assert(cueFor(r)?.[0] === 'toggle' && cueFor(r)?.[1]?.direction === 'forward', 'a role button keeping its heroes toggles forward')
   const s = document.createElement('span')
   console.assert(cueFor(s) === null, 'plain text is silent')
+  const preview = document.createElement('button'); preview.className = 'snd-listen'
+  console.assert(cueFor(preview) === null, 'audio previews play without a click over them')
   const m = document.createElement('div'); m.className = 'context-menu-item'
   console.assert(cueFor(m)?.[0] === 'select', 'a right-click menu item selects')
   m.classList.add('danger')

@@ -21,3 +21,7 @@
 - Fixed files the app replaces being left half written when a save failed or the game had the file open
 - Loadout cards with mods that are not installed now show an amber tint and the "not installed" count above the name, and partly on cards get a grey tint
 - Added separate uninstall options for saved data and managed game files, keeping shared data while another copy remains
+- Added separate Dash and Dash reset sounds for Black Panther under Heroes in the Sound Editor
+- Added playback progress and side-by-side previews of replacements and original sounds
+- Added filename search to the Sound Editor
+- Added Undo for Revert and Clear all, with a retry option for sounds that could not be restored
