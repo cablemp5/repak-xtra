@@ -146,16 +146,17 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
               <span style={{ transform: `scaleX(${progress / steps.length})` }} />
             </div>
           </>}
-          {stage === 'idle' && <p>We’ll find Marvel Rivals and get the game ready to load your mods. We’ll keep any mods and loadouts you already have.</p>}
+          {stage === 'idle' && <p>We’ll find Marvel Rivals and set it up to load the mods you turn on in Library. Your existing mods and loadouts stay in place.</p>}
           {ready && <ul className="fr-results">
             {steps.map(([, , label], n) => <li key={n} style={{ animationDelay: `calc(${n} * var(--stagger-stagger))` }}>
               {n === 3 && !previews ? <Minus aria-hidden="true" /> : <Check aria-hidden="true" strokeWidth={2.75} />}
               {label}{n === 0 && source}
             </li>)}
           </ul>}
+          {stage === 'choose' && <p>Choose the installation you usually launch. We’ll set up mods only in that game folder.</p>}
           {stage === 'choose' && <InstallRows installs={installs.map(i => ({ ...i, current: false }))} busy={null} onPick={i => void start(i)} />}
-          {stage === 'game' && <p>Close the game so setup can finish safely, then try again.</p>}
-          {stage === 'missing' && <p>We couldn’t find the game. Choose the folder where you installed Marvel Rivals.</p>}
+          {stage === 'game' && <p>Marvel Rivals is using files we need to update. Close the game, then click Try again.</p>}
+          {stage === 'missing' && <p>We couldn’t find the game automatically. Click Choose folder and select your Marvel Rivals installation.</p>}
           {error && <p role="alert">{error}</p>}
         </div>
         {details ? <aside id="fr-details" className="fr-files">

@@ -150,7 +150,7 @@ html[data-motion="off"] :is(.ob-tree li, .ob-spin, .ob-pop) { animation: none !i
 .fr-art img:nth-child(3) { height: 145%; left: 47%; top: 16%; filter: none; }
 .fr-art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(0deg, var(--bg-dark), transparent 23%); }
 .fr-copy { width: 43%; padding: 38px; position: relative; box-sizing: border-box; }
-.fr-copy h2 { margin: 0; font-size: var(--fs-page); letter-spacing: -.035em; font-weight: 600; }
+.fr-copy h2 { margin: 0; }
 .fr-copy h2 > :first-child { display: block; margin-top: 7px; max-width: 100%; }
 .fr-copy p { margin: 18px 0; color: var(--text-secondary); font-size: var(--fs-group); line-height: 1.55; text-wrap: pretty; overflow-wrap: anywhere; }
 .fr-actions, .fr-nav, .fr-modal .btn-primary { display: flex; align-items: center; gap: 8px; }
@@ -189,11 +189,14 @@ html[data-motion="off"] :is(.ob-tree li, .ob-spin, .ob-pop) { animation: none !i
 .fr-setup .ins-rows > li:first-child { border-top: 1px solid transparent; }
 .fr-setup .ins-path { font-size: var(--fs-small); white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
 .fr-setup .fr-copy > p { max-width: 345px; }
+.fr-setup .fr-copy:has(.ins-rows) p { margin-bottom: 0; }
+.fr-setup .fr-copy:has(.ins-rows) .ins-rows { margin-top: 14px; }
 .fr-copy:has(.ins-rows) + .fr-examples { left: 50%; }
 .fr-setup .ins-rows .ins-row { height: auto !important; min-height: 64px !important; padding: 10px 14px !important; }
 .fr-current > div:first-child, .fr-results li, .fr-copy small { display: flex; align-items: center; gap: 12px; }
 .fr-current > div:first-child { font-size: var(--fs-body); color: var(--text-secondary); margin-bottom: 12px; }
-.fr-modal .fr-setup .fr-current h2 { font-size: calc(var(--fs-page) * 1.68); line-height: 1.13; max-width: 8.4em; text-wrap: balance; }
+.fr-modal :is(.fr-copy h2, .wi-title) { font: 600 calc(var(--fs-page) * 1.68)/1.13 var(--font-primary); letter-spacing: -.035em; text-wrap: balance; }
+.fr-modal .fr-setup .fr-current h2 { max-width: 8.4em; text-wrap: balance; }
 .fr-examples .wi-card.is-dim { filter: grayscale(.65); opacity: .4; }
 .fr-copy small { gap: 6px; color: var(--text-secondary); font-size: var(--fs-small); font-weight: 400; }
 .fr-results { list-style: none; padding: 0; margin: 20px 0 0; }
@@ -227,7 +230,6 @@ html[data-motion="off"] :is(.ob-tree li, .ob-spin, .ob-pop) { animation: none !i
 .fr-modal .ob-choice .wi-card-body b { font-size: var(--fs-small); }
 .fr-modal .ob-choice:hover { background: var(--quiet-hover); }
 .fr-modal .fr-setup-slot { min-height: 0; overflow: auto; }
-.fr-modal .fr-setup h2 { font-size: calc(var(--fs-page) * 1.33); }
 .fr-modal .ob-choices { display: grid; gap: 14px; }
 .fr-modal .ob-choice-text b { display: flex; align-items: center; gap: 7px; }
 .fr-modal .ob-hint, .fr-modal .ob-note { padding: 0 28px; color: var(--text-secondary); }

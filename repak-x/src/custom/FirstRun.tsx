@@ -129,11 +129,11 @@ function FirstMod({ mods, details, addFiles, finish }: { mods: Mod[]; details?: 
     <>
       <div className="wi-head">
         <h2 className="wi-title" id="fr-title">{count ? `${plural(count, 'mod')} found` : 'Add your first mod'}</h2>
-        <p className="wi-lede">{count ? (canGroup ? 'Review suggested loadouts or go straight to Loadouts.' : 'Your mods are already here. Go to Loadouts or add another mod.') : 'Drop the file here or choose it below. Review the mod, then click Install.'}</p>
+        <p className="wi-lede">{count ? (canGroup ? 'We found mods you can switch on together. Review the suggested groups or go straight to Loadouts.' : 'Your mods are already in Library. Open Loadouts to switch between saved sets, or add another mod below.') : 'Drop your download here or choose a file below. Review the mod, then select “Install and save loadout”.'}</p>
       </div>
       <div className="modal-body fr-body ob-choices">
         {canGroup ? <Choice onClick={sort} stage={<Smart f={{ smart, shots }} />} title="Smart loadouts" text="Review suggested groups and keep the ones you want." />
-          : <Choice onClick={() => void openUrl(NEXUS)} stage={<img className="ob-nexus" src={nexusBanner} alt="" />} title="Browse Nexus Mods" text="Download a mod in your browser, then come back here." />}
+          : <Choice onClick={() => void openUrl(NEXUS)} stage={<img className="ob-nexus" src={nexusBanner} alt="" />} title="Browse Nexus Mods" text="Download a Marvel Rivals mod, then drag it here from Downloads." />}
         <Choice onClick={addFiles} stage={<Upload className="ob-upload" size={38} strokeWidth={1.5} />} title="Choose a file" text="Pick a .zip, .rar, .7z or .pak file. No need to unzip it." />
         <p className="fr-hint">{!available ? 'Previews are unavailable. You can still install and use mods.' : auto
           ? 'Save a loadout to switch the mod on or off and see its preview when available.'
