@@ -32,14 +32,27 @@ pub(crate) fn verify(paks: &Path, toc: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn repair(paks: &Path, toc: &Path, out: &Path) -> Result<(), String> {
+fn timer() -> impl FnMut(&str) {
+    let mut start = std::env::var_os("REPAKXTRA_TIMING").map(|_| std::time::Instant::now());
+    move |step| {
+        if let Some(at) = &mut start {
+            eprintln!("[names timing] {step}: {} us", at.elapsed().as_micros());
+            *at = std::time::Instant::now();
+        }
+    }
+}
+
+fn repair(paks: &Path, toc: &Path, out: &Path, lap: &mut impl FnMut(&str)) -> Result<(), String> {
     let request = serde_json::json!({"action":"repair_package_names", "file_path":toc, "output_path":out, "game_paks":paks});
     let reply = uasset_toolkit::invoke_json(&request.to_string()).map_err(|e| e.to_string())?;
     let result: serde_json::Value = serde_json::from_str(&reply).map_err(|e| e.to_string())?;
     if result["success"] != true {
         return Err(result["message"].as_str().unwrap_or("Package name repair failed").to_owned());
     }
-    verify(paks, out)
+    lap("repair and chunk checks");
+    let result = verify(paks, out);
+    lap("verify names");
+    result
 }
 
 pub(crate) fn main_file(source: &Path) -> Result<PathBuf, String> {
@@ -106,26 +119,37 @@ pub(crate) fn confirm_snapshot(path: &Path, expected: &str) -> Result<Files, Str
 
 // Only publish a complete checked trio. A name-only repair keeps the original .pak and every other chunk byte.
 pub(crate) fn stage(paks: &Path, source: &Path, out: &Path, names_only: bool) -> Result<bool, String> {
+    let mut lap = timer();
     crate::xtra_lock::output(out).map_err(crate::xtra_ops::refusal)?;
     let toc = crate::xtra_vfx_check::selected_toc(source)?;
     let files = checked_files(&toc)?;
     let key = aes_key();
-    let wrong = Index::stock(paks, &key)?.wrong_package_name(&toc, &key)?;
-    if names_only && !wrong { return Ok(false); }
+    lap("input");
+    let stock = Index::stock(paks, &key)?;
+    lap("stock index");
+    let wrong = stock.wrong_package_name(&toc, &key)?;
+    if names_only && !wrong {
+        lap("already correct");
+        return Ok(false);
+    }
+    lap("compare names");
     let pak = &files.last().ok_or("Missing companion .pak")?.0;
     let io = |e: std::io::Error| e.to_string();
     let dir = tempfile::tempdir_in(out.parent().ok_or("Missing output folder")?).map_err(io)?;
     let staged = dir.path().join("checked.utoc");
+    lap("prepare stage");
     if wrong {
-        repair(paks, &toc, &staged)?;
+        repair(paks, &toc, &staged, &mut lap)?;
     } else {
         for ext in ["utoc", "ucas"] {
             std::fs::copy(companion(&toc, ext), companion(&staged, ext)).map_err(io)?;
         }
     }
     std::fs::copy(pak, companion(&staged, "pak")).map_err(io)?;
+    lap("copy");
     if checked_files(&toc)? != files { return Err("The mod changed during repair. Run the update again.".into()); }
     publish(&staged, out)?;
+    lap("recheck and publish");
     Ok(true)
 }
 
@@ -141,11 +165,14 @@ fn publish(staged: &Path, out: &Path) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn xtra_vfx_names(game_paks: String, source: String, output_base: String, names_only: bool, editable: bool) -> Result<bool, String> {
+    let mut lap = timer();
     tauri::async_runtime::spawn_blocking(move || {
         // Editable packages are staged by the shader check for this exact input.
         if names_only && editable {
+            lap("early return");
             return Ok(false);
         }
+        lap("dispatch");
         let out = PathBuf::from(format!("{output_base}.utoc"));
         stage(Path::new(&game_paks), Path::new(&source), &out, names_only)
     }).await.map_err(|e| e.to_string())?

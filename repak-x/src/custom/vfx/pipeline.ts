@@ -170,13 +170,25 @@ export const fixedName = (modPath: string) => {
   return v ? `${v[1]}_UPDATED_V${(Number(v[2]) || 1) + 1}_9999999_P` : `${b}_UPDATED_9999999_P`
 }
 
-async function mapLimit<T, R>(items: T[], limit: number, worker: (item: T, i: number) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length)
+async function mapLimit<T>(items: T[], limit: number, worker: (item: T) => Promise<void>) {
   let next = 0
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
-    while (next < items.length) { const i = next++; out[i] = await worker(items[i], i) }
-  }))
-  return out
+  const jobs = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) await worker(items[next++])
+  })
+  try { await Promise.all(jobs) }
+  catch (error) {
+    // In-flight writes must finish before run_done removes the staging directory.
+    next = items.length
+    await Promise.allSettled(jobs)
+    throw error
+  }
+}
+
+function relaidSuffix(path: string, relaid: Set<string>) {
+  for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) {
+    if (relaid.has(path.slice(i + 1))) return true
+  }
+  return false
 }
 
 const plural = (n: number, word: string, many = `${word}s`) => `${n.toLocaleString()} ${n === 1 ? word : many}`
@@ -302,7 +314,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
   const check = () => { if (o.cancelled?.()) throw new Cancelled() }
   const relaid = new Set<string>() // file names rewritten in today's layout
   const asset = (path: string, kind: AssetKind, detail: string) => {
-    if ([...relaid].some(k => assetKey(path).endsWith('/' + k))) detail = detail.replace(/kept as it was/i, m => `${m[0]}ept, rewritten in the new game build's layout`)
+    if (relaid.size && /kept as it was/i.test(detail) && relaidSuffix(assetKey(path), relaid)) detail = detail.replace(/kept as it was/i, m => `${m[0]}ept, rewritten in the new game build's layout`)
     report.assets.push({ name: stem(path), path, kind, detail }); if (kind in report.counts) report.counts[kind as keyof typeof report.counts]++
   }
   const warn = (w: string) => { report.warnings.push(w); log(w, 'warning') }
@@ -735,23 +747,23 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
     const have = new Set(index.have), absent = new Set<string>()
     const wanted = editable.map(p => assetKey(vanillaRel(rel(p))))
     const missing = editable.filter((p, i) => !have.has(wanted[i]) && !absent.has(wanted[i]))
-    let fresh: string[] = []
+    let fresh = new Set<string>()
     if (missing.length) {
       log(`Extracting ${plural(missing.length, 'game file')} (${wanted.length - missing.length} already extracted).`)
       // material instances extract without dependencies, most of the extract's time; blueprints keep theirs, as parent properties may live elsewhere
       const noDeps = missing.filter(p => types.get(assetKey(slash(p)))?.kind === 'material_instance').map(p => rel(p).replace(/\.uasset$/i, ''))
       const got = await invoke<string[]>('vfx_extract_vanilla_assets', { gamePaks: o.gamePaksPath, outputDir: dirs.vanillaExtract, filterPatterns: missing.map(p => rel(p).replace(/\.uasset$/i, '')), noDeps })
       const asked = new Set(missing.map(p => assetKey(vanillaRel(rel(p)))))
-      fresh = [...new Set(got.map(p => assetKey(relativeTo(p, dirs.vanillaExtract))).filter(k => asked.has(k)))]
-      for (const k of asked) if (!fresh.includes(k)) absent.add(k)
+      fresh = new Set(got.map(p => assetKey(relativeTo(p, dirs.vanillaExtract))).filter(k => asked.has(k)))
+      for (const k of asked) if (!fresh.has(k)) absent.add(k)
     } else log(`All ${plural(wanted.length, 'game file')} already extracted.`)
 
     enter(5)
-    if (fresh.length) {
+    if (fresh.size) {
       // the extract wrote the list of exactly these, so only they convert (the dependencies stay for schemas)
       const converted = new Set((await invoke<string[]>('vfx_convert_uassets_to_json', { usmapPath: o.usmapPath, inputDir: dirs.vanillaExtract, outputDir: dirs.vanillaJson }))
         .map(p => assetKey(relativeTo(p, dirs.vanillaJson))))
-      fresh.filter(k => converted.has(k)).forEach(k => have.add(k))
+      for (const k of fresh) if (converted.has(k)) have.add(k)
     }
     const saveIndex = () => writeJsonText(dirs.vanillaIndex, JSON.stringify({ have: [...have] }))
     await saveIndex()
@@ -779,7 +791,7 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
         // a different parent material, mesh or material than the game's would be lost on a rebuild, so the mod's own copy stays
         const extra = uncarriedPackages(e.packages, json, e.params).map(k => k.split('/').pop())
         // one cooked for an older build keeps its shader data, which the game may draw gray: said in the report
-        if (relaid.has(key) || [...relaid].some(k => key.endsWith('/' + k))) { gray.push(stem(p)); log(`${stem(p)}: kept with its own parent material and the shader data of an older game build. It may show gray in the game.`, 'warning') }
+        if (relaid.has(key) || relaidSuffix(key, relaid)) { gray.push(stem(p)); log(`${stem(p)}: kept with its own parent material and the shader data of an older game build. It may show gray in the game.`, 'warning') }
         swapped++; own.push(p); asset(p, 'passed', `Kept as it was: it uses ${namesMore(extra.map(String))} where the game's file does not, which an update cannot carry.`)
       }
       else {
@@ -963,6 +975,8 @@ async function rebuild(o: FixOptions): Promise<VfxReport> {
 }
 
 if (import.meta.env.DEV) {
+  const relaid = new Set(['a/b', 'c'])
+  console.assert(relaidSuffix('x/a/b', relaid) && relaidSuffix('x/c', relaid) && !relaidSuffix('xa/b', relaid) && !relaidSuffix('a/b', relaid), 'rewritten paths match only after a slash')
   const sample: VfxReport = { mod: '', name: '', status: 'fixed', assets: [], warnings: [], counts: { updated: 0, same: 0, added: 0, passed: 1, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 1 }, ms: 0, steps: [] }
   const placed = { fixed: 'updated.pak', source: 'old.pak', original: 'old.bak_repak', turnedOff: true, replaced: true }
   console.assert(repairedPaths({ ...sample, placed }).join() === 'updated.pak,old.bak_repak', 'an installed update clears itself and its original')
