@@ -438,15 +438,19 @@ if ($env:RX_TEST -ne '1') {
     $started = $null
     try { $started = Start-Process -FilePath $new -PassThru; $null = $started.Handle } catch { }
     $said = { (Get-Content -Raw -LiteralPath $marker -ErrorAction SilentlyContinue) -match "^\s*$($env:RX_EDITION)\s*$" }
-    # a question before the window (xtra_identity.rs ask_continue) waits on the user: the 60 s start again once it is answered
+    # a question before the window (xtra_identity.rs ask_continue) waits on the user. Its file says 'open' while it shows,
+    # then 'answered': the 60 s run from the answer's own time, so a late look (the last poll, a sleep) never cuts them short
     $asking = Join-Path $temp ("asking-" + $env:REPAKXTRA_INSTALL_READY)
     if ($started) {
         $health = if ($env:RX_HEALTH) { [int]$env:RX_HEALTH } else { 60 }
         $deadline = (Get-Date).AddSeconds($health)
-        # the question is looked for before the deadline: one asked in the last poll, or open across a sleep, still counts
         while (-not (Test-Path -LiteralPath $marker) -and -not $started.HasExited) {
-            if (Test-Path -LiteralPath $asking) { $deadline = (Get-Date).AddSeconds($health) }
-            elseif ((Get-Date) -ge $deadline) { break }
+            $question = Get-Item -LiteralPath $asking -ErrorAction SilentlyContinue
+            if ($question) {
+                $answered = (Get-Content -Raw -LiteralPath $asking -ErrorAction SilentlyContinue) -match 'answered'
+                $deadline = if ($answered) { $question.LastWriteTime.AddSeconds($health) } else { (Get-Date).AddSeconds($health) }
+            }
+            if ((Get-Date) -ge $deadline) { break }
             Start-Sleep -Milliseconds 200
         }
     }
@@ -540,14 +544,15 @@ pub(crate) fn note_timed_start(check: Option<&str>) {
 pub(crate) fn while_asking<T>(ask: impl FnOnce() -> T) -> T {
     let asking = keep_while_asking_in(&update_dir(), TIMED_START.load(std::sync::atomic::Ordering::Relaxed), &started_marker());
     let answer = ask();
-    if let Some(f) = asking { let _ = std::fs::remove_file(f); }
+    // kept, not removed: the script times the window from this write, however late it looks
+    if let Some(f) = asking { let _ = std::fs::write(f, b"answered"); }
     answer
 }
 
-/// The file to remove once the question is answered, for an installer start.
+/// For an installer start, the file that says the question is open, rewritten once it is answered.
 fn keep_while_asking_in(dir: &Path, timed: bool, marker: &str) -> Option<PathBuf> {
     match marker.strip_prefix("started-") {
-        Some(id) => { let f = dir.join(format!("asking-{id}")); std::fs::write(&f, b"").ok().map(|()| f) }
+        Some(id) => { let f = dir.join(format!("asking-{id}")); std::fs::write(&f, b"open").ok().map(|()| f) }
         None => { if timed { started_ok_in(dir, marker, || (), || ()) } None }
     }
 }
@@ -916,12 +921,24 @@ mod tests {
     #[test]
     fn an_installer_start_answered_after_the_wait_keeps_the_install() {
         // what ask_continue does on an installer start: says it is asking, the user answers after the wait, the window loads
-        let asks = format!("@echo.> \"%RX_TEMP%\\asking-%REPAKXTRA_INSTALL_READY%\"\r\n@ping -n 9 127.0.0.1 >nul\r\n\
-            @del \"%RX_TEMP%\\asking-%REPAKXTRA_INSTALL_READY%\"\r\n{}", String::from_utf8(says_edition()).unwrap());
+        let asks = format!("@echo open> \"%RX_TEMP%\\asking-%REPAKXTRA_INSTALL_READY%\"\r\n@ping -n 9 127.0.0.1 >nul\r\n\
+            @echo answered> \"%RX_TEMP%\\asking-%REPAKXTRA_INSTALL_READY%\"\r\n@ping -n 3 127.0.0.1 >nul\r\n{}", String::from_utf8(says_edition()).unwrap());
         let (code, app, target) = install("inst-asks", asks.as_bytes(), crate::xtra_edition::NAME, 0, false);
         assert_eq!(code, Some(0));
         assert!(target.join("run.cmd").is_file(), "installed");
         assert!(!app.join("old-started.txt").exists(), "the old copy is not reopened");
+        let _ = fs::remove_dir_all(target.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn an_answered_question_still_rolls_back_a_copy_that_never_loads() {
+        // the wait runs from the answer: a copy that hangs after it is undone then, not when it finally exits
+        let hangs = b"@echo answered> \"%RX_TEMP%\\asking-%REPAKXTRA_INSTALL_READY%\"\r\n@ping -n 40 127.0.0.1 >nul\r\n";
+        let begun = std::time::Instant::now();
+        let (code, app, target) = install("inst-answered-hang", hangs, crate::xtra_edition::NAME, 0, false);
+        assert_eq!(code, Some(2));
+        assert!(begun.elapsed() < std::time::Duration::from_secs(35), "undone {:?} in, before the copy exits", begun.elapsed());
+        assert!(old_reopened(&app));
         let _ = fs::remove_dir_all(target.parent().unwrap().parent().unwrap().parent().unwrap());
     }
 
