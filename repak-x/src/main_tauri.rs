@@ -43,7 +43,6 @@ mod xtra_buildmark; // repakxtra: test and dev copies color their taskbar icon
 mod xtra_opacity; // repakxtra: Settings > Interface > Window opacity
 mod xtra_export; // repakxtra: export a loadout as a zip
 mod xtra_shortcut; // repakxtra: desktop shortcut
-mod xtra_trust; // repakxtra: Settings > Is it safe? (this exe's SHA-256)
 mod xtra_identity; // repakxtra: its own app identifier, beside Repak X
 mod xtra_datadir; // repakxtra: its own data folder, %APPDATA%\repakxtra
 mod xtra_crash; // repakxtra: crash facts for the setup report, crash suspects
@@ -823,8 +822,25 @@ fn watch_mods_folder(window: &Window, game_path: &Path, watcher_state: &WatcherS
     }
 }
 
+// A complete scan of a different folder cannot tell us which test files are missing.
+fn crash_test_mods(state: &Arc<Mutex<AppState>>, expected: &Path) -> Result<Vec<ModEntry>, String> {
+    let root = state.lock().unwrap().game_path.clone();
+    if root != expected && !matches!((root.canonicalize(), expected.canonicalize()), (Ok(a), Ok(b)) if a == b) {
+        return Err(format!("Select the original mods folder in Settings > General, then try again: {}", expected.display()));
+    }
+    // Walk with the saved spelling so every returned path uses the same prefix as the test.
+    let saved = expected.to_path_buf();
+    if !saved.is_dir() { return Err("The original mods folder is unavailable. Check the folder and try again.".into()); }
+    let (mods, _) = walk_mods(state, &saved, None, &|_| (), &|| false, true)?;
+    if !saved.is_dir() || state.lock().unwrap().game_path != root { return Err("The mods folder changed. Try again.".into()); }
+    Ok(mods)
+}
+
 #[tauri::command]
-async fn get_pak_files(updater_list: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModEntry>, String> {
+async fn get_pak_files(updater_list: Option<bool>, test_root: Option<PathBuf>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<ModEntry>, String> {
+    if let Some(expected) = test_root {
+        return crash_test_mods(state.inner(), &expected);
+    }
     let stop = xtra_vfx::list_stop();
     list_mods(state.inner(), &|_| (), &|| updater_list == Some(true) && stop()) // repakxtra
 }
@@ -836,10 +852,10 @@ async fn get_pak_files(updater_list: Option<bool>, state: State<'_, Arc<Mutex<Ap
 /// other window).
 fn list_mods(state: &Arc<Mutex<AppState>>, at: &dyn Fn(ListStep), stop: &dyn Fn() -> bool) -> Result<Vec<ModEntry>, String> {
     let game_path = state.lock().unwrap().game_path.clone(); // copied, so the walk never holds up other commands
-    let (mut mods, walk) = walk_mods(state, &game_path, None, at, stop)?;
+    let (mut mods, walk) = walk_mods(state, &game_path, None, at, stop, false)?;
     if let Walk::Outdated(era) = walk {
         at(ListStep::Again);
-        if let Ok((again, Walk::Followed)) = walk_mods(state, &game_path, Some(era), at, stop) {
+        if let Ok((again, Walk::Followed)) = walk_mods(state, &game_path, Some(era), at, stop, false) {
             mods = again;
         }
     }
@@ -864,12 +880,13 @@ enum Walk {
 }
 
 /// repakxtra: the mods in `game_path`. `since`: the era the walk this one repeats began in.
-fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u64>, at: &dyn Fn(ListStep), stop: &dyn Fn() -> bool) -> Result<(Vec<ModEntry>, Walk), String> {
+fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u64>, at: &dyn Fn(ListStep), stop: &dyn Fn() -> bool, require_complete: bool) -> Result<(Vec<ModEntry>, Walk), String> {
     let scan_started = std::time::Instant::now();
 
     info!("Loading mods from: {}", game_path.display());
 
     if game_path.as_os_str().is_empty() {
+        if require_complete { return Err("Select the original mods folder before restoring mods.".into()); }
         return Ok((Vec::new(), Walk::Followed)); // repakxtra: no game folder yet (a first launch): no mods, not an error toast
     }
     if !game_path.exists() {
@@ -967,6 +984,7 @@ fn walk_mods(state: &Arc<Mutex<AppState>>, game_path: &PathBuf, since: Option<u6
     // repakxtra: tags, previews, and install records follow mods Repak X renamed with "_" for spaces, and mods renamed or
     // moved outside the app (xtra_fingerprints.rs)
     if walk_failed {
+        if require_complete { return Err("A folder could not be read. Check access to the mods folder and try again.".into()); }
         log::warn!("[relink] skipped: a folder in the mods folder could not be read");
     }
     let paths: Vec<PathBuf> = mods.iter().map(|m| m.path.clone()).collect();
@@ -4520,7 +4538,7 @@ mod list_mods_tests {
         }
         /// The Mod Updater's window lists the folder at the same time and is first to the records.
         fn other_window(&self) {
-            walk_mods(&self.state, &self.mods, None, &|_| (), &|| false).unwrap();
+            walk_mods(&self.state, &self.mods, None, &|_| (), &|| false, false).unwrap();
         }
         fn add(&self, name: &str) {
             std::fs::write(self.mods.join(name), b"new").unwrap();
@@ -4543,6 +4561,47 @@ mod list_mods_tests {
         v
     }
     const HAT: &str = "zzListHat_9999999_P.pak";
+
+    #[test]
+    fn crash_recovery_rejects_a_different_readable_folder() {
+        let r = Renamed::new();
+        let other = r.mods.with_extension("other");
+        std::fs::create_dir(&other).unwrap();
+        r.state.lock().unwrap().game_path = other;
+        assert!(matches!(crash_test_mods(&r.state, &r.mods), Err(e) if e.contains("original mods folder")));
+        r.state.lock().unwrap().game_path = r.mods.clone();
+        assert_eq!(names(&crash_test_mods(&r.state, &r.mods).unwrap()), [HAT]);
+    }
+
+    #[test]
+    fn crash_recovery_requires_a_directory() {
+        let r = Renamed::new();
+        let file = r.mods.join(HAT);
+        r.state.lock().unwrap().game_path = file.clone();
+        assert!(crash_test_mods(&r.state, &file).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn crash_recovery_preserves_saved_paths_across_windows_spellings() {
+        let r = Renamed::new();
+        for picked in [r.mods.to_string_lossy().replace('\\', "/"), r.mods.with_file_name("~MODS").to_string_lossy().into_owned()] {
+            r.state.lock().unwrap().game_path = picked.into();
+            let rows = crash_test_mods(&r.state, &r.mods).unwrap();
+            assert_eq!(rows[0].path.as_os_str(), r.mods.join(HAT).as_os_str());
+        }
+    }
+
+    #[test]
+    fn crash_recovery_rejects_an_incomplete_walk() {
+        let r = Renamed::new();
+        let result = walk_mods(&r.state, &r.mods, None, &|step| {
+            if step == ListStep::Begins {
+                std::fs::rename(&r.mods, r.mods.with_extension("unavailable")).unwrap();
+            }
+        }, &|| false, true);
+        assert!(matches!(result, Err(e) if e.contains("could not be read")));
+    }
 
     #[test]
     fn a_mod_switched_while_the_list_is_read_keeps_its_size_date_and_container() {
@@ -9705,7 +9764,6 @@ fn main() {
             xtra_export::export_loadout_zip, // repakxtra: export a loadout as a zip
             xtra_shortcut::shortcut_status, // repakxtra: desktop shortcut
             xtra_shortcut::shortcut_create,
-            xtra_trust::xtra_self_sha256, // repakxtra: Settings > Is it safe?
             xtra_identity::xtra_upstream_running, // repakxtra: beside Repak X
             xtra_crash::xtra_newest_crash, // repakxtra: setup report
             xtra_crash::xtra_crash_by_id, // repakxtra: Crash suspects
@@ -9797,8 +9855,6 @@ fn main() {
             xtra_offfiles::xtra_stage_off_files, // repakxtra: .pak.off files
             xtra_kit::preview_kit_install_blender, // repakxtra: Blender with winget
             xtra_previews::previews_doctor, // repakxtra: can this PC make previews
-            xtra_previews::preview_rim_get, // repakxtra: Settings > Previews rim light on or off
-            xtra_previews::preview_rim_set,
             xtra_previews::cancel_mod_previews,
             xtra_previews::save_preview_draw_bytes,
             xtra_capture::capture_game_status, // repakxtra: capture preview in game

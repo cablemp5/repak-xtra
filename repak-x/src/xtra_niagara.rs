@@ -1104,7 +1104,13 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         }
         crate::xtra_broken::scan_progress(&app, "effects", i, total, &path);
         let _ = std::fs::remove_dir_all(&work); // nothing of the mod before it
-        let Some(outcome) = crate::xtra_vfx::unless_stopped(old_layout_of(&game_paks, &usmap, &utoc, &probes, None, &work)).await else { break };
+        let check = old_layout_of(&game_paks, &usmap, &utoc, &probes, None, &work);
+        let miss = if uasset_toolkit::trace::enabled() && key.strip_suffix(&build).is_some_and(|prefix| cache.keys().any(|k| k.starts_with(prefix))) {
+            "effects-game-changed"
+        } else {
+            "effects-key-absent"
+        };
+        let Some(outcome) = crate::xtra_vfx::unless_stopped(uasset_toolkit::trace::scan(&utoc, miss, check)).await else { break };
         match outcome {
             Ok(_) if layout_build(&usmap, &paks).as_ref() != Some(&build) => break, // the next scan reads the rest
             Ok(old) => {
@@ -1118,7 +1124,7 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
                 // it decodes once more: asked again, the game may have started meanwhile. Counted only for the files it was
                 // decoded from
                 let again = match crate::xtra_vfx::background_may_run() {
-                    true => crate::xtra_vfx::unless_stopped(cannot_load(&game_paks, &usmap, &probes, &work, &vanilla)).await,
+                    true => crate::xtra_vfx::unless_stopped(uasset_toolkit::trace::scan(&utoc, "effects-decode-failed", cannot_load(&game_paks, &usmap, &probes, &work, &vanilla))).await,
                     false => None,
                 };
                 let Some(again) = again else { break };

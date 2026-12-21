@@ -636,7 +636,8 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         let utoc = crate::xtra_bundle::companion(&path, "utoc");
         // the file as it is before it is read: a mod replaced meanwhile is not given this one's result
         let Some((size, modified)) = crate::xtra_broken::file_stamp(&utoc) else { continue };
-        if current(&all, &utoc, game, &usmap_id, &generation).is_some_and(|d| !again(d, &crate::xtra_broken::decoder_key(&utoc, &usmap_id))) {
+        let record = current(&all, &utoc, game, &usmap_id, &generation);
+        if record.is_some_and(|d| !again(d, &crate::xtra_broken::decoder_key(&utoc, &usmap_id))) {
             continue;
         }
         let (st, pc) = (state.clone(), path.clone());
@@ -645,7 +646,9 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         if !details.has_blueprint || details.unread() {
             continue;
         }
-        let before = earlier(&all, &utoc).filter(|d| !details.unlisted && crate::xtra_vfx_names::can_carry(&paks, &mut prior, d.game, &d.generation, game, &generation));
+        let before = earlier(&all, &utoc);
+        let miss = if record.is_some() { "blueprint-partial-retry" } else if before.is_some() { "blueprint-not-carried" } else { "blueprint-key-absent" };
+        let before = before.filter(|d| !details.unlisted && crate::xtra_vfx_names::can_carry(&paks, &mut prior, d.game, &d.generation, game, &generation));
         let (pk, files) = (paks.clone(), details.files.clone());
         let Some(kept) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || before.filter(|d| crate::xtra_broken::untouched_since(&pk, &files, d.game)))).await else { continue };
         let kept = kept.ok().flatten();
@@ -655,7 +658,7 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
             checked += 1; // the Library reads the verdicts again: a carried finding shows only then
             continue;
         }
-        todo.push((p, path, utoc, size, modified, details));
+        todo.push((p, path, utoc, size, modified, details, miss));
     }
     save(&store, &all); // the records carried to this game
     if !crate::xtra_niagara::saved_usmap_matches(&paks) {
@@ -663,7 +666,7 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
     }
     let total = todo.len();
     let work = crate::xtra_vfx::run_work_dir("xclass")?;
-    for (i, (p, path, utoc, size, modified, details)) in todo.into_iter().enumerate() {
+    for (i, (p, path, utoc, size, modified, details, miss)) in todo.into_iter().enumerate() {
         // asked only before the tool runs: a mod with nothing to read never counts as work left
         if !crate::xtra_vfx::background_may_run() {
             break; // an update uses the same tool: the rest waits for the next scan
@@ -674,7 +677,10 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         let (pk, us, ut, wk, va) = (paks.clone(), usmap.clone(), utoc.clone(), work.clone(), vanilla.clone());
         let this = crate::xtra_vfx::this_scan();
         let whole = !details.unlisted;
-        let outcome = tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(crate::xtra_vfx::as_scan(this, crate::xtra_vfx::unless_stopped(check_mod(&pk, &us, &ut, &details.files, &wk, &va)))))
+        let outcome = tauri::async_runtime::spawn_blocking(move || {
+            let check = uasset_toolkit::trace::scan(&ut, miss, check_mod(&pk, &us, &ut, &details.files, &wk, &va));
+            tauri::async_runtime::block_on(crate::xtra_vfx::as_scan(this, crate::xtra_vfx::unless_stopped(check)))
+        })
             .await
             .unwrap_or_else(|e| Some(Err(e.to_string())));
         let Some(outcome) = outcome else { break };

@@ -16,6 +16,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     ("snapshots", &["snapshots"]),
     ("plugins", &["removed-plugins"]),
     ("caches", &[
+        "ko-heroes.json",
         "repakxtra-game-lists.bin", "repakxtra-game-lists.prev.bin", "repakxtra-game-assets.bin", "repakxtra-game-assets.prev.bin", "repakxtra-details-cache.json", "repakxtra-mod-classes.json", "mod-class-listings",
         "builtin-cache", // the logs here are Repak X's too (same names, same folder): never listed
     ]),
@@ -196,12 +197,16 @@ mod tests {
         put("previews/a/b.png", 10);
         put("trash/1/x.pak", 5);
         put("repakxtra-details-cache.json", 3);
+        put("ko/stock/hero/prompt.json", 9);
+        put("ko-heroes.json", 2);
         put("webview-storage.json", 7); // settings and loadouts
         put("state.json", 7); // Repak X's own
         let by_id = |id: &str| sections_at(r).into_iter().find(|s| s.id == id).unwrap().bytes;
-        assert_eq!((by_id("previews"), by_id("trash"), by_id("caches")), (10, 5, 3));
+        assert_eq!((by_id("previews"), by_id("trash"), by_id("caches")), (10, 5, 5));
         assert!(clear_at(r, &["../x".into()]).is_err(), "an id outside the list");
-        assert_eq!(clear_at(r, &["previews".into(), "caches".into()]).unwrap(), 13);
+        assert_eq!(clear_at(r, &["previews".into(), "caches".into()]).unwrap(), 15);
+        assert!(r.join("ko/stock/hero/prompt.json").is_file());
+        assert!(!r.join("ko-heroes.json").exists());
         assert!(!r.join("previews/a").exists() && !r.join("repakxtra-details-cache.json").exists());
         assert!(r.join("trash/1/x.pak").exists() && r.join("webview-storage.json").exists() && r.join("state.json").exists());
     }

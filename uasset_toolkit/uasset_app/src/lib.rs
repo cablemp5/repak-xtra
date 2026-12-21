@@ -5,6 +5,7 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::path::Path;
 use std::sync::{Mutex as StdMutex, OnceLock};
+pub mod trace; // repakxtra: optional scan timings // stamp:skip
 
 // ============================================================================
 // SYNCHRONOUS UASSETTOOL WRAPPER (in-process NativeAOT FFI)
@@ -144,6 +145,7 @@ impl SyncToolkit {
         let c_request = CString::new(request_json)
             .map_err(|e| anyhow::anyhow!("Request JSON contained an interior NUL byte: {}", e))?;
 
+        let start = trace::dll(request_json); // stamp:skip
         // Serialize calls into the native tool (see module note on thread-safety).
         let _guard = self
             .call_lock
@@ -160,6 +162,7 @@ impl SyncToolkit {
                 .get(b"uat_free\0")
                 .map_err(|e| anyhow::anyhow!("FFI symbol `uat_free` not found: {}", e))?;
 
+            if let Some(line) = start { eprintln!("{line}"); } // stamp:skip
             let response_ptr = invoke(c_request.as_ptr());
             if response_ptr.is_null() {
                 anyhow::bail!("uat_invoke returned null (native fatal error)");

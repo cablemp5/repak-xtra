@@ -224,8 +224,8 @@ pub(crate) fn new_scan() {
 
 /// true for never-touch, false for ordinary, None when it cannot be told now
 /// A known answer is cached while the indexes keep their size and time; an unknown one lasts only for this scan
-pub(crate) fn never_touch_at(path: &Path) -> Option<bool> {
-    cached_with(path, &native_read)
+pub(crate) fn never_touch_at(path: &Path, game: &str) -> Option<bool> {
+    notice(path, game, crate::xtra_vfx::parser_id(), &crate::app_dir().join("mod-notices"), &native_read)
 }
 
 /// an unknown answer never gives Needs update, since the mod may be a screen shake or FOV slider mod
@@ -233,21 +233,87 @@ pub(crate) fn no_needs_update(answer: Option<bool>) -> bool {
     answer != Some(false)
 }
 
+#[cfg(test)]
 fn cached_with(path: &Path, read: Read) -> Option<bool> {
-    type Seen = std::collections::HashMap<PathBuf, (String, Option<bool>, u64)>;
-    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    notice(path, "test", "reader", &path.parent().unwrap().join("notices"), read)
+}
+
+type Seen = std::collections::HashMap<String, (String, Option<bool>, u64)>;
+static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+
+fn notice_file(dir: &Path, key: &str) -> PathBuf {
+    dir.join(format!("{:016x}.json", crate::xtra_broken::fingerprint(key)))
+}
+
+pub(crate) fn forget_notice(path: &Path) {
+    forget_in(path, &crate::app_dir().join("mod-notices"));
+}
+
+fn forget_in(path: &Path, dir: &Path) {
+    let Some(owner) = crate::xtra_bundle::owner(path) else { return };
+    let key = crate::xtra_broken::checked_key(&owner);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    seen.get_or_insert_default().remove(&key);
+    let _ = std::fs::remove_file(notice_file(dir, &key));
+}
+
+// The old disabled spelling X.pak.bak_repak can belong to X.pak.utoc instead of X.utoc.
+fn snapshot(path: &Path, game: &str, reader: &str) -> Option<(String, String, Vec<PathBuf>)> {
+    path.to_str()?;
+    let owner = crate::xtra_bundle::owner(path)?;
+    let indexes = bundles(&[path.to_owned()]).into_iter().next()?;
+    let files = crate::xtra_bundle::bundle_files(&owner);
+    if game.is_empty() || reader.is_empty() || indexes.is_empty() || !files.iter().any(|p| crate::xtra_bundle::same_name(p, path)) {
+        return None;
+    }
+    let mut id = format!("{}|{game}|{reader}|", env!("REPAKXTRA_NOTICE_LOGIC"));
+    let mut actual = Vec::new();
+    for p in files {
+        let m = p.metadata().ok().filter(|m| m.is_file())?;
+        let ns = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+        id.push_str(&format!("{}|{}|{ns};", p.to_str()?, m.len()));
+        if is_utoc(&p) {
+            id.push_str(&crate::xtra_vfx::files_id(&p)?);
+        }
+        if is_utoc(&p) || crate::xtra_bundle::is_main(&p) { actual.push(p); }
+    }
+    (indexes == actual).then(|| (crate::xtra_broken::checked_key(&owner), id, indexes))
+}
+
+// Serialize with explicit forget so an older in-flight read cannot put the notice back.
+fn notice(path: &Path, game: &str, reader: &str, dir: &Path, read: Read) -> Option<bool> {
     let scan = SCAN.load(std::sync::atomic::Ordering::Relaxed);
-    let idx = bundles(&[path.to_path_buf()]).into_iter().next().unwrap_or_default();
-    let id: String = idx.iter().map(|p| format!("{}|{:?};", p.display(), crate::xtra_broken::file_stamp(p))).collect();
-    let key = crate::xtra_bundle::base(path);
-    if let Some((was, answer, seen)) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().get(&key) {
-        if *was == id && (answer.is_some() || *seen == scan) {
-            return *answer;
+    let mut entries = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = entries.get_or_insert_default();
+    let Some(before) = snapshot(path, game, reader) else {
+        return classify(&bundles(&[path.to_owned()]).into_iter().next().unwrap_or_default(), read);
+    };
+    let (key, id, idx) = &before;
+    let unchanged = || snapshot(path, game, reader).as_ref() == Some(&before);
+    if let Some((was, answer, when)) = seen.get(key) {
+        if was == id && (answer.is_some() || *when == scan) {
+            return answer.filter(|_| unchanged());
         }
     }
-    let answer = classify(&idx, read);
-    SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(key, (id, answer, scan));
+    let answer = notice_in(&notice_file(dir, key), id, || classify(idx, read), unchanged);
+    if answer.is_some() || unchanged() {
+        seen.insert(key.clone(), (id.clone(), answer, scan));
+    }
     answer
+}
+
+fn notice_in(file: &Path, id: &str, read: impl FnOnce() -> Option<bool>, unchanged: impl FnOnce() -> bool) -> Option<bool> {
+    if let Some((_, answer)) = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<(String, bool)>(&b).ok()).filter(|(was, _)| was == id) {
+        return unchanged().then_some(answer);
+    }
+    let answer = read()?;
+    if !unchanged() { return None; }
+    if let Some(dir) = file.parent().filter(|d| std::fs::create_dir_all(d).is_ok()) {
+        if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(dir) {
+            if serde_json::to_writer(tmp.as_file_mut(), &(id, answer)).is_ok() { let _ = tmp.persist(file); }
+        }
+    }
+    Some(answer)
 }
 
 /// answers per path before anything is read or changed: never, ordinary, or unknown
@@ -259,6 +325,103 @@ pub async fn xtra_vfx_never_touch(mod_paths: Vec<String>) -> Result<Vec<Answer>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_off_notices_follow_the_index_in_both_directions() {
+        let mut got = Vec::new();
+        for (first, next) in [(GLOW, FOV), (FOV, GLOW)] {
+            let d = tempfile::tempdir().unwrap();
+            let off = put(d.path(), "X.pak.bak_repak", GLOW);
+            let toc = put(d.path(), "X.pak.utoc", first);
+            put(d.path(), "X.pak.ucas", "data");
+            assert_eq!(cached_with(&off, &fake), Some(first == FOV));
+            std::fs::write(&toc, next).unwrap();
+            got.push(cached_with(&off, &fake));
+            let owner = crate::xtra_bundle::owner(&off).unwrap();
+            let key = crate::xtra_broken::checked_key(&owner);
+            let clear_memory = || { SEEN.lock().unwrap().get_or_insert_default().remove(&key); };
+            clear_memory();
+            assert_eq!(cached_with(&off, &|_| panic!("should hit disk")), Some(next == FOV));
+            clear_memory();
+            std::fs::write(&toc, first).unwrap();
+            assert_eq!(cached_with(&off, &fake), Some(first == FOV));
+            put(d.path(), "X.utoc", GLOW);
+            assert_eq!(cached_with(&off, &fake), None, "ambiguous owner");
+        }
+        assert_eq!(got, [Some(true), Some(false)]);
+    }
+
+    #[test]
+    fn forget_drops_only_the_requested_owner_from_memory_and_disk() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("notices");
+        let legacy = put(d.path(), "X.pak.bak_repak", GLOW);
+        let toc = put(d.path(), "X.pak.utoc", FOV);
+        put(d.path(), "X.pak.ucas", "data");
+        let other = put(d.path(), "Y.pak", GLOW);
+        let count = std::cell::Cell::new(0);
+        let read = |p: &Path| { count.set(count.get() + 1); fake(p) };
+        assert_eq!(cached_with(&legacy, &read), Some(true));
+        assert_eq!(cached_with(&other, &read), Some(false));
+        let n = count.get();
+        forget_in(&toc, &dir);
+        assert_eq!(cached_with(&other, &read), Some(false));
+        assert_eq!(count.get(), n);
+        assert_eq!(cached_with(&legacy, &read), Some(true));
+        assert!(count.get() > n);
+        forget_in(&legacy, &dir);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        SEEN.lock().unwrap().get_or_insert_default().remove(&crate::xtra_broken::checked_key(&crate::xtra_bundle::base(&other)));
+        assert_eq!(cached_with(&other, &|_| panic!("unrelated disk answer lost")), Some(false));
+    }
+
+    #[test]
+    fn incomplete_or_changing_inputs_are_never_saved() {
+        let d = tempfile::tempdir().unwrap();
+        let p = put(d.path(), "X.utoc", GLOW);
+        assert_eq!(cached_with(&p, &fake), Some(false));
+        std::fs::write(&p, FOV).unwrap();
+        assert_eq!(cached_with(&p, &fake), Some(true));
+        put(d.path(), "X.ucas", "data");
+        assert_eq!(cached_with(&p, &|f| { let answer = fake(f); std::fs::write(f, GLOW).unwrap(); answer }), None);
+        assert!(!d.path().join("notices").exists());
+        assert_eq!(cached_with(&p, &fake), Some(false));
+    }
+
+    #[test]
+    fn only_a_stable_known_notice_survives_a_restart() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("notice");
+        assert_eq!(notice_in(&file, "a", || None, || true), None);
+        assert_eq!(notice_in(&file, "a", || Some(false), || false), None);
+        assert!(!file.exists());
+        assert_eq!(notice_in(&file, "a", || Some(true), || true), Some(true));
+        assert_eq!(notice_in(&file, "a", || panic!("already read"), || false), None);
+        assert_eq!(notice_in(&file, "a", || panic!("already read"), || true), Some(true));
+        assert_eq!(notice_in(&file, "b", || Some(false), || true), Some(false));
+    }
+
+    #[test]
+    fn notices_follow_each_bundle_game_and_reader() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("notices");
+        let a = put(d.path(), "a.pak", "Marvel/Content/X.uasset");
+        let b = put(d.path(), "b.pak", "Marvel/Content/Y.uasset");
+        let calls = std::cell::Cell::new(0);
+        let read = |path: &Path| { calls.set(calls.get() + 1); fake(path) };
+        let scan = |game: &str, reader: &str| {
+            for p in [&a, &b] { assert_eq!(notice(p, game, reader, &dir, &read), Some(false)); }
+            calls.get()
+        };
+        assert_eq!(scan("one", "r"), 2);
+        assert_eq!(scan("one", "r"), 2);
+        std::fs::write(&a, "Marvel/Content/Changed.uasset").unwrap();
+        assert_eq!(scan("one", "r"), 3);
+        assert_eq!(scan("two", "r"), 5);
+        assert_eq!(scan("two", "new"), 7);
+        std::fs::write(a.with_extension("ucas"), b"changed").unwrap();
+        assert_eq!(scan("two", "new"), 8);
+    }
 
     fn v(f: &[&str]) -> Vec<String> {
         f.iter().map(|s| s.to_string()).collect()

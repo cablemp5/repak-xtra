@@ -236,8 +236,7 @@ listen<string>('mod-preview-draw', async ({ payload: key }) => {
   const event = 'preview-drawn-' + key.slice(5)
   try {
     const { drawPoster } = await import('./viewer3d/draw')
-    const rim = await invoke<boolean>('preview_rim_get')
-    await emit(event, await drawPoster('draw:' + key, rim, batch => emit(event, batch), keepDrawnCopy))
+    await emit(event, await drawPoster('draw:' + key, false, batch => emit(event, batch), keepDrawnCopy))
     void import('./viewer3d/gpuWarm').then(m => m.savePipelines()).catch(() => undefined)
   } catch (error) {
     await emit(event, { error: 'Three.js could not draw the preview. ' + String(error).slice(0, 300) })
@@ -877,7 +876,7 @@ const start = async (job: QueuedJob): Promise<string | null> => {
     earlyDone = null
     generatingWithBlender = blenderPreviews()
     // the poster renderer builds while the reader mounts and exports: the main thread waits on it then
-    if (!generatingWithBlender) void invoke<boolean>('preview_rim_get').then(rim => rim ? undefined : import('./viewer3d/draw').then(m => m.preparePosterRenderer())).catch(() => undefined)
+    if (!generatingWithBlender) void import('./viewer3d/draw').then(m => m.preparePosterRenderer()).catch(() => undefined)
     const took = await invoke<boolean>('generate_mod_previews', { jobs: kit, set: job.set ?? null, force: Boolean(job.force), blender: generatingWithBlender, background: Boolean(job.redraw) }).finally(() => { asking = false })
     if (took) {
       launched = true

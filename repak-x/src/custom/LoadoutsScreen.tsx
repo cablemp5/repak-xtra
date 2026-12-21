@@ -10,7 +10,6 @@ import { useMenuKeys } from './menuKeys'
 import LoadoutPage from './LoadoutPage'
 import { PreviewNotice } from './PreviewEngine'
 import { firstLaunch } from './FirstRun'
-import NewStrip from './NewStrip'
 import SmartLoadouts from './SmartLoadouts' // repakxtra
 import BuiltinMods from './BuiltinMods'
 import { loadoutNames, matchesLoadout } from './homeSearch'
@@ -268,8 +267,6 @@ export default function LoadoutsScreen(p: LoadoutProps) {
 }
 
 function LoadoutsHome(p: LoadoutProps) {
-  const newStrip = useUiPref('new-strip') // Settings > Library > Show New this week, off by default
-  const builtins = useUiPref('builtins') // Settings > Library > Hide built-in mods, shown by default
   const view = useView()
   const loadouts = useLoadouts()
   // Search: kept while a loadout's page is open, so Back returns to the same results
@@ -768,8 +765,7 @@ function LoadoutsHome(p: LoadoutProps) {
         })}
 
         {/* below the loadouts: Home is for switching them; this is the inbox of recent mods */}
-        {builtins && <BuiltinMods blocked={p.blocked} alert={p.alert} />}
-        {newStrip && <NewStrip {...p} />}
+        <BuiltinMods blocked={p.blocked} alert={p.alert} />
       </div>
     </div>
   )

@@ -2,12 +2,12 @@ import React, { useState, useEffect, useRef } from 'react';
 import { AnimatedThemeToggler } from './ui/AnimatedThemeToggler'
 import Checkbox from './ui/Checkbox'
 import { WindowOpacitySection } from '../custom/WindowOpacity' // repakxtra
-import { UiScaleSection, MotionSection, InstallingSection, HeaderButtonsSection, SearchSection, ModPrefs, WarningPrefs, NewStripPref, SectionsPref, BuiltinsPref, AutoUpdatePref, resetUiPrefs } from '../custom/uiPrefs' // repakxtra
+import { UiScaleSection, MotionSection, InstallingSection, HeaderButtonsSection, SearchSection, ModPrefs, WarningPrefs, SectionsPref, AutoUpdatePref, resetUiPrefs } from '../custom/uiPrefs' // repakxtra
 import RecentlyDeleted from '../custom/RecentlyDeleted' // repakxtra: Settings > Recently deleted
 import CrashReports from '../custom/CrashReports' // repakxtra: Settings > Crash reports
 import { ArchiveRestore, BookOpen, Bug, FileText, Folder, FolderOpen, GraduationCap, HardDrive, Keyboard, List, Palette, RefreshCw, RotateCcw, Settings, Settings2, TriangleAlert } from 'lucide-react' // repakxtra: one icon set, brand logos below stay
 import { useDialogFocus } from '../custom/dialogFocus' // repakxtra
-import { SettingsSearch, matches, useSettingsFilter } from '../custom/settingsSearch' // repakxtra: Settings search
+import { SettingsSearch, matches, matchesPage, pageKeywords, searchText, sectionMatches, useSettingsFilter } from '../custom/settingsSearch' // repakxtra: Settings search
 import { NeedsGalacta, useNeedsGalacta } from '../custom/galactaLock' // repakxtra
 import TailInput from './ui/TailInput'
 import ConfirmRow from '../custom/ConfirmRow' // repakxtra: Auto-detect asks before it replaces a saved folder
@@ -16,17 +16,16 @@ import { SiEpicgames } from "react-icons/si"
 import { LoadingBayIcon } from "../custom/icons/loadingBay" // repakxtra
 import { REPAKXTRA_VERSION } from '../custom/version' // repakxtra
 import CableDiscord, { RepakXDiscord } from '../custom/CableDiscord' // repakxtra: both servers as quiet cards
-import CopySetupReport from '../custom/CopySetupReport' // repakxtra: setup report for help channels
+import CopySetupReport, { reportHint } from '../custom/CopySetupReport' // repakxtra: setup report for help channels
 import AppFiles from '../custom/AppFiles' // repakxtra: Check app files and Repair
 import StorageCleanup from '../custom/StorageCleanup' // repakxtra: Settings > Storage
 import Support from '../custom/Support'
-import IsItSafe from '../custom/TrustSection' // repakxtra: Settings > Is it safe?
-import { invoke } from '@tauri-apps/api/core'
 import { ShortcutSetting } from '../custom/shortcut' // repakxtra
-import { PreviewRimSetting } from '../custom/PreviewRimSetting' // repakxtra
+import { CardAppearance, PreviewSettings } from '../custom/PreviewSettings'
 import { APP_NAME } from '../custom/edition' // repakxtra
 import './SettingsPanel.css'
 import StretchSetting, { supportsStretch } from '../custom/StretchSetting'
+import { invoke } from '@tauri-apps/api/core'
 import { useAlert } from './AlertHandler'
 import { motion } from 'framer-motion'
 
@@ -108,11 +107,29 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
   useSettingsFilter(contentRef, query, setMatchPages);
   // sidebar label matches take priority over body text (including unmounted pages like Recently deleted and Crash reports)
   const exactLabel = searching ? CATEGORIES.find(c => c.label.toLowerCase() === query.trim().toLowerCase())?.id : undefined;
-  const labelMatches = searching ? CATEGORIES.filter(c => matches(c.label, query)).map(c => c.id) : [];
-  const matchedPages = searching ? [...new Set([...(exactLabel ? [exactLabel] : []), ...labelMatches, ...matchPages])] : [];
-  const labelOnlyMatches = searching ? CATEGORIES.filter(c => labelMatches.includes(c.id) && !matchPages.includes(c.id)) : [];
+  const labels = searching ? CATEGORIES.filter(c => matchesPage(c.id, c.label, query)).map(c => c.id) : [];
+  const matchedPages = searching ? [...new Set([...(exactLabel ? [exactLabel] : []), ...labels, ...matchPages])] : [];
+  const labelOnlyMatches = CATEGORIES.filter(c => matchedPages.includes(c.id) && !matchPages.includes(c.id));
   const shows = (id: CategoryId) => searching ? id !== 'trash' && id !== 'crashes' : activeCategory === id;
   const mark = (id: CategoryId) => searching && <span data-page={id} hidden />; // where a page starts, for the search
+  const jump = useRef('')
+  React.useLayoutEffect(() => {
+    if (searching || !jump.current || !contentRef.current) return
+    const term = jump.current
+    jump.current = ''
+    for (const section of contentRef.current.querySelectorAll<HTMLElement>('.setting-section')) {
+      const { rows, hit } = sectionMatches(section, term)
+      const row = rows.find(hit)
+      if (!row && (rows.length || !hit(section))) continue
+      const target = row ?? section
+      const controls = Array.from(target.querySelectorAll<HTMLElement>('button:enabled, input:enabled, select:enabled'))
+      const control = controls.find(el => matches(searchText(el), term)) ?? controls[0]
+      control?.focus({ preventScroll: true })
+      const destination = control ?? target
+      destination.scrollIntoView({ block: 'nearest' })
+      break
+    }
+  }, [searching, activeCategory])
   const openPage = (id: CategoryId) => { setActiveCategory(id); setQuery('') };
   useEffect(() => { if (page) openPage(page) }, [page]); // repakxtra: asked for while it is open
   const [hideSuffix, setHideSuffix] = useState(settings.hideSuffix || false);
@@ -157,9 +174,6 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
       showSubfolderMods: true, enableAnimations: true, holdToDelete: false, bypassGameRunningLock: false, galactaMode: false, allowModOverwrite: false, windowOpacity: 100 })
     setHideSuffix(true); setAutoOpenDetails(false); setShowHeroIcons(true); setShowHeroBg(true); setShowModType(true)
     setShowSubfolderMods(true); setEnableAnimations(true); setHoldToDelete(false); setBypassGameRunningLock(false); setGalactaMode(false); setAllowModOverwrite(false)
-    void invoke('preview_rim_set', { on: false })
-      .then(() => window.dispatchEvent(new CustomEvent('repakxtra-preview-rim-changed', { detail: false })))
-      .catch(e => alert.warning('Could not reset Rim lighting', String(e)))
   }} />
 
   // Sync local state with props when opening/changing
@@ -215,7 +229,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
 
         <div className="settings-layout">
           <nav className="settings-sidebar" aria-label="Settings categories">
-            <SettingsSearch value={query} onChange={setQuery} onEnter={() => { if (matchedPages[0]) openPage(matchedPages[0] as CategoryId) }} />{/* repakxtra */}
+            <SettingsSearch value={query} onChange={setQuery} onEnter={() => { if (matchedPages[0]) { jump.current = exactLabel ? '' : query.trim(); openPage(matchedPages[0] as CategoryId) } }} />{/* repakxtra */}
             {CATEGORIES.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
@@ -232,7 +246,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
 
           <div className="modal-body settings-content" key={searching ? 'search' : activeCategory} ref={contentRef}>
             {searching && labelOnlyMatches.map(({ id, label }) => (
-              <div key={id} className="setting-section">
+              <div key={id} className="setting-section" data-search={id === 'trash' || id === 'crashes' ? pageKeywords[id] : undefined}>
                 <h3>{label}</h3>
                 <div className="setting-group">
                   <div><button type="button" className="action-btn" onClick={() => openPage(id)}>Open {label}</button></div>
@@ -246,7 +260,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                 <div className="setting-section">
                   <h3>Mods folder</h3>
                   <div className="setting-group">
-                    <p className="setting-hint">Your game's mods folder path.</p>
+                    <p className="setting-hint">Where Rivals loads your mods.</p>
                     <div className="combined-input-group">
                       <TailInput
                         value={gamePath || ''}
@@ -288,7 +302,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                 <div className="setting-section">
                   <h3>Launcher</h3>
                   <div className="setting-group">
-                    <p className="setting-hint">Which launcher Launch uses.</p>
+                    <p className="setting-hint">Launch Rivals with</p>
 
                     <div className="segmented-control" style={{ maxWidth: '520px' }}>
                       <button
@@ -318,7 +332,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
 
                 {supportsStretch() && <StretchSetting />}
 
-                <div className="setting-section">
+                <div className="setting-section" data-search="faster processing speed">
                   <h3>Performance</h3>
                   <div className="setting-group">
                     <div className="setting-item">
@@ -326,18 +340,16 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                         checked={parallelProcessing}
                         onChange={(checked: boolean) => live('parallelProcessing', setLocalParallelProcessing)(checked)}
                       >
-                        <span>Faster processing</span>
+                        <span>Use more CPU and memory</span>
                       </Checkbox>
                       <p className="setting-subtext">
-                        Installs, conflict checks, and previews use 75% of your CPU threads instead of 50%. The preview helpers also
-                        stay open for 5 minutes after a preview or 3D view instead of 1, so the next one starts in seconds. They hold
-                        about 3 GB of memory until then, and close when the game starts. Leave it off if the PC slows down.{/* repakxtra */}
+                        Speeds up installs, conflict checks, and previews. Preview helpers can hold about 3 GB for five minutes.{/* repakxtra */}
                       </p>
                     </div>
                   </div>
                 </div>
 
-                <div className="setting-section">{/* repakxtra: Integrations, one setting, folded in here */}
+                <div className="setting-section" data-search="rich presence privacy">{/* repakxtra: Integrations, one setting, folded in here */}
                   <h3 className="setting-icon-label"><FaDiscord size={18} aria-hidden="true" />Discord</h3>
                   <div className="setting-group">
                     <div className="setting-item">
@@ -345,9 +357,9 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                         checked={enableDrp}
                         onChange={(checked: boolean) => live('enableDrp', setEnableDrp)(checked)}
                       >
-                        <span>Show what you are modding on Discord</span>
+                        <span>Show activity on Discord</span>
                       </Checkbox>
-                      <p className="setting-subtext">Discord's Rich Presence: your profile says {APP_NAME} is open and how many mods you manage.</p>
+                      <p className="setting-subtext">Shares your activity or counts of enabled mods and heroes. Mod names stay private.</p>
                     </div>
                   </div>
                 </div>
@@ -356,9 +368,9 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                 <ShortcutSetting />{/* repakxtra: desktop shortcut */}
 
                 <div className="setting-section">
-                  <h3>Updates</h3>
+                  <h3>App updates</h3>
                   <div className="setting-group">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+                    <div className="setting-item" style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', flexDirection: 'row' }}>
                       <button
                         onClick={onCheckForUpdates}
                         disabled={isCheckingUpdates}
@@ -381,14 +393,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                       <span style={{ fontSize: '0.8rem', opacity: 0.6 }}>Current version v{REPAKXTRA_VERSION}</span>{/* repakxtra: repakxtra's version, which the updater checks */}
                     </div>
 
-                    <Checkbox
-                      checked={autoCheckUpdates}
-                      onChange={(checked: boolean) => live('autoCheckUpdates', setAutoCheckUpdates)(checked)}
-                    >
-                      <span>Check for updates when {APP_NAME} starts</span>
-                    </Checkbox>
-                    <AutoUpdatePref />{/* repakxtra */}
-                    <AppFiles alert={alert} />{/* repakxtra */}
+                    <AutoUpdatePref check={autoCheckUpdates} setCheck={live('autoCheckUpdates', setAutoCheckUpdates)} />
                   </div>
                 </div>
               </>
@@ -398,20 +403,19 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
               <>
                 {mark('interface')}
                 <UiScaleSection />
-                <WindowOpacitySection value={settings.windowOpacity ?? 100} />{/* repakxtra */}
                 <MotionSection extra={
                   <div className="setting-item">
                     <Checkbox
                       checked={enableAnimations}
                       onChange={(checked: boolean) => live('enableAnimations', setEnableAnimations)(checked)}
                     >
-                      <span>Moving hero art and drop zones</span>
+                      <span>Animate hero art and drop zones</span>
                     </Checkbox>
-                    <p className="setting-subtext">The hero art behind mods drifts slowly, and the drop zones pulse while you drag files in.</p>
                   </div>
                 } />
+                <CardAppearance />
                 <HeaderButtonsSection />
-                <SearchSection />{/* repakxtra */}
+                <WindowOpacitySection value={settings.windowOpacity ?? 100} />
                 {resetSection}
               </>
             )}
@@ -421,6 +425,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
               <>
                 {mark('library')}
                 <InstallingSection />
+                <SearchSection />
                 <div className="setting-section">{/* repakxtra: every badge and tag on a mod, in one place */}
                   <h3>On each mod</h3>
                   <div className="setting-group">
@@ -442,6 +447,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                     <ModPrefs />
                   </div>
                 </div>
+                <PreviewSettings />
                 <WarningPrefs />{/* repakxtra */}
 
                 <div className="setting-section">
@@ -464,11 +470,8 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                       <p className="setting-subtext">Picking a folder also shows the mods in its subfolders.</p>
                     </div>
                     <SectionsPref />{/* repakxtra */}
-                    <NewStripPref />{/* repakxtra */}
-                    <BuiltinsPref />{/* repakxtra */}
                   </div>
                 </div>
-                <PreviewRimSetting />{/* repakxtra: rim light on previews, with the other look-of-a-mod settings */}
 
                 <div className="setting-section">
                   <h3>Advanced</h3>
@@ -567,16 +570,20 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                         <Keyboard size={16} aria-hidden="true" /> Shortcuts
                       </button>
                     </div>
-                    <div className="xs-row">{/* repakxtra: setup report */}
+                    <div className="xs-row" data-search="copy setup report">
                       <div className="xs-text">
                         <span className="xs-label">Setup report</span>
-                        <span className="setting-subtext">Your setup and the mods that are on, as text to paste in a help channel. No folder paths or user name.</span>
+                        <span className="setting-subtext">{reportHint}</span>
                       </div>
                       <CopySetupReport alert={alert} />
                     </div>
                   </div>
                 </div>
 
+                <div className="setting-section">
+                  <h3>Troubleshooting</h3>
+                  <div className="setting-group"><AppFiles alert={alert} /></div>
+                </div>
                 <div className="setting-section">
                   <h3>Community</h3>
                   <div className="setting-group">
@@ -589,8 +596,6 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                   </div>
                 </div>
 
-                {/* repakxtra: Is repakxtra safe? last, after Help and Community (Serial Position: the trust facts close the page, read once) */}
-                <IsItSafe alert={alert} />
               </>
             )}
           </div>
@@ -621,7 +626,7 @@ function ResetInterface({ onReset }: { onReset: () => void }) {
     <div className="setting-section">
       <h3>Reset</h3>
       <div className="setting-group">
-        <p className="setting-hint">Puts every setting on the Interface and Library pages back to how {APP_NAME} starts. Your mods folder, launcher, loadouts, and mods stay as they are.</p>
+        <p className="setting-hint">Resets display, search, preview, and mod preferences. General settings, mods, and loadouts stay unchanged.</p>
         <div><button ref={btnRef} type="button" className="action-btn settings-reset-btn" onClick={() => setSure(true)}><RotateCcw size={15} aria-hidden="true" /> Reset Interface and Library to defaults</button></div>
         {sure && <ConfirmRow text="Reset every Interface and Library setting?" yes="Reset" onYes={() => { onReset(); close() }} onNo={close} />}
       </div>

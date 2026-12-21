@@ -737,6 +737,12 @@ button.ml-badge:hover { color: var(--text-primary) !important; background: var(-
 [data-theme="light"] .gal-logo { color: currentColor; }
 .vf-foot .btn-primary .gal-logo { margin-right: 4px; }  /* like the footer button's Lucide icons */
 .ui-scale button { font-variant-numeric: tabular-nums; }
+.settings-report pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font: var(--fs-body) var(--font-mono); }
+.settings-motion-child { border: 0; padding: 0; margin: 4px 0 0; min-width: 0; }
+.settings-motion-child:disabled { opacity: 0.45; }
+.settings-content .setting-item h4 { margin: 4px 0 8px; font-size: var(--fs-body); font-weight: 500; }
+.settings-content .setting-item kbd { margin-left: 8px; color: var(--text-secondary); font: inherit; }
+.settings-content .setting-item .ui-scale { max-width: 100%; flex-wrap: wrap; }
 
 .lo-head-actions { display: inline-flex; gap: 2px; }
 .lo-screen {
@@ -1318,12 +1324,6 @@ html[data-motion="off"] .snd-notes { animation: none; }
 .log-drawer-chip:hover { color: var(--text-primary) !important; }
 .log-drawer-chip.active { background: var(--bg-lighter) !important; color: var(--text-primary) !important; }   /* clear of the row's switch and actions, so the remove x is its own target */
 
-.new-strip { margin-bottom: 28px; }
-.new-strip-more { margin-left: auto; height: 24px !important; min-height: 0 !important; padding: 0 8px !important; border: none !important;
-  background: transparent !important; color: var(--text-secondary) !important; font-size: var(--fs-small) !important; text-transform: none; }
-.new-strip-more:hover { color: var(--text-primary) !important; }
-.new-strip .lo-group-head { display: flex; }
-
 .lo-first-run { padding: 28px; border: 1px dashed var(--panel-border); border-radius: 12px; width: fit-content; max-width: 100%; } /* as wide as its buttons on one line: they wrap only when the screen is too narrow */
 .lo-first-run h3 { margin: 0 0 8px; font-size: var(--fs-title); font-weight: 600; text-box: trim-start cap alphabetic; } /* no line leading over the title: 28px to the text on top as under the buttons, and the body's gap (not a margin too) below the card */
 .lo-first-run p { margin: 0 0 16px; color: var(--text-secondary); font-size: var(--fs-body); max-width: 584px; }
@@ -1433,7 +1433,7 @@ html[data-motion="off"] .snd-notes { animation: none; }
 .lp-types button[aria-pressed="true"] { background: var(--bg-lighter) !important; color: var(--text-primary) !important; border-color: rgba(255, 255, 255, 0.2) !important; }
 .lp-show-more { margin-top: 12px; }
 /* Fixed headings read as written; only saved group names get the capitalized look */
-.lp .lo-group-head, .new-strip .lo-group-head { text-transform: none; }
+.lp .lo-group-head { text-transform: none; }
 
 /* Row badges match the Library's; "Add to loadout" sizes to its label (the trigger kept 2.5rem for a caret the theme hides) */
 .mod-row .mod-type-badge { flex: none; }
@@ -1972,6 +1972,7 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .settings-content .setting-section > .setting-subtext { padding-left: 0 !important; margin-top: -8px !important; }
 .settings-content .setting-group > .setting-hint:first-child { margin-top: -8px !important; }
 .settings-content .setting-group label.repakx-checkbox { min-height: 32px; padding-top: 0 !important; padding-bottom: 0 !important; }
+.settings-content .mod-state-filter button { border: 1px solid transparent; }
 .settings-content .mod-state-filter.ui-scale { align-self: flex-start; width: auto !important; }
 .settings-content .setting-group:has(> .ui-scale) { align-items: flex-start; }
 .settings-content .opacity-steps button { padding-left: 10px; padding-right: 10px; }   /* eleven steps still fit the narrowest window at 125% UI scale */
@@ -2437,11 +2438,36 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .rd-meta { font-size: var(--fs-body); color: var(--text-secondary); }
 .rd-empty-btn { align-self: flex-start; margin-top: 4px; }
 /* Settings > Crash reports (custom/CrashReports.tsx): its folder button on the title's row, rows as Recently deleted */
-.crs-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }   /* the section's 12px gap is the space to the list */
-.crs-row { align-items: flex-start; padding-block: 12px; }
-.crs-row .rd-name { white-space: normal; overflow-wrap: anywhere; }
-.crs-row .rd-name b { font-weight: 600; }
-.crs-time { font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+.crs-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.crs-row { display: block; padding: 12px 16px; overflow-wrap: anywhere; }
+.crs-summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; width: 100%; gap: 8px; padding: 0; border: 0; background: none; text-align: left; color: var(--text-secondary); cursor: pointer; font: inherit; }
+.crs-summary:hover { color: var(--text-primary); }
+.crs-summary .su-caret { transition: transform 150ms ease; }
+.crs-summary[aria-expanded="true"] .su-caret { transform: rotate(90deg); }
+.crs-summary .rd-name { font-size: var(--fs-group); font-weight: 600; }
+.crs-match { display: flex; align-items: baseline; gap: 4px; white-space: normal; }
+.crs-match .mn { flex: none; max-width: 40%; }
+.clue-tag { --clue: #f5a524; display: inline-flex; gap: 4px; align-items: center; padding: 4px 8px; border-radius: 6px; color: color-mix(in srgb, var(--clue) 82%, var(--text-primary)); background: color-mix(in srgb, var(--clue) 10%, transparent); font-size: var(--fs-small); font-weight: 600; }
+.clue-tag[data-kind="File match"] { --clue: #f4cd4b; }
+.clue-tag[data-kind="System"] { --clue: #346bf1; color: color-mix(in srgb, var(--clue) 66%, var(--text-primary)); }
+.clue-tag[data-kind="Unknown"] { --clue: var(--text-secondary); }
+.clue-tag[data-kind="Software"] { --clue: #ec8bbf; }
+[data-theme="light"] .clue-tag { color: color-mix(in srgb, var(--clue) 40%, black); }
+.crs-row .rd-text { margin: 8px 0 0; gap: 4px; line-height: 1.45; }
+.crs-time, .crs-session { font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+.crs-time { text-align: right; }
+.crs-step { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin-top: 4px; color: var(--text-primary); font-size: var(--fs-body); }
+.crs-step > span { flex: 1 1 240px; }
+.crs-extra { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--panel-border); }
+.crs-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.crs-detail-head h4, .bs-summary h3 { margin: 0; font-size: var(--fs-group); font-weight: 600; color: var(--text-primary); }
+.crs-fields { display: grid; gap: 8px; margin: 0; padding-bottom: 12px; border-bottom: 1px solid var(--panel-border); font-size: var(--fs-body); }
+.crs-fields > div { display: grid; grid-template-columns: min(28%, 124px) minmax(0, 1fr); gap: 12px; }
+.crs-fields dt, .crs-source { color: var(--text-secondary); }
+.crs-fields dd { margin: 0; color: var(--text-primary); white-space: pre-wrap; }
+.crs-source { display: block; margin-top: 4px; font-size: var(--fs-small); }
+.crs-stack summary { cursor: pointer; color: var(--text-secondary); font-size: var(--fs-body); padding: 8px 0; }
+.crs-extra .cs-sub { white-space: pre-wrap; max-height: 176px; overflow: auto; }
 /* A crash's Details from the game's log (CrashLog.tsx): the fold toggle under the row's lines, then small labeled parts */
 .crs-row .crl-toggle { align-self: flex-start; margin-top: 4px; }
 .crl-body { display: flex; flex-direction: column; gap: 12px; padding: 8px 0 4px 22px; }   /* under the words, past the caret */
@@ -2483,7 +2509,6 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .crl-more { margin: 2px 0 0; font-size: var(--fs-small); color: var(--text-secondary); }
 .crl-body :is(li, p, span):not(.crl-crash, .crl-crash *) { font-weight: 400; }   /* settings rows bold their text, these are plain lines */
 .su-trust-btn:is(.crl-toggle, .crl-names-btn) svg.lucide:first-child { color: currentColor; }   /* a caret, not Setup's green shield */
-.settings-content .setting-section > .setting-subtext.crs-note { margin-top: 4px !important; }   /* beats the -8px every section note gets */
 .cf-modal:focus { outline: none; }   /* the dialog itself takes focus when it opens; its controls show the ring */
 
 /* Settings footer: Cancel and Save at the scale's 13px and one height */
@@ -2575,10 +2600,10 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 [data-theme="light"] .toast-action-btn.is-quiet { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18); }
 [data-theme="light"] .toast-action-btn.is-quiet:hover { background: rgba(0, 0, 0, 0.06); }
 /* the toast widens for its two buttons, and a long asset path breaks and stops at three lines */
-.toast-container:has(.cs-toast-actions) { width: 560px; max-width: calc(100vw - 32px); }
+.toast-container:has(.cs-toast-actions) { width: 560px !important; max-width: calc(100vw - 32px); }
 .toast-item:has(.cs-toast-actions) { align-items: center !important; }
 .toast-item:has(.cs-toast-actions) .toast-content { flex: 1; min-width: 0; }
-.toast-item:has(.cs-toast-actions) .toast-description { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.toast-item:has(.cs-toast-actions) .toast-description { overflow-wrap: anywhere; }
 .toast-item:has(.cs-toast-actions) .toast-end-content { max-width: none; flex: none; }
 .cs-modal { width: min(560px, 92vw) !important; max-width: none !important; max-height: 80vh; display: flex; flex-direction: column; padding: 0 !important; }
 .cs-modal .modal-header { padding: 16px 20px !important; border-bottom: 1px solid var(--panel-border); align-items: flex-start; }
@@ -2600,20 +2625,18 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 .cs-modal .modal-header > div > h2 { grid-column: 1; grid-row: 1; }
 .cs-modal .modal-header > div > .cs-lead { grid-column: 1; }
 .cs-modal .modal-header > .modal-close { grid-column: 2; grid-row: 1 / span 2; }   /* beside the title and lead, so neither row grows to its height */
-.cs-more { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
-.cs-file > summary { cursor: pointer; font-size: var(--fs-small); color: var(--text-secondary); width: fit-content; }
-.cs-file > summary:hover { color: var(--text-primary); }
-.cs-group + .cs-group { margin-top: 16px; }
-.cs-details { display: flex; align-items: center; gap: 12px; padding: 12px 12px; border: 1px solid var(--panel-border); border-radius: 8px; }
-.cs-details .cs-sub { flex: 1; min-width: 0; }
-.cs-undo { margin-right: auto; font-size: var(--fs-small); color: var(--text-secondary); }
-.cs-group-title { margin: 0 0 8px; font-size: var(--fs-small); font-weight: 600; color: var(--text-secondary); }
+.cs-modal .cs-body:empty { display: none; }
+.cs-modal .cs-footer { flex-wrap: wrap; }
+.cs-footer .cs-test { margin-right: auto; }
+.cs-group .cs-list { border: 0; }
+.cs-group .cs-list li { min-height: 32px; padding: 4px 0; border: 0; }
+.modal-overlay:has(> .cs-modal) { z-index: 2001; }
+.cs-group-title { margin: 0 0 4px; font-size: var(--fs-small); font-weight: 600; color: var(--text-secondary); }
+.cs-group .cs-name { font-weight: 600; }
+.cs-group + .cs-group { border-top: 1px solid var(--panel-border); padding-top: 12px; }
 .cs-row-text { display: flex; flex-direction: column; min-width: 0; }
 .cs-list .repakx-checkbox, .cs-list .repakx-checkbox-label { min-width: 0; flex: 1; }   /* the evidence line cuts with an ellipsis inside the row */
 .cs-why { font-size: var(--fs-small); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cs-place { margin: 0; padding: 10px 12px; font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); border: 1px solid var(--panel-border); border-radius: 10px; }   /* the Info strip (DESIGN.md) */
-.cs-log { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
-.cs-log .crl-toggle { align-self: flex-start; margin-top: 4px; }
 /* the game update notice (gameUpdate.ts) uses the info color: the build's accent */
 .toast-item:is(.info, .primary) { --toast-color: var(--accent-base); --toast-progress: var(--accent-base); }
 .toast-action-btn.is-short { white-space: nowrap; flex-shrink: 0; }
@@ -3263,7 +3286,7 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 @keyframes scan-status-spin { to { transform: rotate(360deg); } }
 
 /* Find the crashing mod (custom/BisectPanel.tsx): the crash suspects dialog's shell, with steps, a round bar and a result */
-.bs-body { gap: 16px !important; }
+.bs-body { gap: 12px !important; }
 .bs-lead { margin: 0; font-size: var(--fs-body); line-height: 1.55; color: var(--text-primary); text-wrap: pretty; }
 .bs-progress { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; font-size: var(--fs-body); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .bs-bar { display: flex; gap: 4px; }
@@ -3278,8 +3301,10 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 .bs-link { align-self: flex-start; padding: 0; border: 0; background: none; font: inherit; font-size: var(--fs-small); color: var(--text-secondary);
   text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .bs-link:hover { color: var(--text-primary); }
-.bs-mod { padding: 12px 14px; border: 1px solid var(--panel-border); border-radius: 10px; }
-.bs-mod .cs-name { font-size: var(--fs-group); font-weight: 600; }
+.bs-summary { display: flex; flex-direction: column; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--panel-border); }
+.bs-summary .cs-name { margin-top: 4px; white-space: normal; overflow-wrap: anywhere; }
+.bs-body .fr-step:first-child { padding-top: 4px; }
+.bs-body .fr-step:last-child { padding-bottom: 4px; }
 .bs-bar i.is-now { background: color-mix(in srgb, var(--accent-primary), transparent 65%); }
 .bs-off > summary { cursor: pointer; width: fit-content; font-size: var(--fs-small); color: var(--text-secondary); }
 .bs-off > summary:hover { color: var(--text-primary); }
@@ -3299,38 +3324,24 @@ body:has(.bs-modal) .toast-container:not(.has-modal-toast) { z-index: 1999; }
 /* toasts from before a dialog wait behind it, so they never cover its footer */
 body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick-organize-overlay, .extension-overlay)) .toast-container:not(.has-modal-toast) { z-index: 980; }
 .bs-resumed { color: var(--text-secondary); }
-/* the two answers: red for a crash and green for no crash, icon and a quiet tint, white words */
+/* The answer icons keep their meaning on neutral buttons. */
 .bs-ans { display: inline-flex; align-items: center; gap: 6px; }
 .bs-ans.is-crash svg { color: #f06a6a; }
 .bs-ans.is-fine svg { color: #3ecf6e; }
-.bs-ans.is-crash:not(:disabled) { border-color: rgba(240, 106, 106, 0.35) !important; background: rgba(240, 106, 106, 0.08) !important; }
-.bs-ans.is-fine:not(:disabled) { border-color: rgba(62, 207, 110, 0.35) !important; background: rgba(62, 207, 110, 0.08) !important; }
-.bs-ans.is-crash:hover:not(:disabled) { background: rgba(240, 106, 106, 0.16) !important; }
-.bs-ans.is-fine:hover:not(:disabled) { background: rgba(62, 207, 110, 0.16) !important; }
-.bs-found { margin: 0; padding: 12px 14px; border: 1px solid var(--panel-border); border-radius: 10px; font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); }
-.bs-found > :first-child { color: var(--text-primary); font-weight: 600; }
+.bs-found { margin: 0; font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); }
 .crs-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .bs-overlay { z-index: 2100 !important; }   /* above Settings, where Crash reports opens it */
-.cs-note .bs-link { font-size: inherit; }
 
 /* Find the crashing mod: motion (transitions.dev recipes:
    Page side-by-side for each step, Texts reveal for lists, Number pop-in for the test number and done checks) */
-.bs-roles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.bs-role { padding: 12px 14px; border: 1px solid var(--panel-border); border-radius: 10px; }
-.bs-role h3 { margin: 0 0 6px; font-size: var(--fs-small); font-weight: 600; color: var(--text-secondary); }
-.bs-role :is(ol, ul) { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.bs-role li > svg { flex: none; color: var(--text-secondary); }
-.bs-role li { display: flex; align-items: center; gap: 8px; font-size: var(--fs-body); line-height: 1.5; color: var(--text-primary); }
+.bs-counts { margin: 0; color: var(--text-secondary); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
 .bs-modal .cs-footer > .bs-stop { margin-left: auto; }
 .bs-stop { display: inline-flex; align-items: center; gap: 6px; }
 .bs-steps .fr-step.is-done .fr-num svg { animation: t-num-pop var(--digit-dur) var(--digit-ease) backwards; }
 .bs-ans { transition: background-color 200ms var(--reveal-ease), border-color 200ms var(--reveal-ease), opacity 200ms var(--reveal-ease); }
 .bs-bar i.is-done { animation: bs-fill 300ms var(--page-slide-ease) backwards; }
 @keyframes bs-fill { from { transform: scaleX(0.2); transform-origin: left; } }
-.bs-facts { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 0; }
-.bs-facts > div { padding: 12px 14px; border: 1px solid var(--panel-border); border-radius: 10px; }
-.bs-facts dt { font-size: var(--fs-small); color: var(--text-secondary); }
-.bs-facts dd { margin: 2px 0 0; font-size: 24px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; color: var(--text-primary); }
+
 .bs-hint { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; font-size: var(--fs-small); color: var(--text-secondary); }
 .bs-modal .cs-footer { flex-wrap: wrap; row-gap: 8px; }   /* Undo, Not sure, and Stop never squeeze each other */
 .bs-modal .cs-footer > * { flex: none; white-space: nowrap; }

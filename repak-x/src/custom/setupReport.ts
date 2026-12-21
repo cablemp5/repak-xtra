@@ -120,7 +120,7 @@ export function logStatusText(e: unknown): string {
 const settled = <T,>(p: Promise<T>) => p.then(v => v, () => undefined)
 type Opt = string | null | undefined
 /** xtra_crash.rs NewestCrash, already redacted */
-type Crash = {
+export type Crash = {
   id: string; time: number; crash_type?: Opt; asset_path?: Opt; character_id?: Opt; seconds_since_start?: number | null; message?: Opt; detail?: Opt
   build_version?: Opt; engine_version?: Opt; cpu?: Opt; gpu?: Opt; gpu_driver?: Opt; rhi?: Opt; os?: Opt; ram_gb?: number | null
   oom?: boolean; thread?: Opt; faulting_module?: Opt; faulting_class?: Opt; stack?: string[]; third_party?: string[]; dump_assets?: string[]
@@ -225,11 +225,11 @@ export async function gatherReport(onStage?: (stage: ReportStage) => void): Prom
     ...(crash.asset_path || crash.character_id ? tierLines(suspects, p => relativeToMods(p, src.gamePath)) : []),
   ]
   const recentLines = (await recentCrashes(mods.map(m => m.path), onPaths, recent)).map(c => {
-    const head = `${when(c.time)}, ${c.asset ? `crashed loading ${c.asset}` : `crashed (${c.type})`}`
+    const head = `${when(c.time)}, ${c.asset ? `report mentions ${c.asset}` : `crashed (${c.type})`}`
     const held = c.held?.map(p => relativeToMods(p, src.gamePath))
-    const on = c.onAt === 'crash' ? 'that was on' : 'that is on now'
-    const by = c.onAt === 'crash' ? 'replaced by, on at the time,' : 'replaced by, on now,'
-    return !c.asset ? head : `${head}: ${!held ? 'not checked' : held.length ? `${by} ${held.join(', ')}` : `no mod ${on} replaces it`}`
+    const source = c.onAt === 'crash' ? 'from the saved list of enabled mods' : 'among enabled mods (no saved list)'
+    const matches = held?.length ? `current file matches ${source}: ${held.join(', ')}` : `no installed file matches ${source}`
+    return !c.asset ? head : `${head}: ${held ? matches : 'not checked'}`
   })
   // recent activity: before the newest crash by its report's id, as its What changed? shows it, or the newest events
   const changes = crash ? timelineLines(await crashTimeline(crash.id)) : activityLines(await settled(invoke<Timeline>('xtra_recent_activity')))
@@ -315,7 +315,7 @@ type Facts = {
 /** what to check next, at most five, each one step in the app; never asks to turn off antivirus or Windows protection */
 export function nextSteps(f: Facts): string[] {
   const out: string[] = []
-  if (f.folder === 'unset') out.push('No game folder is set. Choose it in Settings > Game folder.')
+  if (f.folder === 'unset') out.push('No game folder is set. Choose it in Settings > General > Mods folder.')
   if (f.folder === 'no-game') out.push('The game files were not found in the game folder, or could not be read. Choose the Marvel Rivals folder again in Settings.')
   const bypass: Record<string, string> = {
     missing: 'Signature bypass is not installed, so the game skips mods. Open Setup to see what the game needs.',
@@ -347,13 +347,13 @@ if (import.meta.env.DEV) {
   const text = buildReport({ version: '1.0.0', launcher: 'Steam', bypass: 'installed', galacta: 'not installed',
     on: [{ name: '~mods/A.pak', type: 'Mesh', hero: 'Black Panther', date: '2026-10-01' }], off: 3, conflicts: '0 groups', crash: 'none found' })
   const listed = buildReport({ version: '1.0.0', launcher: 'Steam', bypass: 'installed', galacta: 'not installed', kit: 'v3', on: [], off: 0, conflicts: '0 groups', crash: 'x',
-    recent: ['2026-10-30 00:59, crashed loading MI_1026001_Eyes: no installed mod replaces it'] })
+    recent: ['2026-10-30 00:59, report mentions MI_1026001_Eyes: no installed mod replaces it'] })
   const changed = buildReport({ version: '1.0.0', launcher: 'Steam', bypass: 'installed', galacta: 'not installed', on: [], off: 0, conflicts: '0 groups', crash: 'x', crashRef: 'ab12cd34', changesBefore: true, changes: ['Nov 21, 9:40 PM  Installed Purple VFX'] })
   console.assert(changed.includes('Recent activity before that crash (newest first, what changed, not what caused it):\n  Nov 21, 9:40 PM  Installed Purple VFX')
     && changed.includes('What the newest crash shows (report ab12cd34):\n  When: x'), 'the crash by its report, its activity in the report', changed)
   const idle = buildReport({ version: '1.0.0', launcher: 'Steam', bypass: 'installed', galacta: 'not installed', on: [], off: 0, conflicts: '0 groups', crash: 'none found', changes: ['Nothing recorded yet.'] })
   console.assert(idle.includes('Newest crash: none found') && idle.includes('Recent activity (newest first):\n  Nothing recorded yet.') && !idle.includes('Game log'), 'no crash: its line, plain recent activity, no log', idle)
-  console.assert(listed.includes('\n  Preview kit: v3\n') && listed.includes('Crash reports (newest first') && listed.includes('\n  2026-10-30 00:59, crashed loading MI_1026001_Eyes'), 'kit version and crash list', listed)
+  console.assert(listed.includes('\n  Preview kit: v3\n') && listed.includes('Crash reports (newest first') && listed.includes('\n  2026-10-30 00:59, report mentions MI_1026001_Eyes'), 'kit version and crash list', listed)
   console.assert(text.indexOf('Newest crash') < text.indexOf('~mods/A.pak | Mesh | Black Panther | 2026-10-01'), 'summary before the mod list', text)
   console.assert(text.indexOf('What to check next:\n  Nothing stands out') < text.indexOf('Why mods might not load:\n') && text.indexOf('Why mods might not load:') < text.indexOf('Newest crash'),
     'what to check next first, then the setup, then the crash', text)

@@ -1,0 +1,46 @@
+--- a/src/UAssetTool/Decryption.cs
++++ b/src/UAssetTool/Decryption.cs
+@@ -90,7 +90,8 @@
+         if (files.Length == 0) throw new InvalidDataException("No game containers found.");
++        var packageIds = pending.Select(id => id.Id).ToHashSet();
+         foreach (var file in files)
+         {
+             if (pending.Count == 0) break;
+-            using var stock = new IoStoreReader(file, key);
++            using var stock = new IoStoreReader(file, key, packageIds);
+             if (!stock.Toc.ContainerFlags.HasFlag(EIoContainerFlags.Signed))
+                 throw new InvalidDataException($"Cannot use an unsigned game container as a reference: {Path.GetFileName(file)}.");
+--- a/src/UAssetTool/IoStore/IoStoreReader.cs
++++ b/src/UAssetTool/IoStore/IoStoreReader.cs
+@@ -180,3 +180,6 @@
+     public IoStoreReader(string utocPath, byte[]? aesKey = null)
++        : this(utocPath, aesKey, null) { }
++
++    internal IoStoreReader(string utocPath, byte[]? aesKey, HashSet<ulong>? packageIds)
+     {
+         _utocPath = utocPath;
+@@ -192,2 +195,2 @@
+-        _toc = IoStoreToc.Read(_utocPath, _aesKey);
++        _toc = IoStoreToc.Read(_utocPath, _aesKey, packageIds);
+     }
+@@ -572,3 +575,6 @@
+     public static IoStoreToc Read(string utocPath, byte[]? aesKey = null)
++        => Read(utocPath, aesKey, null);
++
++    internal static IoStoreToc Read(string utocPath, byte[]? aesKey, HashSet<ulong>? packageIds)
+     {
+         using var stream = new FileStream(utocPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+@@ -618,4 +624,6 @@
+             var chunkId = FIoChunkId.Read(reader, toc.Version);
+             toc.Chunks.Add(chunkId);
+-            toc.ChunkIdMap[chunkId.ToRaw()] = (uint)i;
++            // Name repair needs only the requested packages, still keyed by all 12 bytes.
++            if (packageIds == null || packageIds.Contains(chunkId.Id))
++                toc.ChunkIdMap[chunkId.ToRaw()] = (uint)i;
+         }
+@@ -677,3 +685,5 @@
++        // Stock lookup uses chunk IDs alone. Plain directories still undergo corruption checks.
++        if (packageIds != null && toc.IsEncrypted) return toc;
+         // Read directory index if present
+         if (Environment.GetEnvironmentVariable("DEBUG") == "1")
+             Console.Error.WriteLine($"[TOC] Pre-directory: size={directoryIndexSize}, encrypted={toc.IsEncrypted}, canDecrypt={toc.CanDecrypt}, flags={toc.ContainerFlags}, position={stream.Position}, streamLength={stream.Length}");

@@ -35,24 +35,25 @@ export function summaryLine(s: Summary): string {
 /** A mounted path under ~mods ("Sub/Cool_9999999_P") as the name the Library shows. */
 const mountedName = (rel: string) => nameKey(`${rel}.pak`)
 
-/** `summary`: one the caller already read (Crash suspects), so the log is not decrypted twice */
-export default function CrashLog({ id, time, alert, modPaths, summary }: { id: string; time: number; alert: Alert; modPaths: string[]; summary?: Summary | null }) {
-  const [s, setS] = useState<Summary | null>(summary ?? null)
-  const [why, setWhy] = useState('') // no log, or one that could not be read
+export function useCrashLog(id?: string) {
+  const [summary, setSummary] = useState<Summary | null>(null)
+  const [why, setWhy] = useState('')
+  useEffect(() => {
+    if (!id) return
+    let live = true
+    invoke<Summary>('xtra_crash_log_summary', { id }).then(r => { if (live) setSummary(r) }).catch(e => { if (live) setWhy(logStatusText(e)) })
+    return () => { live = false }
+  }, [id])
+  return { summary, why }
+}
+
+export default function CrashLog({ id, time, alert, modPaths, summary: s }: { id: string; time: number; alert: Alert; modPaths: string[]; summary: Summary }) {
   const [open, setOpen] = useState(false)
   const [names, setNames] = useState(false)
   const [copied, setCopied] = useState(false)
   // reading and redacting a long log takes a second or more: the button says it is working (Doherty)
   const [busy, setBusy] = useState<'copy' | 'pick' | 'save' | null>(null)
   const spin = useShownBusy(busy === 'copy' || busy === 'save')
-  useEffect(() => {
-    if (summary) return
-    let live = true
-    invoke<Summary>('xtra_crash_log_summary', { id }).then(r => { if (live) setS(r) }).catch(e => { if (live) setWhy(logStatusText(e)) })
-    return () => { live = false }
-  }, [id])
-  if (!s) return why ? <span className="rd-meta">{why}</span> : null
-
   // repakxtra: the backend takes out names and ids, scrub also takes out folder paths, as in Copy setup report
   const logText = () => invoke<string>('xtra_crash_log_text', { id }).then(scrub)
   const copy = async () => {
@@ -80,11 +81,9 @@ export default function CrashLog({ id, time, alert, modPaths, summary }: { id: s
   }
   const byKey = new Map(modPaths.map(p => [onKey(p), p]))
   const missing = s.not_mounted ?? []
-  const line = summaryLine(s)
 
   return (
     <>
-      {line && <span className="rd-meta">{line}</span>}
       <button type="button" className="su-trust-btn crl-toggle" aria-expanded={open} aria-controls={`crl-${id}`} onClick={() => setOpen(!open)}>
         <ChevronRight size={14} className="su-caret" aria-hidden="true" />Details from the game's log
       </button>
