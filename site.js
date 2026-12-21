@@ -22,19 +22,47 @@ const call = async url => {
   if (!r.ok) throw new Error(`${url} ${r.status}`)
   return r
 }
-const show = (name, text) => {
-  const li = document.querySelector(`[data-live="${name}"]`)
-  if (!li) return
-  li.querySelector('b').textContent = text
-  li.classList.add('on')
-}
 const n = v => v.toLocaleString('en-US')
+const show = (name, value, label) => {
+  const item = document.querySelector(`[data-live="${name}"]`)
+  item.querySelector('[data-value]').textContent = n(value)
+  item.classList.add('on')
+  const link = document.querySelector(`[data-counter="${name}"]`)
+  if (link) {
+    link.dataset.total = value < 100000 ? n(value) : value.toLocaleString('en-US', { notation: 'compact' })
+    link.setAttribute('aria-label', label)
+  }
+}
 if (document.querySelector('[data-live]')) {
+  // The first tap reveals the full count. A second tap follows the link.
+  let hint
+  function reveal(link) {
+    hint?.removeAttribute('data-hint')
+    hint = link
+    hint?.setAttribute('data-hint', '')
+  }
+  for (const link of document.querySelectorAll('[data-counter]')) {
+    link.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') reveal(link) })
+    link.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') reveal() })
+    link.addEventListener('focus', () => { if (link.matches(':focus-visible')) reveal(link) })
+    link.addEventListener('blur', () => reveal())
+    link.addEventListener('click', e => {
+      if (e.pointerType === 'touch' && link.dataset.total && hint !== link) {
+        e.preventDefault()
+        reveal(link)
+      }
+    })
+  }
+  document.addEventListener('pointerdown', e => { if (!hint?.contains(e.target)) reveal() })
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') reveal() })
   cached('discord', async () => {
     const d = await (await call('https://discord.com/api/v10/invites/C7geHdWBP5?with_counts=true')).json()
     if (!Number.isFinite(d.approximate_member_count) || !Number.isFinite(d.approximate_presence_count)) throw new Error('no counts')
     return [d.approximate_member_count, d.approximate_presence_count]
-  }).then(([all, on]) => { show('members', n(all)); show('online', n(on)) }, () => {})
+  }).then(([all, on]) => {
+    show('members', all, `${n(all)} Discord members · ${n(on)} online`)
+    show('online', on)
+  }, () => {})
   // App downloads: the Windows zips and installers of every repakxtra release (not checksums, preview kits, or extended- releases)
   cached('downloads', async () => {
     let url = 'https://api.github.com/repos/cablemp5/repak-xtra/releases?per_page=100', sum = 0
@@ -52,7 +80,7 @@ if (document.querySelector('[data-live]')) {
     }
     if (url) throw new Error('more than 10 pages')
     return sum
-  }).then(v => show('downloads', n(v)), () => {})
+  }).then(v => show('downloads', v, `${n(v)} downloads on GitHub`), () => {})
 }
 
 // A link to an FAQ answer (the header's How to buy, a shared #risk) opens it (without this script it still jumps there)

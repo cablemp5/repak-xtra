@@ -16,8 +16,8 @@
 <meta name="twitter:card" content="summary">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/Geist-Variable.ttf" as="font" type="font/ttf" crossorigin>
-<link rel="stylesheet" href="styles.css?v=60">
-<script src="site.js?v=16" defer></script>
+<link rel="stylesheet" href="styles.css?v=61">
+<script src="site.js?v=17" defer></script>
 <script src="windows.js?v=1" defer></script>
 </head>
 <body class="xt-page">
@@ -37,8 +37,8 @@
       <a href="how-to.html">How-to</a>
       <a href="#faq">FAQ</a>
     </nav>
-    <a class="mark-link" href="https://discord.gg/C7geHdWBP5" aria-label="Discord server"><svg class="mk"><use href="#i-discord"/></svg></a>
-    <a class="mark-link" href="https://github.com/cablemp5/repak-xtra" aria-label="repakxtra on GitHub"><svg class="mk"><use href="#i-github"/></svg></a>
+    <a class="mark-link" href="https://github.com/cablemp5/repak-xtra" aria-label="repakxtra on GitHub" data-counter="downloads"><svg class="mk"><use href="#i-github"/></svg></a>
+    <a class="mark-link" href="https://discord.gg/C7geHdWBP5" aria-label="Discord server" data-counter="members"><svg class="mk"><use href="#i-discord"/></svg></a>
     <a class="buy buy-sm" data-windows href="https://github.com/cablemp5/repak-xtra/releases/latest"><span class="buy-label">Download</span></a>
   </div>
 </header>
@@ -54,17 +54,25 @@
             <a class="buy" data-windows href="https://github.com/cablemp5/repak-xtra/releases/latest"><svg class="mk"><use href="#i-windows"/></svg><span class="buy-label">Download repakxtra</span></a>
             <a class="free" href="https://github.com/cablemp5/repak-xtra/releases/latest"><svg class="mk"><use href="#i-github"/></svg>View on GitHub<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
           </div>
-          <p class="note"><span><span data-file></span>Windows 10 or 11 · Free and open source · No account</span></p>
+          <p class="note"><span><span data-file></span>Windows 10 or 11</span></p>
           <p id="after-download" role="status" hidden><span></span> <a href="xtra-install.html">Installation guide</a> · <a href="https://github.com/cablemp5/repak-xtra/releases/latest">Retry on GitHub</a></p>
-          <ul class="nums live" role="list">
-            <li data-live="downloads"><a class="stat" href="https://github.com/cablemp5/repak-xtra/releases"><b></b><span><svg class="mk"><use href="#i-github"/></svg>downloads</span></a></li>
-            <li data-live="members"><a class="stat" href="https://discord.gg/C7geHdWBP5"><b></b><span><svg class="mk"><use href="#i-discord"/></svg>members</span></a></li>
-            <li data-live="online"><span class="stat"><b></b><span><i class="dot" aria-hidden="true"></i>online now</span></span></li>
-          </ul>
         </div>
       </div>
       <div class="hero-media">
-        <figure class="shot"><img class="shot-img" src="screenshots/xtra/hero-loadouts.webp" width="1040" height="700" alt="The Loadouts screen in repakxtra with loadout cards and their previews"></figure>
+        <figure class="shot"><img class="shot-img" src="screenshots/xtra/hero-loadouts.webp" width="1560" height="744" alt="Five Black Panther loadouts in repakxtra with previews and on and off switches"></figure>
+        <div class="live">
+          <a data-live="downloads" href="https://github.com/cablemp5/repak-xtra/releases">
+            <svg class="mk" aria-hidden="true"><use href="#i-github"/></svg>
+            <span><span data-value></span> downloads on GitHub</span>
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
+          </a>
+          <a data-live="members" href="https://discord.gg/C7geHdWBP5">
+            <svg class="mk" aria-hidden="true"><use href="#i-discord"/></svg>
+            <span><span data-value></span> Discord members</span>
+            <span data-live="online"><span data-value></span> online</span>
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
+          </a>
+        </div>
       </div>
     </div>
   </section>
