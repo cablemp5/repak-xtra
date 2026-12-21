@@ -601,11 +601,14 @@ fn load_scanned(store: &Path) -> Scanned {
 }
 
 /// needs a look when never checked as this file, or not since the game's last update. Kept per decoder
-fn needs_scan(done: &Scanned, utoc: &Path, game: u64, build: &str) -> bool {
+fn scan_miss(done: &Scanned, utoc: &Path, game: u64, build: &str) -> Option<&'static str> {
     let parser = crate::xtra_vfx::parser_id();
-    match crate::xtra_vfx_names::current_stamp(utoc) {
-        Some((size, at)) => done.get(&crate::xtra_broken::decoder_key(utoc, parser)) != Some(&(size, at, game, build.to_owned())),
-        None => false,
+    let stamp = crate::xtra_vfx_names::current_stamp(utoc)?;
+    match done.get(&crate::xtra_broken::decoder_key(utoc, parser)) {
+        None => Some("material-key-absent"),
+        Some((size, at, ..)) if (*size, *at) != stamp => Some("material-files-changed"),
+        Some((_, _, time, generation)) if *time != game || generation != build => Some("material-game-changed"),
+        _ => None,
     }
 }
 
@@ -705,6 +708,7 @@ fn drop_decoded() {
 /// A mod the scan reads with the tools: its material instances by bare name, and its file list.
 struct Job {
     p: String,
+    miss: &'static str,
     path: PathBuf,
     utoc: PathBuf,
     /// the container's files when the scan took it. A mod replaced since is left to the next scan, never given an answer read from the old one
@@ -760,9 +764,7 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
         let Ok(utoc) = selected_toc(&path) else { continue };
         // an answer the 0.59 check reads differently (shader-less materials, the modder's own): looked at once more
         let again = legacy.contains(&crate::xtra_broken::checked_key(&utoc));
-        if !needs_scan(&done, &utoc, game, &build) && !again {
-            continue;
-        }
+        let Some(miss) = (if again { Some("material-legacy") } else { scan_miss(&done, &utoc, game, &build) }) else { continue };
         // the file the answer is for: one replaced while it is listed or read is left to the next scan
         let Ok(parts) = checked_files(&utoc) else { continue };
         if defer && LEFT.lock().unwrap_or_else(|e| e.into_inner()).contains(&(utoc.clone(), parts.clone(), build.clone(), usmap.clone())) {
@@ -815,7 +817,7 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
             found += 1;
             continue;
         }
-        todo.push(Job { p, path, utoc, parts, files, names, all_known, whole });
+        todo.push(Job { p, miss, path, utoc, parts, files, names, all_known, whole });
     }
     let Some(usmap) = usmap else { return Ok(found) }; // the rest is read once the USMAP matches the game
     // two lanes, so the next mod's extract runs while this one decodes, each with its own folder
@@ -825,8 +827,10 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
     let beside = paks.parent().map(|c| c.join(".repakxtra-check"));
     let bases: Vec<PathBuf> = [Some(work.join("older")), beside.clone()].into_iter().flatten().collect();
     let start = |j: &Job, dir: PathBuf| {
-        let (pk, u, names) = (paks.clone(), j.utoc.clone(), j.names.clone());
-        Lane(tauri::async_runtime::spawn(async move { extract(&pk, Some(&u), &names, &dir.join("mod")).await }))
+        let (pk, u, names, miss) = (paks.clone(), j.utoc.clone(), j.names.clone(), j.miss);
+        Lane(tauri::async_runtime::spawn(async move {
+            uasset_toolkit::trace::scan(&u, miss, extract(&pk, Some(&u), &names, &dir.join("mod"))).await
+        }))
     };
     let total = todo.len();
     // a first pass keeps the decode of each mod it leaves for the deep pass, which reads it instead of extracting and decoding again
@@ -879,7 +883,8 @@ pub async fn xtra_vfx_check_scan(app: tauri::AppHandle, mod_paths: Vec<String>, 
             }
             r
         };
-        let Some(r) = crate::xtra_vfx::unless_stopped(look).await else { break };
+        let miss = if defer { j.miss } else { "material-deep-pass" };
+        let Some(r) = crate::xtra_vfx::unless_stopped(uasset_toolkit::trace::scan(&j.utoc, miss, look)).await else { break };
         match r {
             // left for the deep pass, or replaced meanwhile (then it is no longer these files): not remembered, so it is still to do
             Ok(None) if defer => {
@@ -927,6 +932,10 @@ impl Drop for Lane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn needs_scan(done: &Scanned, utoc: &Path, game: u64, build: &str) -> bool {
+        scan_miss(done, utoc, game, build).is_some()
+    }
 
     #[test]
     fn a_payload_only_update_invalidates_shader_data() {
@@ -1101,16 +1110,16 @@ mod tests {
         for ext in ["pak", "ucas"] { std::fs::write(utoc.with_extension(ext), b"part").unwrap(); }
         let (size, at) = crate::xtra_vfx_names::current_stamp(&utoc).unwrap();
         let mut done = Scanned::new();
-        assert!(needs_scan(&done, &utoc, 200, "stock"), "never looked at");
+        assert_eq!(scan_miss(&done, &utoc, 200, "stock"), Some("material-key-absent"));
         done.insert(crate::xtra_broken::decoder_key(&utoc, crate::xtra_vfx::parser_id()), (size, at, 200, "stock".into()));
         assert!(!needs_scan(&done, &utoc, 200, "stock"), "looked at, same file, same game");
-        assert!(needs_scan(&done, &utoc, 300, "stock"), "the game updated since");
+        assert_eq!(scan_miss(&done, &utoc, 300, "stock"), Some("material-game-changed"));
         let record = done.remove(&crate::xtra_broken::decoder_key(&utoc, crate::xtra_vfx::parser_id())).unwrap();
         done.insert(crate::xtra_broken::decoder_key(&utoc, "old-parser"), record.clone());
         assert!(needs_scan(&done, &utoc, 200, "stock"), "the parser changed without a game update");
         done.insert(crate::xtra_broken::decoder_key(&utoc, crate::xtra_vfx::parser_id()), record);
         std::fs::write(utoc.with_extension("pak"), b"other archive").unwrap();
-        assert!(needs_scan(&done, &utoc, 200, "stock"), "the PAK alone changed");
+        assert_eq!(scan_miss(&done, &utoc, 200, "stock"), Some("material-files-changed"));
         std::fs::write(&utoc, b"toc v2").unwrap();
         assert!(needs_scan(&done, &utoc, 200, "stock"), "the mod changed");
         assert!(!needs_scan(&done, &dir.path().join("gone.utoc"), 200, "stock"), "no file, nothing to look at");

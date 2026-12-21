@@ -148,7 +148,33 @@ type Found = (Stamp, String, Option<Marks>);
 type Stamp = Option<crate::xtra_uat_cli::Files>;
 static MARKS: Mutex<Option<HashMap<PathBuf, Found>>> = Mutex::new(None);
 /// The mods whose listing in this game names not every class, and when that was found: the same again while the app runs, until a Scan.
-static UNNAMED: std::sync::LazyLock<Mutex<HashMap<(PathBuf, Stamp, String), u32>>> = std::sync::LazyLock::new(Default::default);
+static UNNAMED: std::sync::LazyLock<Mutex<HashMap<(PathBuf, Stamp, String), Option<crate::xtra_uat_cli::Listing>>>> = std::sync::LazyLock::new(Default::default);
+
+fn repeated_partial(key: (PathBuf, Stamp, String), rows: &crate::xtra_uat_cli::Listing) -> bool {
+    let mut seen = UNNAMED.lock().unwrap_or_else(|e| e.into_inner());
+    if !partial_classes(rows) {
+        seen.remove(&key);
+        return false;
+    }
+    match seen.get(&key) {
+        Some(None) => false,
+        Some(Some(previous)) if previous == rows => { seen.insert(key, None); true }
+        _ => { seen.insert(key, Some(rows.clone())); false }
+    }
+}
+
+fn partial_classes(rows: &[(String, String, String)]) -> bool {
+    let mut known = false;
+    let mut unknown = false;
+    for (_, class, mark) in rows {
+        if mark.ends_with("unsure") || class.is_empty() { return false; }
+        if mark.is_empty() {
+            if class.eq_ignore_ascii_case("unknown") { unknown = true; }
+            else if !class.to_ascii_lowercase().contains("unknown") { known = true; }
+        }
+    }
+    known && unknown
+}
 /// The mods whose class listing waits: the scan is not done until they are read (xtra_vfx.rs xtra_scan_stopped).
 static MARKS_LEFT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
@@ -180,22 +206,25 @@ fn read_marks<M: Send>(todo: &[&PathBuf], may_run: impl Fn() -> bool + Sync, rea
 /// (xtra_uat_cli.rs). One that has to wait keeps the marks found before for the same file. `unread`: no marks are known
 /// at all, so no verdict can be given for it yet. `asked`: every mod of this check, `mods_dir`: the library, whose waiting
 /// mods keep the scan open.
-fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, game: &str, asked: &[PathBuf], utocs: &[PathBuf], stop: &(dyn Fn() -> bool + Sync)) -> (HashMap<PathBuf, Marks>, HashSet<PathBuf>) {
+fn class_marks_of(app: &tauri::AppHandle, paks: &Path, mods_dir: &Path, (game, build): (&str, &str), asked: &[PathBuf], utocs: &[PathBuf], stop: &(dyn Fn() -> bool + Sync)) -> (HashMap<PathBuf, Marks>, HashSet<PathBuf>) {
     use rayon::prelude::*;
     // one pass at a time: the Library's and the Mod Updater's checks at once would list everything twice
     static READING: Mutex<()> = Mutex::new(());
     let _one = READING.lock().unwrap_or_else(|e| e.into_inner());
     let before: Vec<Stamp> = utocs.iter().map(|u| crate::xtra_uat_cli::files_of(u)).collect();
-    let saved: Vec<Option<Option<Marks>>> = utocs.par_iter().map(|u| crate::xtra_uat_cli::saved(u, paks).map(|l| told(l).and_then(marks_in))).collect();
+    let saved: Vec<Option<Option<Marks>>> = utocs.par_iter().zip(&before).map(|(u, files)| {
+        crate::xtra_uat_cli::saved_for_game(u, files.clone()?, game).map(|l| told(l).and_then(marks_in))
+    }).collect();
     let todo: Vec<&PathBuf> = utocs.iter().zip(&saved).filter(|(_, s)| s.is_none()).map(|(u, _)| u).collect();
     let mut read = read_marks(&todo, || { crate::xtra_vfx::yield_to_preview(&|| stop() || crate::xtra_vfx::stopping()); !stop() && crate::xtra_vfx::background_may_run() }, |at, u| {
         scan_progress(app, "classes", at, todo.len(), u);
         let at = crate::xtra_uat_cli::files_of(u);
         let read = crate::xtra_uat_cli::listing_until(u, paks, &|| stop() || !crate::xtra_vfx::background_may_run())?;
-        // read to its end, and one class has no name (a tool that failed gives nothing)
-        // (one where no class has a name is the tool's: the game's script objects could not be read)
-        if read.as_ref().is_some_and(|l| !l.is_empty() && !crate::xtra_uat_cli::classes_named(l) && !crate::xtra_uat_cli::unsure(l) && l.iter().any(|(_, c, m)| m.is_empty() && !c.is_empty() && !c.to_ascii_lowercase().contains("unknown"))) {
-            *UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).entry((u.to_path_buf(), at, game.to_string())).or_default() += 1;
+        // Feed every completed listing through the reset, even if no class could be named.
+        if let Some(rows) = read.as_ref() {
+            if repeated_partial((u.to_path_buf(), at.clone(), build.to_string()), rows) && at == crate::xtra_uat_cli::files_of(u) && crate::xtra_vfx::build_hash(paks).as_deref() == Some(build) {
+                if let Some(files) = at { crate::xtra_uat_cli::remember_partial(u, build, files, rows); }
+            }
         }
         Some(read.and_then(told).and_then(marks_in))
     })
@@ -680,21 +709,19 @@ fn read_containers(containers: &[(PathBuf, u64, u64)], saved: &HashMap<String, S
         got[i] = Some((r, nanos));
     }
     let (mut set, mut builds, mut complete) = (GameAssets::default(), AssetBuilds::default(), true);
-    let mut holds: HashMap<u64, u64> = HashMap::new();
-    let mut at_path: HashMap<u64, (u64, u64)> = HashMap::new();
-    let mut of = Vec::new();
-    for (bit, ((utoc, size, at), g)) in containers.iter().zip(got).enumerate() {
+    let packages = got.iter().flatten().filter_map(|(r, _)| r.as_ref().ok()).map(|l| l.packages.len()).sum();
+    set.0.reserve(packages);
+    builds.by_package.0.reserve(packages);
+    let pending = builds.pending_names.get_mut().unwrap();
+    for ((utoc, size, at), g) in containers.iter().zip(got) {
         let cl = container_cl(utoc).unwrap_or(0); // a base chunk: older than every patch
         let (read, nanos) = g.unwrap_or_else(|| (Err("not read".into()), 0));
-        of.push((utoc.file_name().unwrap_or_default().to_string_lossy().to_string(), *size, nanos));
+        if containers.len() <= 64 {
+            let file = utoc.file_name().unwrap_or_default().to_string_lossy().to_string();
+            pending.push(((file, *size, nanos), read.as_ref().ok().cloned()));
+        }
         match read {
             Ok(l) => {
-                // masks by the container's place now, never a saved one
-                let bit = 1u64.checked_shl(bit as u32).unwrap_or(0);
-                for (name, path) in &l.names {
-                    *holds.entry(*name).or_default() |= bit;
-                    at_path.entry(*path).or_insert((*name, 0)).1 |= bit;
-                }
                 for k in &l.packages {
                     set.raise_fp(*k, *at);
                     builds.by_package.raise_fp(*k, cl);
@@ -711,16 +738,6 @@ fn read_containers(containers: &[(PathBuf, u64, u64)], saved: &HashMap<String, S
     }
     builds.complete = complete;
     builds.read = Some(std::time::Instant::now());
-    if containers.len() <= 64 {
-        // a name that is at several paths: each path too, so one of them that did not come is told from one that is not there
-        let mut paths: HashMap<u64, usize> = HashMap::new();
-        at_path.values().for_each(|(name, _)| *paths.entry(*name).or_default() += 1);
-        holds.extend(at_path.iter().filter(|(_, (name, _))| paths[name] > 1).map(|(p, (_, mask))| (*p, *mask)));
-        let mut pairs: Vec<(u64, u64)> = holds.into_iter().collect();
-        pairs.sort_unstable();
-        let (keys, masks) = pairs.into_iter().unzip();
-        builds.names = Names { of, keys, masks };
-    }
     (set, builds, complete, fresh)
 }
 
@@ -841,8 +858,9 @@ pub(crate) struct AssetBuilds {
     read: Option<std::time::Instant>,
     /// how often the same ones could not be read again
     tries: u32,
-    /// which containers hold a package of which name
-    names: Names,
+    // Only a deep material check needs the name index. Keep this generation's lists until the first such check.
+    pending_names: Mutex<Vec<((String, u64, u64), Option<Arc<Listed>>)>>,
+    names: std::sync::OnceLock<Names>,
 }
 
 /// Which of the game's containers hold a package of a name (its bare name, lowercase), by the containers' own file lists: the material
@@ -914,7 +932,29 @@ fn file_nanos(p: &Path) -> Option<(u64, u64)> {
 
 impl AssetBuilds {
     pub(crate) fn names(&self) -> &Names {
-        &self.names
+        self.names.get_or_init(|| {
+            let pending = std::mem::take(&mut *self.pending_names.lock().unwrap());
+            let mut holds: HashMap<u64, u64> = HashMap::new();
+            let mut at_path: HashMap<u64, (u64, u64)> = HashMap::new();
+            let mut of = Vec::new();
+            for (i, (file, list)) in pending.into_iter().enumerate() {
+                of.push(file);
+                let Some(list) = list else { continue };
+                let bit = 1u64 << i; // at most 64 containers, including the gaps
+                for (name, path) in &list.names {
+                    *holds.entry(*name).or_default() |= bit;
+                    at_path.entry(*path).or_insert((*name, 0)).1 |= bit;
+                }
+            }
+            // A name at several paths needs each path too, to distinguish a failed extract from an absent file.
+            let mut paths: HashMap<u64, usize> = HashMap::new();
+            at_path.values().for_each(|(name, _)| *paths.entry(*name).or_default() += 1);
+            holds.extend(at_path.iter().filter(|(_, (name, _))| paths[name] > 1).map(|(p, (_, mask))| (*p, *mask)));
+            let mut pairs: Vec<_> = holds.into_iter().collect();
+            pairs.sort_unstable();
+            let (keys, masks) = pairs.into_iter().unzip();
+            Names { of, keys, masks }
+        })
     }
 }
 
@@ -1423,7 +1463,7 @@ fn forget_checks(store: &Path, keys: &HashSet<String>) {
 /// Mods (checked_key) whose "not known" came from the check before 0.59, which counted shader-less materials and the
 /// modder's own as not known: the background scan looks at them once more.
 pub(crate) fn legacy_uncertain() -> HashSet<String> {
-    legacy_checks(&load_checked(&checked_store()), true)
+    legacy_checks(&checked_snapshot(&checked_store()), true)
 }
 
 fn legacy_checks(records: &HashMap<String, Checked>, include_old_unknowns: bool) -> HashSet<String> {
@@ -1491,8 +1531,22 @@ fn checked_store() -> PathBuf {
     crate::app_dir().join("repakxtra-vfx-checked.json")
 }
 
-fn load_checked(store: &Path) -> HashMap<String, Checked> {
-    std::fs::read_to_string(store).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+type CheckedRecords = HashMap<String, Checked>;
+static CHECKED: Mutex<Option<(Vec<u8>, Arc<CheckedRecords>)>> = Mutex::new(None);
+
+// Other copies can replace the store. Compare the small JSON itself, including same-size, same-time changes.
+fn checked_snapshot(store: &Path) -> Arc<CheckedRecords> {
+    let Ok(bytes) = std::fs::read(store) else { return Arc::default() };
+    let mut saved = CHECKED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, records)) = saved.as_ref().filter(|(old, _)| *old == bytes) { return records.clone(); }
+    let Ok(records) = serde_json::from_slice::<CheckedRecords>(&bytes) else { return Arc::default() };
+    let records = Arc::new(records);
+    *saved = Some((bytes, records.clone()));
+    records
+}
+
+fn load_checked(store: &Path) -> CheckedRecords {
+    (*checked_snapshot(store)).clone()
 }
 
 pub(crate) fn checked_key(utoc: &Path) -> String {
@@ -1796,17 +1850,75 @@ pub async fn xtra_scan_forget(mod_paths: Vec<String>) -> Result<usize, String> {
     .map_err(|e| e.to_string())?
 }
 
+fn rescan_tocs(mod_paths: &[String]) -> HashSet<PathBuf> {
+    mod_paths.iter().map(|p| {
+        let path = Path::new(p);
+        selected_toc(path).unwrap_or_else(|_| companion(path, "utoc"))
+    }).collect()
+}
+
 fn scan_forget(mod_paths: Vec<String>) -> usize {
-    let forgotten: HashSet<PathBuf> = mod_paths.iter().map(|p| companion(Path::new(p), "utoc")).collect();
+    for path in &mod_paths { crate::xtra_never_touch::forget_notice(Path::new(path)); }
+    let forgotten = rescan_tocs(&mod_paths);
     UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(u, ..), _| !forgotten.contains(u));
+    for u in &forgotten {
+        crate::xtra_uat_cli::forget_partial(u);
+        let _ = std::fs::remove_file(name_check_file(&crate::app_dir(), u));
+    }
     let utocs: HashSet<String> = forgotten.iter().map(|p| checked_key(p)).collect();
     forget_checks(&checked_store(), &utocs);
     crate::xtra_unjudged::forget(&utocs);
-    [crate::xtra_vfx_check::scan_store(), crate::xtra_layout::store(), crate::xtra_niagara::layout_store(), crate::xtra_unjudged::store(), crate::xtra_anims::store()]
+    [crate::xtra_vfx_check::scan_store(), crate::xtra_layout::store(), crate::xtra_niagara::layout_store(), crate::xtra_unjudged::store(), crate::xtra_mesh::unjudged_store(), crate::xtra_anims::store()]
         .iter()
         .map(|s| forget_in(s, &utocs))
         .sum::<usize>()
         + crate::xtra_mesh::forget(&utocs)
+}
+
+fn name_check_file(dir: &Path, toc: &Path) -> PathBuf {
+    dir.join("mod-package-names").join(format!("{:016x}.json", fingerprint(&checked_key(toc))))
+}
+
+// Save only the name comparison so fixes, other findings and dismissals still apply on every Library check.
+#[derive(serde::Serialize, serde::Deserialize, PartialEq)]
+struct NameCheck {
+    files: crate::xtra_uat_cli::Files,
+    game: String,
+    mappings: String, // includes the decoder
+    reader: String,
+}
+
+fn name_check(file: &Path, key: impl Fn() -> Option<NameCheck>, read: impl FnOnce() -> Result<bool, String>, current: impl FnOnce() -> bool) -> Result<bool, String> {
+    let Some(before) = key() else { return read() };
+    if let Some((saved, wrong)) = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<(NameCheck, bool)>(&b).ok()) {
+        if saved == before && key().as_ref() == Some(&before) { return Ok(wrong); }
+    }
+    let wrong = read()?;
+    if key().as_ref() == Some(&before) && current() {
+        if let Some(dir) = file.parent().filter(|d| std::fs::create_dir_all(d).is_ok()) {
+            if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(dir) {
+                if serde_json::to_writer(tmp.as_file_mut(), &(before, wrong)).is_ok() { let _ = tmp.persist(file); }
+            }
+        }
+    }
+    Ok(wrong)
+}
+
+fn numbered_mismatch(paks: &Path, toc: &Path, files: &[String], game: &str, mappings: &str) -> Result<bool, String> {
+    if !files.iter().any(|p| crate::xtra_iostore_read::numbered_package(p)) { return Ok(false); }
+    let key = || {
+        if mappings.is_empty() || game.is_empty() || toc.to_str().is_none() { return None; }
+        crate::xtra_iostore_read::generation(toc).ok()?;
+        Some(NameCheck {
+            files: crate::xtra_vfx_names::checked_files(toc).ok()?,
+            game: game.to_owned(),
+            mappings: mappings.to_owned(),
+            reader: env!("REPAKXTRA_NAME_LOGIC").into(),
+        })
+    };
+    // The caller rechecks this game generation before handing out any answer, including a cache hit.
+    name_check(&name_check_file(&crate::app_dir(), toc), key, || crate::xtra_vfx_names::mismatch(paks, toc, files),
+        || crate::xtra_vfx::build_hash(paks).as_deref() == Some(game))
 }
 
 /// The mods (of `mod_paths`) that will not work, or may crash, in the installed game. Empty when the game's assets
@@ -1843,11 +1955,11 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         let stamps = crate::xtra_stamp::load_all();
         let base = |p: &Path| crate::xtra_bundle::base(p).to_string_lossy().to_lowercase();
         let installed_mods: HashSet<String> = mod_paths.iter().map(|p| base(Path::new(p))).collect();
-        let checked = load_checked(&checked_store());
+        let checked = checked_snapshot(&checked_store());
         let (layouts, usmap_id) = (crate::xtra_layout::load_done(), crate::xtra_layout::usmap_id());
         let build = crate::xtra_vfx::build_hash(&paks).ok_or(GAME_CHANGED)?;
         let meshes = crate::xtra_mesh::load_done();
-        let (anims, anims_id) = (crate::xtra_anims::load_done(), crate::xtra_anims::scan_id(&paks).ok_or(GAME_CHANGED)?);
+        let (anims, anims_id) = (crate::xtra_anims::load_done(), crate::xtra_anims::scan_id_in(&usmap_id, &build));
         let listed = whole_list(&game);
         let niagara_layouts = crate::xtra_niagara::known_layouts(&paks);
         // an update beside it: <name>_UPDATED next to the original, or the original renamed <name>_BROKEN next to the update
@@ -1887,6 +1999,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         };
         // every mod that has a container has it listed for class marks (class_marks_of)
         use rayon::prelude::*;
+        let game_key = build_key(&containers);
         let with_classes: Vec<PathBuf> = mod_paths
             .par_iter()
             .filter_map(|p| {
@@ -1898,15 +2011,23 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 if !details.files.iter().any(|f| is_package(f)) { return None; }
                 // one without animations whose listing has a class it cannot name (a Project Galacta skin's own) is not listed again at every check
                 let emote = details.files.iter().any(|f| is_package(f) && is_animation(&match_key(f)));
-                (emote || UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).get(&(utoc.clone(), crate::xtra_uat_cli::files_of(&utoc), build_key(&containers))).is_none_or(|n| *n < 2)).then_some(utoc)
+                if !emote {
+                    let files = crate::xtra_uat_cli::files_of(&utoc);
+                    // Partial answers depend on the script objects in global.ucas, even after a same-size replacement.
+                    if files.as_ref().is_some_and(|f| crate::xtra_uat_cli::partial(&utoc, f, &build))
+                        || UNNAMED.lock().unwrap_or_else(|e| e.into_inner()).get(&(utoc.clone(), files, build.clone())).is_some_and(Option::is_none) { return None; }
+                }
+                Some(utoc)
             })
             .collect();
         let asked: Vec<PathBuf> = mod_paths.iter().filter_map(|p| selected_toc(Path::new(p)).ok()).collect();
-        let (marked, unread) = class_marks_of(&app, &paks, &mods_dir, &build_key(&containers), &asked, &with_classes, &stop);
+        let (marked, unread) = class_marks_of(&app, &paks, &mods_dir, (&game_key, &build), &asked, &with_classes, &stop);
         // of a mod without animations only what this very game's listing says: an emote keeps its badge while the listing waits
         // stale only of an animation mod, as main lists only those: proven on emote notifies only (uassettool-patches 0027). Of
         // any other mod a stale package says nothing, and neither do its other marks: the Mod Updater would fail on the stale one
-        let marks_of = |utoc: &Path, emote: bool| marked.get(utoc).filter(|&&(_, _, s)| emote || s == 0).copied().filter(|(damaged, moved, stale)| damaged + moved + stale > 0 && (emote || crate::xtra_uat_cli::saved(utoc, &paks).is_some())).unwrap_or_default();
+        let marks_of = |utoc: &Path, emote: bool| marked.get(utoc).filter(|&&(_, _, s)| emote || s == 0).copied().filter(|(damaged, moved, stale)| {
+            damaged + moved + stale > 0 && (emote || crate::xtra_uat_cli::files_of(utoc).and_then(|files| crate::xtra_uat_cli::saved_for_game(utoc, files, &game_key)).is_some())
+        }).unwrap_or_default();
         let is_emote = |path: &Path, toc: &Path| crate::compute_mod_details_for(&path.to_path_buf(), toc.to_owned(), &state).is_ok_and(|d| d.files.iter().any(|f| is_package(f) && is_animation(&match_key(f))));
         let mut incomplete = HashSet::new();
         let mut verdicts = mod_paths
@@ -1924,7 +2045,8 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 // on it, and its saved failure would then hide every badge
                 // (of a mod without animations only by this game's own listing, as the other marks: marks_of)
                 let Ok(utoc) = selected_toc(&path) else { incomplete.insert(p.as_str()); return None };
-                let (_, _, stale) = if marked.contains_key(&utoc) { marks_of(&utoc, is_emote(&path, &utoc)) } else { (0, 0, 0) };
+                let stale = marked.get(&utoc).map_or(0, |m| m.2);
+                let stale = if stale > 0 && is_emote(&path, &utoc) { stale } else { 0 };
                 if stale > 0 {
                     return Some(stale_verdict(&p, stale));
                 }
@@ -1982,7 +2104,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 let check_names = !facts.fixed && (vfx || facts.materials || details.files.iter().any(|f| is_niagara(&match_key(f))));
                 let verdict = judge_checked(p, facts, &game, record.and_then(|c| c.unknown.as_deref()));
                 if check_names && verdict.as_ref().is_none_or(|v| !v.crash && matches!(v.kind, "vfx" | "unknown")) {
-                    match crate::xtra_vfx_names::mismatch(&paks, &utoc, &details.files) {
+                    match numbered_mismatch(&paks, &utoc, &details.files, &build, &usmap_id) {
                         Ok(true) => {
                             let mut v = verdict.unwrap_or_else(|| Verdict { path: p.clone(), kind: "vfx", reason: String::new(),
                                 stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false });
@@ -2028,7 +2150,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
                 // its animations read in an older layout only: whoever made it, they do not play
                 || crate::xtra_anims::found(&anims, &utoc, &anims_id) > 0
                 // or an earlier update left its files without a class (or naming a moved one): the game crashes on it
-                || marked.contains_key(&utoc) && { let (damaged, moved, _) = marks_of(&utoc, is_emote(p, &utoc)); damaged + moved > 0 }
+                || marked.get(&utoc).is_some_and(|(d, m, _)| d + m > 0) && { let (damaged, moved, _) = marks_of(&utoc, is_emote(p, &utoc)); damaged + moved > 0 }
                 || !made.is_some_and(|s| s.current(game_updated, &build))
         });
         // A mod that needs an update can be updated with the saved USMAP when no patch newer than it rewrote the files
@@ -2053,7 +2175,8 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
             outcomes.get(&checked_key(&utoc)).is_some_and(|o| o.status == "failed" && (!page || o.next == "page") && outcome_holds(o, mod_stamp(&utoc, o.decrypt_only), (game_updated, &build), &usmap_now))
         };
         let failed = |p: &str| failed_with(p, false);
-        apply_outcomes(&mut verdicts, &|p| crate::xtra_never_touch::no_needs_update(crate::xtra_never_touch::never_touch_at(Path::new(p))) || failed_with(p, true), &failed);
+        let protected = |p: &str| crate::xtra_never_touch::never_touch_at(Path::new(p), &build);
+        apply_outcomes(&mut verdicts, &|p| crate::xtra_never_touch::no_needs_update(protected(p)) || failed_with(p, true), &failed);
         // a waiting one: its verdict waits (a May crash or Safety unknown keeps its badge, the Mod Updater keeps it out of
         // Update), and one with no verdict of its own (updated from All mods, or Add .utoc) gets a Waiting one
         for p in &mod_paths {
@@ -2071,7 +2194,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
             }
         }
         // textures the game cannot read, from the preview kit's texture check (xtra_viewer.rs): Broken, over a weaker verdict
-        for (path, reason) in crate::xtra_viewer::texcheck_reasons(&mod_paths) {
+        for (path, reason) in crate::xtra_viewer::texcheck_reasons(&mod_paths, &game_key) {
             match verdicts.iter_mut().find(|v| v.path == path) {
                 Some(v) if v.kind == "broken" => {}
                 Some(v) => *v = Verdict { path, kind: "broken", reason, stale_niagara: 0, usmap_wait: 0, off_only: false, crash: false },
@@ -2080,7 +2203,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         }
         if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
         // by a list the game has been updated from meanwhile a new file looks gone: the badges so far stay, and the next check asks again
-        if build_key(&game_containers(&paks)) != build_key(&containers) || crate::xtra_vfx::build_hash(&paks).as_ref() != Some(&build) {
+        if build_key(&game_containers(&paks)) != game_key || crate::xtra_vfx::build_hash(&paks).as_ref() != Some(&build) {
             crate::xtra_vfx::note_stopped();
             return Err(GAME_CHANGED.to_string());
         }
@@ -2089,7 +2212,7 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
         // main's judged list (mods it could not finish judging left out), then a mod whose never-touch answer is not known
         // now leaves it too, with no Needs update (hand_out_all)
         let judged_paths = judged_paths(&mod_paths, &incomplete, &verdicts);
-        let (shown, judged_paths) = hand_out_all(verdicts, judged_paths, &|p| crate::xtra_never_touch::never_touch_at(Path::new(p)), &mut |p| {
+        let (shown, judged_paths) = hand_out_all(verdicts, judged_paths, &protected, &mut |p| {
             build_id.as_deref().map(|g| notice_stamp_in(Path::new(p), g, &mut parts))
         });
         let mut rechecks = Vec::new();
@@ -2106,6 +2229,57 @@ pub async fn xtra_broken_mods(updater_list: Option<bool>, judged: Option<bool>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_snapshot_tracks_external_replacements_and_retries_invalid_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("store");
+        let write = |name: &str| std::fs::write(&store, format!(r#"{{"{name}":{{"size":1,"modified":2,"game":3,"outdated":true}}}}"#)).unwrap();
+        write("first");
+        let old = checked_snapshot(&store);
+        assert!(old.contains_key("first"));
+        std::fs::write(&store, b"{").unwrap();
+        assert!(checked_snapshot(&store).is_empty());
+        write("other");
+        assert!(checked_snapshot(&store).contains_key("other"));
+        assert!(!old.contains_key("other"));
+        std::fs::remove_file(&store).unwrap();
+        assert!(checked_snapshot(&store).is_empty());
+    }
+
+    #[test]
+    fn package_name_comparisons_follow_each_version_and_only_keep_stable_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("A/X.utoc");
+        let b = dir.path().join("B/X.utoc");
+        for toc in [&a, &b] {
+            std::fs::create_dir_all(toc.parent().unwrap()).unwrap();
+            for ext in ["utoc", "ucas", "pak"] { std::fs::write(toc.with_extension(ext), b"x").unwrap(); }
+        }
+        let check = |toc: &Path, game: &str, mappings: &str, reader: &str, answer: Result<bool, &str>, current: bool| {
+            name_check(&name_check_file(dir.path(), toc), || Some(NameCheck {
+                files: crate::xtra_vfx_names::checked_files(toc).ok()?,
+                game: game.into(), mappings: mappings.into(), reader: reader.into(),
+            }), || answer.map_err(str::to_owned), || current)
+        };
+        let ask = |toc: &Path| check(toc, "game", "map", "parser", Err("unknown"), true);
+        assert!(ask(&a).is_err());
+        assert!(!name_check_file(dir.path(), &a).exists());
+        assert_eq!(check(&a, "game", "map", "parser", Ok(false), false), Ok(false));
+        assert!(ask(&a).is_err(), "a game that changed during the read is retried");
+        for (toc, wrong) in [(&a, true), (&b, false)] {
+            assert_eq!(check(toc, "game", "map", "parser", Ok(wrong), true), Ok(wrong));
+            assert_eq!(ask(toc), Ok(wrong));
+        }
+        for (game, map, parser) in [("new", "map", "parser"), ("game", "new", "parser"), ("game", "map", "new")] {
+            assert!(check(&a, game, map, parser, Err("read again"), true).is_err());
+        }
+        std::fs::write(a.with_extension("ucas"), b"replacement").unwrap();
+        assert!(ask(&a).is_err());
+        assert_eq!(ask(&b), Ok(false));
+        std::fs::remove_file(b.with_extension("pak")).unwrap();
+        assert!(ask(&b).is_err());
+    }
 
     #[test]
     fn saved_material_layout_requires_evidence_for_a_badge() {
@@ -2529,6 +2703,48 @@ mod tests {
     }
 
     #[test]
+    fn a_partially_named_class_list_is_not_a_failed_listing() {
+        let row = |class: &str, mark: &str| ("a".into(), class.into(), mark.into());
+        assert!(partial_classes(&[row("SkeletalMesh", ""), row("unknown", "")]));
+        assert!(!partial_classes(&[row("unknown", "")]));
+        assert!(!partial_classes(&[row("SkeletalMesh", ""), row("unknown", "unsure")]));
+        assert!(!partial_classes(&[row("SkeletalMesh", ""), row("", "")]));
+        let key = (PathBuf::from("partial.utoc"), None, String::from("test"));
+        let rows = vec![row("SkeletalMesh", ""), row("unknown", "")];
+        assert!(!repeated_partial(key.clone(), &rows));
+        for other in [vec![row("unknown", "")], vec![row("SkeletalMesh", ""), row("unknown", "unsure")]] {
+            assert!(!repeated_partial(key.clone(), &other));
+            assert!(!repeated_partial(key.clone(), &rows));
+        }
+        for class in ["Texture2D", "", "SkeletalMesh"] {
+            let other = vec![row(class, ""), row("unknown", "")];
+            assert!(!repeated_partial(key.clone(), &other));
+            assert!(!UNNAMED.lock().unwrap().get(&key).is_some_and(Option::is_none));
+        }
+        assert!(repeated_partial(key.clone(), &rows));
+        assert!(!repeated_partial(key, &rows));
+    }
+
+    #[test]
+    fn rescan_uses_the_same_disabled_container_as_the_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let off = dir.path().join("X.pak.bak_repak");
+        let paths = [off.to_string_lossy().into_owned()];
+        std::fs::write(&off, []).unwrap();
+        for name in ["X.pak.utoc", "X.utoc"] {
+            let toc = dir.path().join(name);
+            std::fs::write(&toc, []).unwrap();
+            assert_eq!(rescan_tocs(&paths), HashSet::from([toc.clone()]));
+            std::fs::remove_file(toc).unwrap();
+        }
+        let own = dir.path().join("X.utoc");
+        std::fs::write(&own, []).unwrap();
+        std::fs::write(dir.path().join("X.pak.utoc"), []).unwrap();
+        assert!(selected_toc(&off).is_err());
+        assert_eq!(rescan_tocs(&paths), HashSet::from([own]));
+    }
+
+    #[test]
     fn scan_forget_drops_only_that_mods_records() {
         let dir = tempfile::tempdir().unwrap();
         let store = dir.path().join("s.json");
@@ -2638,8 +2854,8 @@ mod tests {
     }
     /// The same list: packages and their times, builds, names and their containers, and whether it is whole.
     fn same(a: &Built, b: &Built) -> bool {
-        a.0 .0 == b.0 .0 && a.1.by_package.0 == b.1.by_package.0 && a.1.names.keys == b.1.names.keys && a.1.names.masks == b.1.names.masks
-            && a.1.names.of == b.1.names.of && a.1.unread == b.1.unread && a.1.complete == b.1.complete && a.2 == b.2
+        a.0 .0 == b.0 .0 && a.1.by_package.0 == b.1.by_package.0 && a.1.names().keys == b.1.names().keys && a.1.names().masks == b.1.names().masks
+            && a.1.names().of == b.1.names().of && a.1.unread == b.1.unread && a.1.complete == b.1.complete && a.2 == b.2
     }
 
     #[test]
@@ -2654,9 +2870,12 @@ mod tests {
         assert_eq!(set.get(&match_key("Marvel/Content/Y/MI_B.uasset")), Some(&30), "b's time");
         assert!(set.has_folder(&match_key("Marvel/Content/Y/Other.uasset")) && !set.has_folder(&match_key("Marvel/Content/V/Other.uasset")));
         assert!(set.contains_key(&match_key("/Game/Marvel/Z/Level.umap")) && !set.contains_key(&match_key("Marvel/Content/X/NoExt")));
-        let held = |i: usize, name: &str| builds.names.hold(&cs[i], name);
+        assert!(builds.names.get().is_none(), "a verdict needs no name index");
+        let held = |i: usize, name: &str| builds.names().hold(&cs[i], name);
         assert_eq!([held(0, "mi_a"), held(1, "mi_a"), held(1, "mi_b"), held(0, "mi_c"), held(0, "noext")], [Some(true), Some(false), Some(true), Some(false), Some(true)]);
-        let at = |i: usize, rel: &str| builds.names.hold_path(&cs[i], rel);
+        assert!(builds.pending_names.lock().unwrap().is_empty());
+        assert!(std::ptr::eq(builds.names(), builds.names()));
+        let at = |i: usize, rel: &str| builds.names().hold_path(&cs[i], rel);
         assert_eq!([at(0, "marvel/content/x/mi_b"), at(0, "marvel/content/y/mi_b"), at(1, "marvel/content/y/mi_b")], [Some(true), Some(false), Some(true)], "a name at two paths");
         assert_eq!([at(0, "engine/content/x/mi_e"), at(1, "Engine/Content/X/MI_E"), at(0, "Marvel/Content/X/MI_E")], [Some(false), Some(true), Some(true)], "the same path under two roots is two");
         std::fs::File::options().write(true).open(&cs[0].0).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(9_000)).unwrap();
@@ -2692,8 +2911,8 @@ mod tests {
         let shifted_full = build(&more, &HashMap::new(), &n);
         n.swap(0, std::sync::atomic::Ordering::Relaxed);
         assert!(same(&shifted, &shifted_full));
-        assert_eq!(shifted.1.names.hold(&more[1], "mi_b"), Some(true));
-        assert_eq!(shifted.1.names.hold(&more[0], "mi_b"), Some(false));
+        assert_eq!(shifted.1.names().hold(&more[1], "mi_b"), Some(true));
+        assert_eq!(shifted.1.names().hold(&more[0], "mi_b"), Some(false));
         // a grown .ucas is another file too
         std::fs::write(cs[2].0.with_extension("ucas"), [0u8; 4]).unwrap();
         build(&cs, &saved, &n);
@@ -2919,7 +3138,7 @@ mod tests {
             let mut pairs: Vec<(u64, u64)> = holds.into_iter().collect();
             pairs.sort_unstable();
             let (keys, masks) = pairs.into_iter().unzip();
-            builds.names = Names { of, keys, masks };
+            assert!(builds.names.set(Names { of, keys, masks }).is_ok());
         }
         (set, builds, complete)
     }
@@ -2953,13 +3172,13 @@ mod tests {
         }
         let before = read_by_tool_before(&containers);
         let after = read_containers(&containers, &HashMap::new(), &read_directly, &|_| panic!("the reader read every container"));
-        eprintln!("packages {} / {}, builds {} / {}, names {} / {}", before.0.len(), after.0.len(), before.1.by_package.len(), after.1.by_package.len(), before.1.names.keys.len(), after.1.names.keys.len());
+        eprintln!("packages {} / {}, builds {} / {}, names {} / {}", before.0.len(), after.0.len(), before.1.by_package.len(), after.1.by_package.len(), before.1.names().keys.len(), after.1.names().keys.len());
         assert_eq!(differ, 0, "containers whose lists differ");
         assert!(before.0 .0 == after.0 .0, "the asset list");
         assert!(before.1.by_package.0 == after.1.by_package.0, "the builds");
-        assert_eq!(before.1.names.keys, after.1.names.keys, "the names");
-        assert_eq!(before.1.names.masks, after.1.names.masks, "the masks");
-        assert_eq!(before.1.names.of, after.1.names.of);
+        assert_eq!(before.1.names().keys, after.1.names().keys, "the names");
+        assert_eq!(before.1.names().masks, after.1.names().masks, "the masks");
+        assert_eq!(before.1.names().of, after.1.names().of);
         assert!(before.2 && after.2 && before.1.unread == after.1.unread);
     }
 
@@ -2989,7 +3208,7 @@ mod tests {
         let one = read_containers(&containers, &load_lists(&file, "logic").unwrap(), &direct, &read_by_tool);
         assert_eq!(reads.load(std::sync::atomic::Ordering::Relaxed), 1);
         assert!(one.3.len() == 1 && one.3.contains_key(&checked_key(&changed.0)));
-        let as_built = |b: &(GameAssets, AssetBuilds, bool, HashMap<String, Saved>)| (b.0 .0.clone(), b.1.by_package.0.clone(), b.1.names.keys.clone(), b.1.names.masks.clone(), b.1.names.of.clone(), b.2);
+        let as_built = |b: &(GameAssets, AssetBuilds, bool, HashMap<String, Saved>)| (b.0 .0.clone(), b.1.by_package.0.clone(), b.1.names().keys.clone(), b.1.names().masks.clone(), b.1.names().of.clone(), b.2);
         assert!(as_built(&one) == as_built(&full));
     }
 

@@ -1,0 +1,33 @@
+diff --git a/src/UAssetAPI/UAsset.cs b/src/UAssetAPI/UAsset.cs
+--- a/src/UAssetAPI/UAsset.cs
++++ b/src/UAssetAPI/UAsset.cs
+@@ -66,3 +66,4 @@
+         /// </summary>
+         SkipLoadingExports = 16,
++        CountOnly = 32,
+     }
+diff --git a/src/UAssetAPI/PropertyTypes/Objects/ArrayPropertyData.cs b/src/UAssetAPI/PropertyTypes/Objects/ArrayPropertyData.cs
+--- a/src/UAssetAPI/PropertyTypes/Objects/ArrayPropertyData.cs
++++ b/src/UAssetAPI/PropertyTypes/Objects/ArrayPropertyData.cs
+@@ -150,3 +150,12 @@
+             bool fits = numEntries < 0 || !reader.BaseStream.CanSeek || numEntries <= reader.BaseStream.Length - reader.BaseStream.Position;
++            // A count needs the parse result only. A mapped non-enum byte consumes exactly one byte.
++            if (reader.Asset.CustomSerializationFlags.HasFlag(CustomSerializationFlags.CountOnly)
++                && reader.Asset.HasUnversionedProperties && numEntries > 0 && fits && reader.BaseStream.CanSeek
++                && arrayLookup?.InnerType.Type == EPropertyType.ByteProperty && arrayLookup.InnerType is not UsmapEnumData)
++            {
++                reader.BaseStream.Seek(numEntries, SeekOrigin.Current);
++                Value = [];
++                return;
++            }
+             var results = fits ? new PropertyData[numEntries] : null;
+             var grown = fits ? null : new List<PropertyData>();
+diff --git a/src/UAssetTool/Program.cs b/src/UAssetTool/Program.cs
+--- a/src/UAssetTool/Program.cs
++++ b/src/UAssetTool/Program.cs
+@@ -8604,3 +8604,4 @@
+     {
+-        var asset = new UAsset(path, EngineVersion.VER_UE5_3, mappings, CustomSerializationFlags.SkipPreloadDependencyLoading);
++        var flags = CustomSerializationFlags.SkipPreloadDependencyLoading | CustomSerializationFlags.CountOnly;
++        var asset = new UAsset(path, EngineVersion.VER_UE5_3, mappings, flags);
+         asset.UseSeparateBulkDataFiles = true;

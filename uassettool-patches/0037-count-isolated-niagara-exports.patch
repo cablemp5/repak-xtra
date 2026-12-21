@@ -1,0 +1,35 @@
+diff --git a/src/UAssetTool/Program.cs b/src/UAssetTool/Program.cs
+--- a/src/UAssetTool/Program.cs
++++ b/src/UAssetTool/Program.cs
+@@ -3072,3 +3072,4 @@
+                 // repakxtra: how many exports of each file the tool could not read (0019)
+                 "batch_raw_export_counts" => RawExportCountsJson(request.FilePaths, request.UsmapPath),
++                "batch_niagara_export_counts" => RawExportCountsJson(request.FilePaths, request.UsmapPath, niagara: true),
+                 "to_json" or "batch_to_json" => ToJsonJson(request.FilePath, request.FilePaths, request.UsmapPath, request.OutputPath, request.Compact, request.BasePath),
+@@ -8601,2 +8602,11 @@
++    // repakxtra: isolated packages have no siblings to search for up the directory tree.
++    private static int NiagaraRawCount(string path, Usmap? mappings)
++    {
++        var asset = new UAsset(path, EngineVersion.VER_UE5_3, mappings, CustomSerializationFlags.SkipPreloadDependencyLoading);
++        asset.UseSeparateBulkDataFiles = true;
++        // Any raw export still needs the full decode, which can fail even for a whole Niagara system.
++        return asset.Exports.Count(e => e is RawExport);
++    }
++
+     // repakxtra: for each file that loads, how many of its exports the tool kept as raw bytes, as "count<TAB>path"
+     // lines in the message. The app's read-back check before packing asked for the whole JSON of every rebuilt file
+@@ -8605,3 +8615,3 @@
+     // assets), and a file that does not load has no line, as it had no JSON
+-    private static UAssetResponse RawExportCountsJson(List<string>? filePaths, string? usmapPath)
++    private static UAssetResponse RawExportCountsJson(List<string>? filePaths, string? usmapPath, bool niagara = false)
+     {
+@@ -8614,4 +8624,9 @@
+             try
+             {
++                if (niagara)
++                {
++                    lines.Add(NiagaraRawCount(fp, mappings) + "\t" + fp);
++                    return;
++                }
+                 var asset = LoadAssetWithMappings(fp, mappings);
+                 PreloadReferencedAssetsForSchemas(asset);

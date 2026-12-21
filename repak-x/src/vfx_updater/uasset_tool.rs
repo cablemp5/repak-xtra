@@ -114,7 +114,11 @@ pub async fn run_vfx_uat_request(
     vfx_debug(&format!("UAT request: {} ({} bytes)", request.action, request_json.len()));
 
     let response_json =
+        if uasset_toolkit::trace::enabled() { // stamp:skip
+            tokio::task::spawn_blocking(uasset_toolkit::trace::blocking(move || uasset_toolkit::invoke_json(&request_json))) // stamp:skip
+        } else { // stamp:skip
         tokio::task::spawn_blocking(move || uasset_toolkit::invoke_json(&request_json))
+        } // stamp:skip
             .await
             .map_err(|e| format!("[VFX] UAT request task failed: {}", e))?
             .map_err(|e| format!("[VFX] UAT invoke failed: {}", e))?;

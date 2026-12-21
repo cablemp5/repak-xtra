@@ -247,7 +247,12 @@ fn run_kit(who: &'static str, extra: &str, jobs: &[(String, String)], set: Optio
     if let Some(s) = set {
         cmd.arg("--set").arg(s);
     }
-    cmd.args(more);
+    if who == "texcheck" {
+        cmd.arg("--force").env("REPAKXTRA_NO_TEXTURES", more.first().copied().unwrap_or("{}"));
+        cmd.env("REPAKXTRA_TEXTURE_KEYS", more.get(1).copied().unwrap_or("{}"));
+    } else {
+        cmd.args(more);
+    }
     if app_usmap().is_none() {
         let _ = tauri::async_runtime::block_on(crate::vfx_updater::commands::vfx_check_usmap_update(false));
     }
@@ -434,10 +439,80 @@ pub async fn generate_default_viewer(app: AppHandle, target: String, state: Stat
     .map_err(|e| e.to_string())?
 }
 
-/// checks textures with the kit, cached per mod file in texcheck.json, a few mods at a time so a click is not held long
+// A key can contain spaces or braces. Only the trailing JSON separates it from the result.
+fn texture_answer(line: &str) -> Option<(&str, bool)> {
+    if let Some(key) = line.strip_prefix("TEXCHECK_FAIL ") {
+        return Some((key, false));
+    }
+    let data = line.strip_prefix("TEXCHECK ")?;
+    data.match_indices(" {").find_map(|(at, _)| {
+        let result = serde_json::from_str::<serde_json::Value>(data.get(at + 1..)?).ok()?;
+        Some((data.get(..at)?, result["unreadable"].as_array().is_some_and(|a| !a.is_empty())))
+    })
+}
+
+// A display name can repeat across folders and priorities, so give the kit a filename-safe key per index.
+fn texture_key(path: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    format!("tc-{:x}", Sha256::digest(utoc_of(path).to_string_lossy().as_bytes()))
+}
+
+fn texture_id(path: &Path, game: &str, reader: &str) -> Option<String> {
+    let utoc = utoc_of(path);
+    Some(format!("{}|{}|{game}|{reader}", utoc.display(), crate::xtra_vfx::files_id(&utoc)?))
+}
+
+// Cue4Export checks only packages whose basename starts with T_. Demand both indexes and every name.
+fn no_texture_names(files: &[String], toc: Option<usize>, partial: bool) -> bool {
+    !partial && toc.is_some_and(|n| n > 0 && n <= files.len()) && files.iter().all(|f| {
+        let name = f.rsplit(['/', '\\']).next().unwrap_or_default();
+        !name.is_empty() && !f.contains("<unknown:") && !name.as_bytes().get(..2).is_some_and(|p| p.eq_ignore_ascii_case(b"T_"))
+    })
+}
+
+fn without_textures<'a>(path: &'a Path, state: &Mutex<crate::AppState>) -> Option<(&'a str, Vec<(u64, u64)>)> {
+    let stamps = crate::mod_fingerprint_for(path, &utoc_of(path));
+    let mut parts = Vec::new();
+    for part in stamps {
+        let (at, len) = part?;
+        parts.push((len, u64::try_from(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos()).ok()?));
+    }
+    let locked = state.lock().ok()?;
+    let (before, d) = locked.mod_details_cache.get(path)?;
+    if before != &stamps || !d.is_iostore || !no_texture_names(&d.files, d.utoc_files, d.files_partial || d.unlisted) { return None; }
+    Some((path.to_str()?, parts))
+}
+
+// A failed kit read leaves the old entry intact, so a warning needs a matching positive answer.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct TextureCheck {
+    id: String,
+    bad: bool,
+}
+
+type TextureChecks = std::collections::HashMap<String, TextureCheck>;
+static TEXTURE_WRITES: Mutex<()> = Mutex::new(());
+
+fn texture_checks(path: &Path) -> TextureChecks {
+    std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+fn record_texture(seen: &mut TextureChecks, key: String, id: String, bad: bool) -> bool {
+    let old = seen.insert(key, TextureCheck { id, bad });
+    bad || old.is_some_and(|previous| previous.bad)
+}
+
+fn current_warning(seen: &TextureChecks, path: &Path, game: &str, reader: &str) -> bool {
+    seen.get(&texture_key(path)).is_some_and(|answer| {
+        answer.bad && texture_id(path, game, reader).as_ref() == Some(&answer.id)
+    })
+}
+
+/// Checks a batch and returns how many warnings appeared or need clearing.
 #[tauri::command]
 pub async fn run_texcheck(app: AppHandle, paths: Vec<String>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<usize, String> {
     let paks = paks_of(&state);
+    let state = state.inner().clone();
     // Pause ends it here, the kit ends its current mod by itself (xtra_previews.rs pause_texture_check)
     let (asked, gone) = crate::xtra_uat_cli::asked();
     let answer = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
@@ -445,41 +520,49 @@ pub async fn run_texcheck(app: AppHandle, paths: Vec<String>, state: State<'_, A
         let game = paks.as_deref().map(|p| crate::xtra_broken::build_key(&crate::xtra_broken::game_containers(p))).unwrap_or_default();
         let seen_path = previews_dir().join("texcheck-seen.json");
         // a paused check's kit can still be ending beside a resumed one: each adds its own answers to what is there by then
-        static SEEN: Mutex<()> = Mutex::new(());
-        let read = || -> serde_json::Map<String, serde_json::Value> { std::fs::read_to_string(&seen_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() };
-        let seen = { let _one = SEEN.lock().unwrap_or_else(|e| e.into_inner()); read() };
-        let sig = |p: &Path| -> Option<String> {
-            let m = std::fs::metadata(utoc_of(p)).ok()?;
-            let ns = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
-            Some(format!("{}:{ns}:{game}", m.len()))
-        };
-        let todo: Vec<String> = paths.into_iter().filter(|p| sig(Path::new(p)).is_some_and(|s| seen.get(&kit_key(&utoc_of(Path::new(p)))).and_then(|v| v.as_str()) != Some(s.as_str()))).collect();
+        let seen = { let _one = TEXTURE_WRITES.lock().unwrap_or_else(|e| e.into_inner()); texture_checks(&seen_path) };
+        let sig = |p: &Path| texture_id(p, &game, crate::xtra_vfx::parser_id());
+        let (todo, before): (Vec<String>, Vec<String>) = paths.into_iter().filter_map(|p| {
+            let id = sig(Path::new(&p))?;
+            (seen.get(&texture_key(Path::new(&p))).map(|v| &v.id) != Some(&id)).then_some((p, id))
+        }).unzip();
         if todo.is_empty() {
             return Ok(0);
         }
-        let jobs = jobs_of(&todo);
+        let mut jobs = jobs_of(&todo);
+        let mut keys = std::collections::HashMap::new();
+        for (path, (_, key)) in todo.iter().map(Path::new).zip(&mut jobs) {
+            *key = texture_key(path);
+            keys.insert(utoc_of(path), key.clone());
+        }
+        let keys = serde_json::to_string(&keys).map_err(|e| e.to_string())?;
         let mut found = 0;
-        let mut answered: Vec<String> = Vec::new();
+        let mut answered = std::collections::HashMap::new();
         let wanted = || !gone() && !crate::xtra_vfx::held();
-        let ok = run_kit("texcheck", "--texcheck", &jobs, None, &[], paks, &wanted, |l| {
+        // Only changed jobs reach the kit. Its own result key omits the reader and some companions.
+        let began = uasset_toolkit::trace::enabled().then(std::time::Instant::now);
+        let empty: std::collections::HashMap<_, _> = todo.iter().filter_map(|p| without_textures(Path::new(p), &state)).collect();
+        let hints = serde_json::to_string(&empty).unwrap_or_else(|_| "{}".into());
+        let ok = run_kit("texcheck", "--texcheck", &jobs, None, &[&hints, &keys], paks, &wanted, |l| {
+            if began.is_some() && l.starts_with("[uat start] ") { eprintln!("{l}"); }
             // TEXCHECK <key> {json} or TEXCHECK_FAIL <key>: either way the kit has had its say on this mod
-            if let Some(key) = l.strip_prefix("TEXCHECK_FAIL ").or_else(|| l.strip_prefix("TEXCHECK ").and_then(|r| r.split(' ').next())) {
-                answered.push(key.trim().to_string());
+            if let Some((key, bad)) = texture_answer(l) {
+                answered.insert(key.to_string(), bad);
             }
-            let bad = l.strip_prefix("TEXCHECK ").and_then(|rest| rest.split_once(' '))
-                .and_then(|(_, json)| serde_json::from_str::<serde_json::Value>(json).ok())
-                .is_some_and(|v| v["unreadable"].as_array().is_some_and(|a| !a.is_empty()));
-            found += usize::from(bad);
         })?;
-        let one = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-        let mut seen = read();
-        for p in &todo {
-            let key = kit_key(&utoc_of(Path::new(p)));
-            if let (true, Some(s)) = (answered.contains(&key), sig(Path::new(p))) {
-                seen.insert(key, serde_json::Value::String(s));
+        if let Some(t) = began { eprintln!("[texture check] {} jobs {} ms", jobs.len(), t.elapsed().as_millis()); }
+        let one = TEXTURE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = texture_checks(&seen_path);
+        for (p, id) in todo.iter().zip(before) {
+            let key = texture_key(Path::new(p));
+            let Some(&bad) = answered.get(&key) else { continue };
+            if sig(Path::new(p)).as_ref() == Some(&id) {
+                found += usize::from(record_texture(&mut seen, key, id, bad));
             }
         }
-        let _ = std::fs::write(&seen_path, serde_json::Value::Object(seen).to_string());
+        let mut temp = tempfile::NamedTempFile::new_in(previews_dir()).map_err(|e| e.to_string())?;
+        serde_json::to_writer(&mut temp, &seen).map_err(|e| e.to_string())?;
+        temp.persist(&seen_path).map_err(|e| e.to_string())?;
         drop(one);
         if found > 0 && gone() {
             let _ = app.emit("xtra-verdicts-changed", ()); // brokenMods.ts VERDICTS_CHANGED: nobody waits for `found` any more
@@ -517,7 +600,7 @@ fn texcheck_store() -> serde_json::Value {
 
 /// the kit's texture check entry, used only while the .utoc size and time still match
 fn texcheck_entry<'a>(store: &'a serde_json::Value, path: &Path) -> Option<&'a serde_json::Value> {
-    let entry = store.get(kit_key(&utoc_of(path)))?;
+    let entry = store.get(texture_key(path))?;
     let meta = std::fs::metadata(utoc_of(path)).ok()?;
     let ns = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
     let sig: Vec<&str> = entry["sig"].as_str()?.split(':').collect();
@@ -541,10 +624,13 @@ fn kit_key(path: &Path) -> String {
     s
 }
 
-/// returns (mod path, reason) pairs from the kit's texture check, used only while the .utoc still matches the result
-pub(crate) fn texcheck_reasons(mod_paths: &[String]) -> Vec<(String, String)> {
+/// Return warnings only while both the kit entry and the scan's inputs still match.
+pub(crate) fn texcheck_reasons(mod_paths: &[String], game: &str) -> Vec<(String, String)> {
+    let seen = texture_checks(&previews_dir().join("texcheck-seen.json"));
+    if !seen.values().any(|v| v.bad) { return Vec::new(); }
     let store = texcheck_store();
     mod_paths.iter().filter_map(|p| {
+        if !current_warning(&seen, Path::new(p), game, crate::xtra_vfx::parser_id()) { return None; }
         let entry = texcheck_entry(&store, Path::new(p))?;
         let bad = entry["result"]["unreadable"].as_array().filter(|a| !a.is_empty())?;
         let names: Vec<&str> = bad.iter().filter_map(|t| t["path"].as_str()?.rsplit('/').next()).collect();
@@ -560,6 +646,65 @@ pub(crate) fn texcheck_reasons(mod_paths: &[String]) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_texture_can_be_in_either_half_of_a_mod() {
+        let mut names = vec!["Game/FX/A.uasset".to_string(), "chunknames.txt".to_string()];
+        assert!(no_texture_names(&names, Some(1), false));
+        assert!(!no_texture_names(&names, Some(1), true));
+        assert!(!no_texture_names(&names, None, false));
+        for candidate in ["Textures/t_Fire.uasset", r"X\T_Glow.uasset", "<unknown:01>", ""] {
+            names[1] = candidate.into();
+            assert!(!no_texture_names(&names, Some(1), false));
+            names.swap(0, 1);
+            assert!(!no_texture_names(&names, Some(1), false));
+            names.swap(0, 1);
+        }
+    }
+
+    #[test]
+    fn texture_keys_with_spaces() {
+        assert_eq!(texture_answer(r#"TEXCHECK Panther X Clean (Galacta) {"checked":12,"unreadable":[]}"#), Some(("Panther X Clean (Galacta)", false)));
+        assert_eq!(texture_answer(r#"TEXCHECK A {x} B {"unreadable":[{"path":"one two"}]}"#), Some(("A {x} B", true)));
+        assert_eq!(texture_answer("TEXCHECK_FAIL Key With Spaces"), Some(("Key With Spaces", false)));
+        assert_eq!(texture_answer(r#"TEXCHECK 雪 山 {}"#), Some(("雪 山", false)));
+        assert_eq!(texture_answer("TEXCHECK Key {"), None);
+    }
+
+    #[test]
+    fn repaired_pak_clears_a_warning_even_when_the_index_is_unchanged() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("A.pak");
+        for ext in ["pak", "ucas", "utoc"] { std::fs::write(path.with_extension(ext), b"x").unwrap(); }
+        let mut seen = TextureChecks::new();
+        let id = || texture_id(&path, "g", "r").unwrap();
+        assert!(record_texture(&mut seen, texture_key(&path), id(), true));
+        assert_ne!(texture_key(&path), texture_key(&d.path().join("two/A.pak")));
+        assert_ne!(texture_key(&path), texture_key(&d.path().join("A_88_P.pak")));
+        assert_eq!(texture_key(&path), texture_key(&path.with_extension("bak_repak")));
+        let saved = d.path().join("seen.json");
+        std::fs::write(&saved, serde_json::to_vec(&seen).unwrap()).unwrap();
+        let mut seen = texture_checks(&saved);
+        assert!(current_warning(&seen, &path, "g", "r"));
+        assert!(!current_warning(&seen, &path, "g", "changed"));
+        std::fs::write(&path, b"repaired").unwrap();
+        assert!(!current_warning(&seen, &path, "g", "r"));
+        assert!(record_texture(&mut seen, texture_key(&path), id(), false), "refresh the old warning");
+        assert!(!current_warning(&seen, &path, "g", "r"));
+        assert!(!record_texture(&mut seen, texture_key(&path), id(), false), "no extra refresh");
+    }
+
+    #[test]
+    fn texture_identity_tracks_the_bundle_game_and_reader() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("A.pak");
+        for ext in ["pak", "ucas", "utoc"] { std::fs::write(path.with_extension(ext), b"x").unwrap(); }
+        let id = texture_id(&path, "g", "r").unwrap();
+        assert_ne!(texture_id(&path, "g2", "r").unwrap(), id);
+        assert_ne!(texture_id(&path, "g", "r2").unwrap(), id);
+        std::fs::write(path.with_extension("ucas"), b"changed").unwrap();
+        assert_ne!(texture_id(&path, "g", "r").unwrap(), id);
+    }
 
     #[test]
     fn a_texture_check_waits_out_the_reader_warm_up() {

@@ -27,6 +27,8 @@
 - Fixed glow and effect colors in preview stills and clips so they match the mod in game
 - Fixed animated previews whose colors drifted from the still
 - Fixed mods made before the latest game patch waiting on a mappings check, since that patch moved no material layout
+- Sped up repeat Library scans by reusing checks for unchanged mods
+- Fixed manual scans reusing outdated results for some disabled mods with older file names
 - Fixed files the app replaces being left half written when a save failed or the game had the file open
 - Sped up batch updates and reduced peak memory use in Mod Updater
 - Fixed Mod Updater clearing temporary files while an update was still stopping
