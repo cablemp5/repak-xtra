@@ -20,6 +20,8 @@ mod xtra_details_lock_bench; // repakxtra: by hand, the details wait on the nati
 mod xtra_launch; // repakxtra: one pending launch_record restore at a time
 #[cfg(windows)]
 mod xtra_stretch;
+#[cfg(windows)]
+mod xtra_process; // repakxtra: a names-only snapshot for the game poll
 mod xtra_snapshot; // repakxtra: mods folder snapshots (Setup > Snapshots)
 mod xtra_safety; // repakxtra: ban risk check (plugins and mods)
 mod xtra_why; // repakxtra: Why isn't this mod working? (custom/WhyNotWorking.tsx)
@@ -760,19 +762,21 @@ fn watch_mods_folder(window: &Window, game_path: &Path, watcher_state: &WatcherS
 
     // repakxtra: trailing-edge debounce. One reload 750 ms after the folder goes quiet, instead of the first event and then
     // one every 500 ms while a big file copies (each reload re-lists the library and restarts its background scans).
-    let (tx, rx) = std::sync::mpsc::channel::<Vec<std::path::PathBuf>>();
+    let (tx, rx) = std::sync::mpsc::channel::<Event>();
     let window_clone = window.clone();
     std::thread::spawn(move || {
         // Ends when the watcher (and with it the sender) is dropped
         while let Ok(first) = rx.recv() {
-            let mut paths = first;
+            let mut events = vec![first];
             loop {
                 match rx.recv_timeout(std::time::Duration::from_millis(750)) {
-                    Ok(more) => paths.extend(more),
+                    Ok(more) => events.push(more),
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
                 }
             }
+            let rename = xtra_toggle::single_rename(&events);
+            let mut paths: Vec<_> = events.into_iter().flat_map(|e| e.paths).collect();
             paths.sort();
             paths.dedup();
             let changed_paths: Vec<String> = paths.iter().map(|p| p.to_string_lossy().to_string()).collect();
@@ -784,7 +788,7 @@ fn watch_mods_folder(window: &Window, game_path: &Path, watcher_state: &WatcherS
                 .into_iter()
                 .collect();
             window_clone
-                .emit("mods_dir_changed", serde_json::json!({ "paths": changed_paths, "folders": changed_folders }))
+                .emit("mods_dir_changed", serde_json::json!({ "paths": changed_paths, "folders": changed_folders, "rename": rename }))
                 .unwrap_or_else(|e| error!("Failed to emit mods_dir_changed: {}", e));
         }
     });
@@ -793,8 +797,8 @@ fn watch_mods_folder(window: &Window, game_path: &Path, watcher_state: &WatcherS
         match res {
             Ok(event) => {
                 // We only care about Create, Remove, Rename, and Modify events (files and directories)
-                if matches!(event.kind, EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(_)) {
-                    let _ = tx.send(event.paths);
+                if event.need_rescan() || matches!(event.kind, EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(_)) {
+                    let _ = tx.send(event);
                 }
             }
             Err(e) => error!("Watch error: {:?}", e),
@@ -5687,14 +5691,16 @@ async fn toggle_mod(
     mod_path: String,
     window: Window,
     state: State<'_, Arc<Mutex<AppState>>>,
-) -> Result<bool, String> {
+    confirmed_path: Option<bool>,
+) -> Result<serde_json::Value, String> {
     let _mutation = crate::xtra_mutation::edit()?;
     crate::xtra_identity::upstream_guard()?; // repakxtra: not while Repak X is open (both change the same files)
-    toggle_one(mod_path, &window, state.inner())
+    let (enabled, path) = toggle_one(mod_path, &window, state.inner())?;
+    Ok(xtra_toggle::reply(enabled, path, confirmed_path))
 }
 
 /// repakxtra: one switch, the mutation gate held by the caller (toggle_mod, xtra_toggle.rs).
-pub(crate) fn toggle_one(mod_path: String, window: &Window, state: &Arc<Mutex<AppState>>) -> Result<bool, String> {
+pub(crate) fn toggle_one(mod_path: String, window: &Window, state: &Arc<Mutex<AppState>>) -> Result<(bool, PathBuf), String> {
     let path = PathBuf::from(&mod_path);
 
     if !path.exists() {
@@ -5727,13 +5733,13 @@ pub(crate) fn toggle_one(mod_path: String, window: &Window, state: &Arc<Mutex<Ap
     {
         let mut state_guard = state.lock().unwrap();
         if let Some(entry) = state_guard.mod_details_cache.remove(&path) {
-            state_guard.mod_details_cache.insert(new_path, entry);
+            state_guard.mod_details_cache.insert(new_path.clone(), entry);
             xtra_details_cache::mark_dirty(); // repakxtra: the saved copy follows
         }
     }
 
     xtra_activity::record(if is_enabled { "disable" } else { "enable" }, &[mod_path], &[], ""); // repakxtra: What changed?
-    Ok(!is_enabled)
+    Ok((!is_enabled, new_path))
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -6132,6 +6138,10 @@ async fn extract_mod_assets_inner(
 
 #[tauri::command]
 async fn check_game_running(state: State<'_, Arc<Mutex<AppState>>>) -> Result<bool, String> {
+    #[cfg(windows)]
+    let running = xtra_lock::sandbox_game().map(|game| game.is_some()) // repakxtra: preserve the dev sandbox
+        .or_else(|| xtra_process::running("marvel-win64-shipping.exe")).unwrap_or_else(is_game_process_running);
+    #[cfg(not(windows))]
     let running = is_game_process_running();
     crate::xtra_vfx::note_game(running); // repakxtra
     // repakxtra: the mods on as the game starts, and when it ends, so a crash report names only those (xtra_crash.rs).
@@ -8846,6 +8856,7 @@ struct SingleModConflict {
 #[tauri::command]
 async fn check_mod_clashes(
     quiet: Option<bool>,
+    pairs_only: Option<bool>, // repakxtra: Library badges only need the two paths
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<Vec<ModClash>, String> {
     // repakxtra: only the path under the lock: the scan below no longer holds every other command up (it runs by itself
@@ -8855,7 +8866,7 @@ async fn check_mod_clashes(
     let game_path = state.lock().unwrap().game_path.clone();
     let _turn = ONE_SCAN.lock().await;
     let state = state.inner().clone();
-    tokio::task::spawn_blocking(move || scan_mod_clashes(quiet == Some(true), &game_path, &state))
+    tokio::task::spawn_blocking(move || scan_mod_clashes(quiet == Some(true), pairs_only == Some(true), &game_path, &state))
         .await
         .map_err(|e| format!("Conflict check stopped: {e}"))?
 }
@@ -8877,7 +8888,7 @@ fn clash_files_from_details(state: &Arc<Mutex<AppState>>, pak: &Path, is_iostore
     }
 }
 
-fn scan_mod_clashes(quiet: bool, game_path: &Path, state: &Arc<Mutex<AppState>>) -> Result<Vec<ModClash>, String> {
+fn scan_mod_clashes(quiet: bool, pairs_only: bool, game_path: &Path, state: &Arc<Mutex<AppState>>) -> Result<Vec<ModClash>, String> {
     let started = std::time::Instant::now();
 
     if !quiet { // repakxtra
@@ -8968,6 +8979,10 @@ fn scan_mod_clashes(quiet: bool, game_path: &Path, state: &Arc<Mutex<AppState>>)
                         mod1.path.to_string_lossy().to_string(),
                         mod2.path.to_string_lossy().to_string(),
                     ];
+                    if pairs_only { // repakxtra: keep file lists and descriptions out of the background response
+                        clashes.push(ModClash { mod_paths, file_path: String::new(), files: Vec::new() });
+                        continue;
+                    }
                     // Build a description showing which characters are affected
                     let mut affected_characters = HashSet::new();
 

@@ -1520,7 +1520,7 @@ pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String
     // if the original cannot be turned off, the copy stays (it only adds Galacta files) and the row says so
     let original_on = original.extension().is_some_and(|x| x.eq_ignore_ascii_case("pak"));
     if on && original_on {
-        if let Err(e) = crate::toggle_mod(path, window, state).await {
+        if let Err(e) = crate::toggle_mod(path, window, state, None).await {
             let warning = format!("The original is still on: {}", crate::xtra_lock::plain(e));
             made.note = Some(made.note.take().map_or_else(|| warning.clone(), |note| format!("{note} {warning}")));
         }

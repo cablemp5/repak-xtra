@@ -184,6 +184,17 @@ export const markListing = (listing: object) => { if (!listings.has(listing)) li
 /** a change to this row (by its old or its new path) is still out: the details panel stays on the file that is there */
 export const isPending = (path: string) => [...pending].some(p => p.doneAt === undefined && p.set?.some(a => a.from === path || a.at === path))
 
+export type ConfirmedToggle = { from: string; path: string; enabled: boolean; listing: number; retire: () => boolean }
+
+/** Only a lone rename of the confirmed row can stand in for a fresh listing. */
+export function acceptRename(change: ConfirmedToggle | null, rename: string[] | undefined, rows: Row[], listing: number) {
+  if (!change || change.listing !== listing || rename?.length !== 2) return false
+  const { from, path, enabled } = change
+  return rename[0] === from && rename[1] === path && modBase(from) === modBase(path)
+    && !rows.some(m => m.path === from) && rows.some(m => m.path === path && m.enabled === enabled)
+    && change.retire()
+}
+
 /** a list keeps the changes still out, and those done after the listing was asked for (it may have read the folder before) */
 export function withPending<T extends Row>(rows: T[], listing?: object): T[] {
   const asked = (listing && listings.get(listing)) ?? Infinity
@@ -224,6 +235,8 @@ export function changeRows(rows: readonly Row[], changes: RowChange[]) {
   return {
     applied,
     done: () => { entry.doneAt = ++clock },
+    // No older listing can still need the replay when the watcher confirms this one change.
+    retire: () => entry.doneAt !== undefined && pending.size === 1 && pending.delete(entry),
     undo: (only?: (from: string) => boolean) => {
       const back = only ? applied.filter(a => only(a.from)) : applied
       const undoing = new Set(back)

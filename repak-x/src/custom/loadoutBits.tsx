@@ -257,7 +257,7 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
       )}
       <button ref={picture} type="button" className={`lo-card-image${cardClick ? '' : ' is-still'}`} onClick={cardClick} title={cardTitle} tabIndex={cardClick ? undefined : -1}>
         {cover === 'text' && captionBackground && <span className={`caption-background${l.captionBlur ? ' is-blur' : ''}`} aria-hidden="true">
-          <img src={captionBackground} alt="" className="is-loaded" />
+          <img src={captionBackground} alt="" decoding="async" className="is-loaded" />
           {l.captionDark && <span className="caption-background-tint" />}
         </span>}
         {words && !editing /* while typing, only the field shows the words: no second copy under it */
@@ -410,7 +410,7 @@ function SlideImage({ k, thumb }: { k: string; thumb: boolean }) {
   const [loaded, setLoaded] = useState<string | null>(null)
   if (src && dances.has(src)) return <Dance key={src} src={src} />
   return !src ? <span /> : isLoopClip(src) ? <LoopClip src={src} /> : isVideoPreview(src) ? <BeatVideo src={src} beat={KO_BEAT} card />
-    : <img src={src} alt="" className={`${isKoPreview(k) || isBoosted(src) ? '' : 'pv-kit'}${src === warm || isDecoded(src) || loaded === src ? ' is-loaded' : ''}`} onLoad={e => { revealOnLoad(e); setLoaded(src) }} crossOrigin="anonymous" />
+    : <img src={src} alt="" decoding="async" className={`${isKoPreview(k) || isBoosted(src) ? '' : 'pv-kit'}${src === warm || isDecoded(src) || loaded === src ? ' is-loaded' : ''}`} onLoad={e => { revealOnLoad(e); setLoaded(src) }} crossOrigin="anonymous" />
 }
 
 

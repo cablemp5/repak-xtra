@@ -16,6 +16,9 @@
 - Combined startup update choices and moved app repair to Help & Community
 - Simplified first launch with guided mod setup and a summary of what changed
 - Replaced the automatic tour with optional screenshot guides and one-line tips
+- Showed your saved Library in read-only mode while the current list loaded
+- Skipped a full Library refresh when the folder confirmed a single mod switch
+- Checked more often for the game to start after you clicked Launch Rivals
 - Started preparing supported previews while you review an install
 - Opened the first new loadout after installation and showed which outfit to equip when known
 - Added Library search by loadout name and restored missing links to loadouts
