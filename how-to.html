@@ -5,14 +5,14 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src https://discord.com https://api.github.com; font-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>How-to guides | repakxtra</title>
-<meta name="description" content="Step-by-step guides with pictures: set up repakxtra, install your first mod, make a loadout, generate previews, and update mods after a patch.">
+<meta name="description" content="Step-by-step guides with pictures: set up repakxtra, install your first mod, make a loadout, generate previews, update mods after a patch, and make sound and KO prompt mods.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#07060a">
 <meta name="referrer" content="no-referrer">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="repakxtra">
 <meta property="og:title" content="How-to guides | repakxtra">
-<meta property="og:description" content="Step-by-step guides with pictures: set up repakxtra, install your first mod, make a loadout, generate previews, and update mods after a patch.">
+<meta property="og:description" content="Step-by-step guides with pictures: set up repakxtra, install your first mod, make a loadout, generate previews, update mods after a patch, and make sound and KO prompt mods.">
 <meta name="twitter:card" content="summary">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/Geist-Variable.ttf" as="font" type="font/ttf" crossorigin>
@@ -55,6 +55,8 @@
         <li><a href="#smart-loadouts">Sort a folder full of mods</a></li>
         <li><a href="#mod-updater">Update mods after a game patch</a></li>
         <li><a href="#conflicts">Fix mods that clash</a></li>
+        <li><a href="#sound-editor">Make a sound mod</a></li>
+        <li><a href="#ko-editor">Recolor a KO prompt</a></li>
       </ul>
     </header>
     <section id="setup" aria-labelledby="setup-title">
@@ -62,20 +64,20 @@
       <p>Do this once, right after you install repakxtra. Close Marvel Rivals first.</p>
       <ol class="steps" role="list">
       <li class="row">
-        <div class="row-text"><h3><span aria-hidden="true">1.</span> Start the setup</h3><p>Open repakxtra. On the Welcome screen, click Set up repakxtra. It finds Marvel Rivals and installs the parts every mod needs. If it finds more than one copy of the game, it asks which one to use.</p></div>
-        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/setup-welcome.webp" srcset="screenshots/xtra/setup-welcome.webp 2080w" sizes="1040px" width="1040" height="622" alt="The Welcome to repakxtra screen with the blue Set up repakxtra button"></figure></div>
+        <div class="row-text"><h3><span aria-hidden="true">1.</span> Start the setup</h3><p>Open repakxtra. On the Welcome screen, click Continue.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/setup-welcome.webp" srcset="screenshots/xtra/setup-welcome.webp 1752w" sizes="876px" width="876" height="448" alt="The Welcome to repakxtra screen with the blue Continue button"></figure></div>
       </li>
       <li class="row">
-        <div class="row-text"><h3><span aria-hidden="true">2.</span> Check that modding is set up</h3><p>The Ready for mods screen says Modding is set up, with a green check beside each file it added. Click Next.</p></div>
-        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/setup-ready.webp" srcset="screenshots/xtra/setup-ready.webp 2065w" sizes="1033px" width="1033" height="457" alt="The Ready for mods screen saying Modding is set up, with green checks beside three files"></figure></div>
+        <div class="row-text"><h3><span aria-hidden="true">2.</span> Set up mods</h3><p>Click Set up mods. It finds Marvel Rivals and installs the parts every mod needs. Your existing mods and loadouts stay in place. If it finds more than one copy of the game, it asks which one you play.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/setup-mods.webp" srcset="screenshots/xtra/setup-mods.webp 1752w" sizes="876px" width="876" height="506" alt="The Set up mods screen with the blue Set up mods button"></figure></div>
       </li>
       <li class="row">
-        <div class="row-text"><h3><span aria-hidden="true">3.</span> Pick your options</h3><p>Make it yours turns on your Discord status, makes a desktop shortcut, and picks the app sounds. All of it is optional. Click Next.</p></div>
-        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/setup-yours.webp" srcset="screenshots/xtra/setup-yours.webp 2065w" sizes="1033px" width="1033" height="697" alt="The Make it yours screen with Discord status, Desktop shortcut, and App sounds"></figure></div>
+        <div class="row-text"><h3><span aria-hidden="true">3.</span> Check that it worked</h3><p>Mod setup complete lists what it did, with a green check beside each step. Click Continue.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/setup-done.webp" srcset="screenshots/xtra/setup-done.webp 1752w" sizes="876px" width="876" height="506" alt="Mod setup complete, with green checks beside Found Marvel Rivals on Steam, Updated the mod loader, and Set up mod previews"></figure></div>
       </li>
       <li class="row">
-        <div class="row-text"><h3><span aria-hidden="true">4.</span> Add a mod now or later</h3><p>On Add your first mod, click Install a mod to pick a mod file now. No mods yet? Click Skip and follow the next guide.</p></div>
-        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/setup-first-mod.webp" srcset="screenshots/xtra/setup-first-mod.webp 2065w" sizes="1033px" width="1033" height="579" alt="The Add your first mod screen with the Install a mod card and Skip"></figure></div>
+        <div class="row-text"><h3><span aria-hidden="true">4.</span> Add your mods</h3><p>No mods yet? Click Choose a file to install one, or Go to Loadouts and follow the next guide. Already have mods? Smart loadouts suggests loadouts for you to review.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/setup-first-mod.webp" srcset="screenshots/xtra/setup-first-mod.webp 1752w" sizes="876px" width="876" height="490" alt="The 50 mods found screen with Smart loadouts, Choose a file, and Go to Loadouts"></figure></div>
       </li>
       </ol>
     </section>
@@ -107,11 +109,7 @@
         <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/install-dialog.webp" srcset="screenshots/xtra/install-dialog.webp 1873w" sizes="937px" width="937" height="451" alt="The install window with New loadout, Install without a loadout, and Install and save loadout"></figure></div>
       </li>
       <li class="row">
-        <div class="row-text"><h3><span aria-hidden="true">7.</span> Find your new loadout</h3><p>repakxtra opens Loadouts and says the loadout was created. A short tour starts the first time. Click Next to follow it, or Skip tour.</p></div>
-        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/first-loadout.webp" srcset="screenshots/xtra/first-loadout.webp 1760w" sizes="880px" width="880" height="750" alt="Loadouts with the tour saying Your mods live here and a Loadout created message"></figure></div>
-      </li>
-      <li class="row">
-        <div class="row-text"><h3><span aria-hidden="true">8.</span> Turn it on and play</h3><p>Each card has a switch. Turn on the loadouts you want, then click Launch. To change mods later, close the game first.</p></div>
+        <div class="row-text"><h3><span aria-hidden="true">7.</span> Turn it on and play</h3><p>repakxtra opens Loadouts and says the loadout was created. Each card has a switch. Turn on the loadouts you want, then click Launch. To change mods later, close the game first.</p></div>
         <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/loadouts.webp" srcset="screenshots/xtra/loadouts.webp 2080w" sizes="1040px" width="1040" height="1034" alt="The Loadouts screen with a switch on each card and Launch at the top right"></figure></div>
       </li>
       </ol>
@@ -193,6 +191,41 @@
       <li class="row">
         <div class="row-text"><h3><span aria-hidden="true">2.</span> Pick one in each group</h3><p>Click Use this one on the mod you want. The others in that group turn off. Click Done when you are finished.</p></div>
         <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/conflicts.webp" srcset="screenshots/xtra/conflicts.webp 1729w" sizes="865px" width="865" height="682" alt="Check conflicts showing a group of three Black Panther effect mods, each with Use this one"></figure></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">3.</span> If the game crashes</h3><p>After a crash, repakxtra says what most likely caused it and what to try next. See suspects lists the mods involved. To narrow it to one mod, open Settings, then Crash reports, and click Find the crashing mod. It turns off a group of mods for each test. After each launch, say whether the game crashed, and it narrows the group until one mod is left.</p></div>
+      </li>
+      </ol>
+    </section>
+    <section id="sound-editor" aria-labelledby="sound-editor-title">
+      <h2 id="sound-editor-title">Make a sound mod</h2>
+      <p>Sound Editor replaces game sounds with your own files: hits, kills, killstreaks, the announcer, and every hero's ult voice lines.</p>
+      <ol class="steps" role="list">
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">1.</span> Open Sound Editor</h3><p>Click Sound Editor at the top. Pick a group on the left, such as Combat or Announcer, or search for a sound.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/sound-editor.webp" srcset="screenshots/xtra/sound-editor.webp 2080w" sizes="1040px" width="1040" height="706" alt="Sound Editor with four Combat sounds replaced, each with Revert, Built in, and Upload"></figure></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">2.</span> Replace a sound</h3><p>Drop an audio file on a row, or click Upload. A .wav, .mp3, .ogg, .flac, or .m4a up to 30 seconds works. Built in picks one of the app's own sounds. Play the game's sound next to yours to compare, and Revert puts the game's sound back.</p></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">3.</span> Install it</h3><p>Type a name and click Install. Every sound you replaced goes into one mod. If a mod with that name is installed already, it asks whether to replace it.</p></div>
+      </li>
+      </ol>
+    </section>
+    <section id="ko-editor" aria-labelledby="ko-editor-title">
+      <h2 id="ko-editor-title">Recolor a KO prompt</h2>
+      <p>The KO prompt is the banner that shows when you knock out an enemy. KO Editor recolors any hero's and installs it as a mod.</p>
+      <ol class="steps" role="list">
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">1.</span> Pick a hero</h3><p>Click KO Editor at the top and pick a hero from the list. The preview plays their KO prompt.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/ko-editor.webp" srcset="screenshots/xtra/ko-editor.webp 2080w" sizes="1040px" width="1040" height="706" alt="The KO Editor in repakxtra with a recolored KO prompt"></figure></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">2.</span> Change the colors</h3><p>Click a color on the right to change it. All colors turns every color around the color wheel at once, and Randomize picks new ones. Reset all puts the game's colors back.</p></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">3.</span> Install it</h3><p>Type a name and click Install.</p></div>
       </li>
       </ol>
     </section>
