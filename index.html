@@ -16,8 +16,8 @@
 <meta name="twitter:card" content="summary">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/Geist-Variable.ttf" as="font" type="font/ttf" crossorigin>
-<link rel="stylesheet" href="styles.css?v=61">
-<script src="site.js?v=17" defer></script>
+<link rel="stylesheet" href="styles.css?v=62">
+<script src="site.js?v=18" defer></script>
 <script src="windows.js?v=1" defer></script>
 </head>
 <body class="xt-page">
@@ -37,8 +37,6 @@
       <a href="how-to.html">How-to</a>
       <a href="#faq">FAQ</a>
     </nav>
-    <a class="mark-link" href="https://github.com/cablemp5/repak-xtra" aria-label="repakxtra on GitHub" data-counter="downloads"><svg class="mk"><use href="#i-github"/></svg></a>
-    <a class="mark-link" href="https://discord.gg/C7geHdWBP5" aria-label="Discord server" data-counter="members"><svg class="mk"><use href="#i-discord"/></svg></a>
     <a class="buy buy-sm" data-windows href="https://github.com/cablemp5/repak-xtra/releases/latest"><span class="buy-label">Download</span></a>
   </div>
 </header>
@@ -69,7 +67,6 @@
           <a data-live="members" href="https://discord.gg/C7geHdWBP5">
             <svg class="mk" aria-hidden="true"><use href="#i-discord"/></svg>
             <span><span data-value></span> Discord members</span>
-            <span data-live="online"><span data-value></span> online</span>
             <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
           </a>
         </div>
@@ -81,31 +78,35 @@
     <div class="wrap">
       <h2 id="get-title">What makes repak<b class="xt">xtra</b> special?</h2>
       <article class="row chap">
-        <div class="row-text"><p class="stepn">01</p><h3>Switch a whole look with one click</h3><p>A loadout groups a hero's mods behind one switch. Sort loadouts into collections, pin them to Ctrl+1 to Ctrl+9, and export one as a zip.</p></div>
-        <div class="row-media rv"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/loadout-page.webp" srcset="screenshots/xtra/loadout-page.webp 2080w" sizes="1040px" width="1040" height="624" alt="A loadout's page in repakxtra with its preview, its mods, and the mods to add"></figure></div>
+        <div class="row-text"><p class="stepn">01</p><h3>Switch a whole look with one click</h3><p>Save a skin, its effects, and its sounds together in a loadout. One switch turns them all on or off.</p></div>
+        <div class="row-media rv"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/loadout-page.webp" srcset="screenshots/xtra/loadout-page.webp 2080w" sizes="1040px" width="1040" height="624" alt="A loadout with its preview and the mods that switch together"></figure></div>
       </article>
       <article class="row chap flip">
         <div class="row-text"><p class="stepn">02</p><h3>Sort a messy mods folder in one click</h3><p>Smart loadouts groups every loose mod by look. A skin's mesh, effects, icons, and textures become one loadout, filed under its hero.</p></div>
         <div class="row-media rv"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/smart-loadouts.webp" srcset="screenshots/xtra/smart-loadouts.webp 2080w" sizes="1040px" width="1040" height="706" alt="Smart loadouts in repakxtra listing the looks it found"></figure></div>
       </article>
       <article class="row chap">
-        <div class="row-text"><p class="stepn">03</p><h3>See every mod on its hero</h3><p>Skins render in the lobby pose with the mod's own materials. Rotate in 3D plays the lobby idle with hair and cloth physics, and emotes get a looping clip with sound.</p></div>
-        <div class="row-media rv"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/rotate-3d.webp" srcset="screenshots/xtra/rotate-3d.webp 2080w" sizes="1040px" width="1040" height="726" alt="Rotate in 3D in repakxtra, a modded Black Panther skin you turn with the mouse"></figure></div>
+        <div class="row-text"><p class="stepn">03</p><h3>Generate previews for your loadouts</h3><p>Preview one loadout or your whole collection. See each skin on its hero before you launch the game. Emotes play as short clips with sound.</p></div>
+        <div class="row-media rv"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/preview-done.webp" srcset="screenshots/xtra/preview-done.webp 1388w" sizes="694px" width="694" height="515" alt="The finished preview of Unmasked Panther on the loadout page"></figure></div>
       </article>
       <article class="row chap flip">
-        <div class="row-text"><p class="stepn">04</p><h3>Fix the mods a patch broke</h3><p>A game update can break VFX, material, UI, emote, and KO prompt mods. The Mod Updater rebuilds them on the new game files, many at once, and keeps their names and loadouts.</p></div>
+        <div class="row-text"><p class="stepn">04</p><h3>View your skin in 3D</h3><p>Drag to see the skin from every angle and scroll to zoom in. Watch how the hair and clothing move during the lobby animation.</p></div>
+        <div class="row-media rv"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/rotate-3d.webp" srcset="screenshots/xtra/rotate-3d.webp 2080w" sizes="1040px" width="1040" height="726" alt="A modded Black Panther skin open in the 3D viewer"></figure></div>
+      </article>
+      <article class="row chap">
+        <div class="row-text"><p class="stepn">05</p><h3>Fix the mods a patch broke</h3><p>A game update can break VFX, material, UI, emote, and KO prompt mods. The Mod Updater rebuilds them on the new game files, many at once, and keeps their names and loadouts.</p></div>
         <div class="row-media rv"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/mod-updater.webp" srcset="screenshots/xtra/mod-updater.webp 2080w" sizes="1040px" width="1040" height="706" alt="The Mod Updater in repakxtra with eight mods ticked under Needs an update"></figure></div>
       </article>
-      <article class="row chap">
-        <div class="row-text"><p class="stepn">05</p><h3>Find the mod that clashes or crashes</h3><p>Check conflicts groups mods that change the same files. After a crash, See suspects lists the mods involved, and Find the crashing mod narrows it to one in a few launches.</p></div>
+      <article class="row chap flip">
+        <div class="row-text"><p class="stepn">06</p><h3>Find the mod that clashes or crashes</h3><p>Check conflicts groups mods that change the same files. After a crash, See suspects lists the mods involved, and Find the crashing mod narrows it to one in a few launches.</p></div>
         <div class="row-media rv"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/conflicts.webp" srcset="screenshots/xtra/conflicts.webp 1729w" sizes="865px" width="865" height="682" alt="Check conflicts in repakxtra showing Black Panther effect mods that clash"></figure></div>
       </article>
-      <article class="row chap flip">
-        <div class="row-text"><p class="stepn">06</p><h3>Make your own KO prompt</h3><p>The KO Editor recolors a hero's KO prompt and installs it as a mod.</p></div>
+      <article class="row chap">
+        <div class="row-text"><p class="stepn">07</p><h3>Make your own KO prompt</h3><p>The KO Editor recolors a hero's KO prompt and installs it as a mod.</p></div>
         <div class="row-media rv"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/ko-editor.webp" srcset="screenshots/xtra/ko-editor.webp 2080w" sizes="1040px" width="1040" height="706" alt="The KO Editor in repakxtra with a recolored KO prompt"></figure></div>
       </article>
-      <article class="row chap">
-        <div class="row-text"><p class="stepn">07</p><h3>Swap the game's sounds for your own</h3><p>Sound Editor replaces 149 game sounds: hit and kill sounds, killstreaks, the announcer, and every hero's ult voice lines. Drop a file on a slot, play the game's sound next to it, and Install adds them all as one mod. Merge sounds combines two sound mods that change the same sounds.</p></div>
+      <article class="row chap flip">
+        <div class="row-text"><p class="stepn">08</p><h3>Swap the game's sounds for your own</h3><p>Sound Editor replaces 149 game sounds: hit and kill sounds, killstreaks, the announcer, and every hero's ult voice lines. Drop a file on a slot, play the game's sound next to it, and Install adds them all as one mod. Merge sounds combines two sound mods that change the same sounds.</p></div>
         <div class="row-media rv"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/sound-editor.webp" srcset="screenshots/xtra/sound-editor.webp 2080w" sizes="1040px" width="1040" height="706" alt="Sound Editor in repakxtra with the Combat sounds, each with Built in and Upload"></figure></div>
       </article>
     </div>
