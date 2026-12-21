@@ -541,9 +541,7 @@ pub(crate) fn note_timed_start(check: Option<&str>) {
     TIMED_START.store(check == Some("1"), std::sync::atomic::Ordering::Relaxed);
 }
 
-/// A question that blocks the first start (xtra_identity::ask_continue): a slow answer must not roll the update back under it.
-/// The installer's marker stays the window's to write, as it also moves the old copy's shortcuts, so its script is told
-/// the question is open instead.
+/// A slow answer to a first-start question must not roll the update back (the installer's marker stays the window's: it moves shortcuts).
 pub(crate) fn while_asking<T>(ask: impl FnOnce() -> T) -> T {
     let asking = keep_while_asking_in(&update_dir(), TIMED_START.load(std::sync::atomic::Ordering::Relaxed), &started_marker());
     let answer = ask();
