@@ -136,25 +136,10 @@ a.pill:hover { color: var(--text); background: var(--hover); }
 .xt-page .live { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 16px; margin-top: 12px; }
 .xt-page .live:not(:has(.on)) { display: none; }
 .xt-page .live [data-live]:not(.on) { display: none; }
-.xt-page .live a, .xt-page .top [data-total] { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: 14px; font-weight: 450; color: #c3c0d0; text-decoration: none; }
+.xt-page .live a { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: 14px; font-weight: 450; color: #c3c0d0; text-decoration: none; }
 .xt-page .live a:hover { text-decoration: underline; }
 .xt-page .live svg.i { width: 14px; height: 14px; margin-left: -3px; }
-.xt-page .live [data-live="online"]::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 7px 2px 2px; border-radius: 50%; background: #3ecf72; }
-.xt-page .top .wrap { position: relative; }
-.xt-page .top.hero-buy-on .mark-link + [data-total] { margin-right: 0; }
-.xt-page .top [data-total] { width: auto; padding: 0 8px; }
-.xt-page .top [data-total]::after { content: attr(data-total); }
-.xt-page .top [data-total][data-hint]::before {
-  content: attr(aria-label); position: absolute; right: 0; top: calc(100% - 4px);
-  background: #1b1a23; border: 1px solid var(--line); padding: 8px 12px;
-  border-radius: var(--radius); font-size: 13px; pointer-events: none;
-}
-@media (max-width: 880px) {
-  .xt-page .top:has([data-total]) nav a:not([href="xtra-install.html"]) { display: none; }
-}
 @media (max-width: 580px) {
-  .xt-page .top:not(.hero-buy-on) [data-total], .xt-page .top.hero-buy-on:has([data-total]) nav { display: none; }
-  .xt-page .top [data-total] { padding: 0 4px; gap: 6px; }
   .xt-page .live { margin-top: 8px; }
   .xt-page .live a { gap: 6px; font-size: 13px; }
 }
