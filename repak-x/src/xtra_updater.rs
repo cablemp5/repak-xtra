@@ -438,10 +438,17 @@ if ($env:RX_TEST -ne '1') {
     $started = $null
     try { $started = Start-Process -FilePath $new -PassThru; $null = $started.Handle } catch { }
     $said = { (Get-Content -Raw -LiteralPath $marker -ErrorAction SilentlyContinue) -match "^\s*$($env:RX_EDITION)\s*$" }
+    # a question before the window (xtra_identity.rs ask_continue) waits on the user: the 60 s start again once it is answered
+    $asking = Join-Path $temp ("asking-" + $env:REPAKXTRA_INSTALL_READY)
     if ($started) {
-        $deadline = (Get-Date).AddSeconds($(if ($env:RX_HEALTH) { [int]$env:RX_HEALTH } else { 60 }))
-        while (-not (Test-Path -LiteralPath $marker) -and -not $started.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+        $health = if ($env:RX_HEALTH) { [int]$env:RX_HEALTH } else { 60 }
+        $deadline = (Get-Date).AddSeconds($health)
+        while (-not (Test-Path -LiteralPath $marker) -and -not $started.HasExited -and (Get-Date) -lt $deadline) {
+            if (Test-Path -LiteralPath $asking) { $deadline = (Get-Date).AddSeconds($health) }
+            Start-Sleep -Milliseconds 200
+        }
     }
+    Remove-Item -LiteralPath $asking -Force -ErrorAction SilentlyContinue
     Remove-Item Env:REPAKXTRA_INSTALL_READY -ErrorAction SilentlyContinue
     $ready = & $said
     # a marker held for a moment (a virus scan) reads as nothing: read again for up to 5 s before undoing a good start
@@ -525,14 +532,22 @@ pub(crate) fn note_timed_start(check: Option<&str>) {
     TIMED_START.store(check == Some("1"), std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Before a question that blocks the first start (xtra_identity::ask_continue): a slow answer must not roll the update back
-/// under it. The installer's marker stays the window's to write, as it also moves the old copy's shortcuts.
-pub(crate) fn keep_update_while_asking() {
-    keep_while_asking_in(&update_dir(), TIMED_START.load(std::sync::atomic::Ordering::Relaxed), &started_marker());
+/// A question that blocks the first start (xtra_identity::ask_continue): a slow answer must not roll the update back under it.
+/// The installer's marker stays the window's to write, as it also moves the old copy's shortcuts, so its script is told
+/// the question is open instead.
+pub(crate) fn while_asking<T>(ask: impl FnOnce() -> T) -> T {
+    let asking = keep_while_asking_in(&update_dir(), TIMED_START.load(std::sync::atomic::Ordering::Relaxed), &started_marker());
+    let answer = ask();
+    if let Some(f) = asking { let _ = std::fs::remove_file(f); }
+    answer
 }
 
-fn keep_while_asking_in(dir: &Path, timed: bool, marker: &str) {
-    if timed && marker == "started" { started_ok_in(dir, marker, || (), || ()) }
+/// The file to remove once the question is answered, for an installer start.
+fn keep_while_asking_in(dir: &Path, timed: bool, marker: &str) -> Option<PathBuf> {
+    match marker.strip_prefix("started-") {
+        Some(id) => { let f = dir.join(format!("asking-{id}")); std::fs::write(&f, b"").ok().map(|()| f) }
+        None => { if timed { started_ok_in(dir, marker, || (), || ()) } None }
+    }
 }
 
 fn started_marker() -> String {
@@ -879,12 +894,33 @@ mod tests {
     #[test]
     fn only_a_timed_zip_start_writes_the_marker_before_asking() {
         let r = plain_root("asking");
-        keep_while_asking_in(&r, false, "started");
-        keep_while_asking_in(&r, true, "started-0123456789abcdef0123456789abcdef");
-        assert!(fs::read_dir(&r).unwrap().next().is_none(), "an untimed start or the installer's leaves the marker to the window");
-        keep_while_asking_in(&r, true, "started");
+        assert_eq!(keep_while_asking_in(&r, false, "started"), None);
+        assert!(fs::read_dir(&r).unwrap().next().is_none(), "an untimed start writes nothing");
+        assert_eq!(keep_while_asking_in(&r, true, "started"), None);
         assert_eq!(fs::read(r.join("started")).unwrap(), crate::xtra_edition::NAME.as_bytes());
         let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[test]
+    fn an_installer_start_says_it_is_asking_and_leaves_the_marker_to_the_window() {
+        let r = plain_root("asking-inst");
+        let asking = keep_while_asking_in(&r, true, "started-0123456789abcdef0123456789abcdef");
+        assert_eq!(asking.as_deref(), Some(r.join("asking-0123456789abcdef0123456789abcdef").as_path()));
+        assert!(asking.unwrap().exists());
+        assert!(!r.join("started-0123456789abcdef0123456789abcdef").exists(), "moving shortcuts waits for the window");
+        let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[test]
+    fn an_installer_start_answered_after_the_wait_keeps_the_install() {
+        // what ask_continue does on an installer start: says it is asking, the user answers after the wait, the window loads
+        let asks = format!("@echo.> \"%RX_TEMP%\\asking-%REPAKXTRA_INSTALL_READY%\"\r\n@ping -n 9 127.0.0.1 >nul\r\n\
+            @del \"%RX_TEMP%\\asking-%REPAKXTRA_INSTALL_READY%\"\r\n{}", String::from_utf8(says_edition()).unwrap());
+        let (code, app, target) = install("inst-asks", asks.as_bytes(), crate::xtra_edition::NAME, 0, false);
+        assert_eq!(code, Some(0));
+        assert!(target.join("run.cmd").is_file(), "installed");
+        assert!(!app.join("old-started.txt").exists(), "the old copy is not reopened");
+        let _ = fs::remove_dir_all(target.parent().unwrap().parent().unwrap().parent().unwrap());
     }
 
     #[test]
