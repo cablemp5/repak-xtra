@@ -201,7 +201,7 @@ function Remove-SavedData {
             [IO.File]::WriteAllText($gameReceipt, ($paths -join [Environment]::NewLine))
         }
     }
-    foreach ($name in 'hero','previews','preview-kit','usmap','mod-class-listings','builtin-cache') {
+    foreach ($name in 'hero','previews','preview-kit','usmap','mod-class-listings','mod-notices','mod-package-names','builtin-cache') {
         Remove-OwnedTree (Join-Path $store $name)
     }
     Remove-OwnedTree (Join-Path $web 'EBWebView')
@@ -212,7 +212,7 @@ function Remove-SavedData {
         'repakxtra-moved-classes.txt',
         'installed_sources.json','repakxtra-activity.json','repakxtra-game-sessions.json','repakxtra-game.json',
         'repakxtra-details-cache.json','repakxtra-game-containers.json','repakxtra-anim-checked.json','repakxtra-layout-checked.json',
-        'repakxtra-mesh-checked-v2.json','repakxtra-vfx-check-scan-v2.json','repakxtra-vfx-checked.json','repakxtra-vfx-layout-v2.json',
+        'repakxtra-mesh-checked-v2.json','repakxtra-mesh-unjudged.json','ko-heroes.json','repakxtra-vfx-check-scan-v2.json','repakxtra-vfx-checked.json','repakxtra-vfx-layout-v2.json',
         'repakxtra-vfx-outcomes.json','repakxtra-vfx-unjudged.json','repakxtra-safe-off.json','repakxtra-clear-at-start.json',
         'repakxtra-deep-found.json','repakxtra-made-for.json','repakxtra-galacta.json','zip-move.json',
         'preview-rim.json','preview-kit-latest.json','blender.json','hero_cache.json','character_data.json','character_data_last_check.txt',

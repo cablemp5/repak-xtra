@@ -172,7 +172,10 @@ try {
   put(savedPath, [mods, 'C:\\Games\\..\\old', 'not a path'].join('\n'))
   put(customBuilt)
   put(join(store, 'repakxtra-state.json'), { game_path: customMods })
+  const scanCaches = [join(store, 'mod-notices', 'a.json'), join(store, 'mod-package-names', 'a.json'), join(store, 'repakxtra-mesh-unjudged.json'), join(store, 'ko-heroes.json')]
+  for (const f of scanCaches) put(f)
   assert.equal(check('last', 1, 1), 'ok')
+  assert(scanCaches.every(f => !exists(f)) && !exists(join(store, 'mod-notices')) && !exists(join(store, 'mod-package-names')))
   assert(!exists(savedPath) && !exists(customBuilt))
   assert(exists(migration) && !exists(snapshot + '.tmp'))
   assert(!exists(cache) && !exists(own) && !exists(media) && !exists(snapshot))

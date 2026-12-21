@@ -147,7 +147,8 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
     if (!r) return
     const run = ++openRun.current
     setOpening({ name: r.name, since: Date.now() }); setAskReplace(null); setFromMod(null)
-    readOpening(r.path, start(), () => run === openRun.current)
+    // after Install switched to newer mappings, the mod is read with those, never the ones the page opened with
+    readOpening(r.path, usmap ? { ...start(), mappings: Promise.resolve(usmap) } : start(), () => run === openRun.current)
       .then(m => {
         if (!m || run !== openRun.current) return
         setFromMod({ ...m, name: r.name, path: r.path })
