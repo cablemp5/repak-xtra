@@ -438,10 +438,26 @@ if ($env:RX_TEST -ne '1') {
     $started = $null
     try { $started = Start-Process -FilePath $new -PassThru; $null = $started.Handle } catch { }
     $said = { (Get-Content -Raw -LiteralPath $marker -ErrorAction SilentlyContinue) -match "^\s*$($env:RX_EDITION)\s*$" }
+    # a question before the window (xtra_identity.rs ask_continue) waits on the user. Its file says 'open' while it shows,
+    # then 'answered': the 60 s run from the answer's own time, so a late look (the last poll, a sleep) never cuts them short
+    $asking = Join-Path $temp ("asking-" + $env:REPAKXTRA_INSTALL_READY)
     if ($started) {
-        $deadline = (Get-Date).AddSeconds($(if ($env:RX_HEALTH) { [int]$env:RX_HEALTH } else { 60 }))
-        while (-not (Test-Path -LiteralPath $marker) -and -not $started.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+        $health = if ($env:RX_HEALTH) { [int]$env:RX_HEALTH } else { 60 }
+        $deadline = [DateTime]::UtcNow.AddSeconds($health)
+        while (-not (Test-Path -LiteralPath $marker) -and -not $started.HasExited) {
+            # the clock first, then the file, then its time: the app never removes it, so missing now means missing at $now,
+            # and the time read after 'answered' is the answer's. UTC, so a clock change never shortens the wait
+            $now = [DateTime]::UtcNow
+            if (Test-Path -LiteralPath $asking) {
+                $answered = (Get-Content -Raw -LiteralPath $asking -ErrorAction SilentlyContinue) -match 'answered'
+                $at = if ($answered) { (Get-Item -LiteralPath $asking -ErrorAction SilentlyContinue).LastWriteTimeUtc }
+                $deadline = if ($at) { $at.AddSeconds($health) } else { $now.AddSeconds($health) }
+            }
+            if ($now -ge $deadline) { break }
+            Start-Sleep -Milliseconds 200
+        }
     }
+    Remove-Item -LiteralPath $asking -Force -ErrorAction SilentlyContinue
     Remove-Item Env:REPAKXTRA_INSTALL_READY -ErrorAction SilentlyContinue
     $ready = & $said
     # a marker held for a moment (a virus scan) reads as nothing: read again for up to 5 s before undoing a good start
@@ -511,13 +527,42 @@ pub fn launch_zip(zip: &Path, digest: &str, app_dir: &Path, exe: &Path, only: &[
 /// the new window has loaded, so the waiting update script may drop the previous version's backup
 #[tauri::command]
 pub fn xtra_started_ok() {
-    let marker = match std::env::var("REPAKXTRA_INSTALL_READY") {
-        Ok(id) if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) => format!("started-{id}"),
-        _ => "started".to_owned(), // a zip updater, including one from before the installer
-    };
+    let marker = started_marker();
     let said = update_dir().join(&marker);
     started_ok_in(&update_dir(), &marker, || crate::xtra_migrate::after_start(move || accepted(&said, std::time::Duration::from_secs(90))),
         || std::env::remove_var(crate::xtra_migrate::MOVED_FROM));
+}
+
+/// A start the zip update script is timing (RX_CHECK): without the started marker it puts the previous version back after 60 s.
+static TIMED_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// xtra_zip_move::capture(), which reads the launch variables and clears them.
+pub(crate) fn note_timed_start(check: Option<&str>) {
+    TIMED_START.store(check == Some("1"), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A slow answer to a first-start question must not roll the update back (the installer's marker stays the window's: it moves shortcuts).
+pub(crate) fn while_asking<T>(ask: impl FnOnce() -> T) -> T {
+    let asking = keep_while_asking_in(&update_dir(), TIMED_START.load(std::sync::atomic::Ordering::Relaxed), &started_marker());
+    let answer = ask();
+    // kept, not removed: the script times the window from this write, however late it looks
+    if let Some(f) = asking { let _ = std::fs::write(f, b"answered"); }
+    answer
+}
+
+/// For an installer start, the file that says the question is open, rewritten once it is answered.
+fn keep_while_asking_in(dir: &Path, timed: bool, marker: &str) -> Option<PathBuf> {
+    match marker.strip_prefix("started-") {
+        Some(id) => { let f = dir.join(format!("asking-{id}")); std::fs::write(&f, b"open").ok().map(|()| f) }
+        None => { if timed { started_ok_in(dir, marker, || (), || ()) } None }
+    }
+}
+
+fn started_marker() -> String {
+    match std::env::var("REPAKXTRA_INSTALL_READY") {
+        Ok(id) if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) => format!("started-{id}"),
+        _ => "started".to_owned(), // a zip updater, including one from before the installer
+    }
 }
 
 /// the installer deletes the marker once it has kept the install, so shortcuts never follow a copy being uninstalled
@@ -841,6 +886,61 @@ mod tests {
         assert_eq!(fs::read(app.join("run.cmd")).unwrap(), OLD_APP);
         assert!(!app.join("added.dll").exists());
         let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[test]
+    fn a_first_start_question_answered_after_the_wait_keeps_the_update() {
+        // what ask_continue does: the marker first, then a question the user answers after the update's wait
+        const ASKS: &[u8] = b"@echo ok> \"%RX_TEMP%\\started\"\r\n@ping -n 6 127.0.0.1 >nul\r\n";
+        let r = plain_root("asks");
+        let (code, app) = started_app_with(&r, ASKS, &[("RX_HEALTH", "3")]);
+        assert_eq!(code, Some(0));
+        assert_eq!(fs::read(app.join("repakxtra.exe")).unwrap(), b"new exe");
+        let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[test]
+    fn only_a_timed_zip_start_writes_the_marker_before_asking() {
+        let r = plain_root("asking");
+        assert_eq!(keep_while_asking_in(&r, false, "started"), None);
+        assert!(fs::read_dir(&r).unwrap().next().is_none(), "an untimed start writes nothing");
+        assert_eq!(keep_while_asking_in(&r, true, "started"), None);
+        assert_eq!(fs::read(r.join("started")).unwrap(), crate::xtra_edition::NAME.as_bytes());
+        let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[test]
+    fn an_installer_start_says_it_is_asking_and_leaves_the_marker_to_the_window() {
+        let r = plain_root("asking-inst");
+        let asking = keep_while_asking_in(&r, true, "started-0123456789abcdef0123456789abcdef");
+        assert_eq!(asking.as_deref(), Some(r.join("asking-0123456789abcdef0123456789abcdef").as_path()));
+        assert!(asking.unwrap().exists());
+        assert!(!r.join("started-0123456789abcdef0123456789abcdef").exists(), "moving shortcuts waits for the window");
+        let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[test]
+    fn an_installer_start_answered_after_the_wait_keeps_the_install() {
+        // what ask_continue does on an installer start: says it is asking, the user answers after the wait, the window loads
+        let asks = format!("@echo open> \"%RX_TEMP%\\asking-%REPAKXTRA_INSTALL_READY%\"\r\n@ping -n 9 127.0.0.1 >nul\r\n\
+            @echo answered> \"%RX_TEMP%\\asking-%REPAKXTRA_INSTALL_READY%\"\r\n@ping -n 3 127.0.0.1 >nul\r\n{}", String::from_utf8(says_edition()).unwrap());
+        let (code, app, target) = install("inst-asks", asks.as_bytes(), crate::xtra_edition::NAME, 0, false);
+        assert_eq!(code, Some(0));
+        assert!(target.join("run.cmd").is_file(), "installed");
+        assert!(!app.join("old-started.txt").exists(), "the old copy is not reopened");
+        let _ = fs::remove_dir_all(target.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn an_answered_question_still_rolls_back_a_copy_that_never_loads() {
+        // the wait runs from the answer: a copy that hangs after it is undone then, not when it finally exits
+        let hangs = b"@echo answered> \"%RX_TEMP%\\asking-%REPAKXTRA_INSTALL_READY%\"\r\n@ping -n 40 127.0.0.1 >nul\r\n";
+        let begun = std::time::Instant::now();
+        let (code, app, target) = install("inst-answered-hang", hangs, crate::xtra_edition::NAME, 0, false);
+        assert_eq!(code, Some(2));
+        assert!(begun.elapsed() < std::time::Duration::from_secs(35), "undone {:?} in, before the copy exits", begun.elapsed());
+        assert!(old_reopened(&app));
+        let _ = fs::remove_dir_all(target.parent().unwrap().parent().unwrap().parent().unwrap());
     }
 
     #[test]
