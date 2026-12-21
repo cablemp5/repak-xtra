@@ -15,7 +15,7 @@
   <a href="https://github.com/cablemp5/repak-xtra/releases/latest">Download</a> ·
   <a href="https://cablemp5.github.io/repak-xtra/">Website</a> ·
   <a href="https://cablemp5.github.io/repak-xtra/how-to.html">How-to guides</a> ·
-  <a href="#faq">FAQ</a> ·
+  <a href="https://cablemp5.github.io/repak-xtra/#faq">FAQ</a> ·
   <a href="https://discord.gg/C7geHdWBP5">Discord</a>
 </p>
 
@@ -29,131 +29,43 @@ the original project.
 > [!NOTE]
 > repakxtra is unofficial. It is not made by the Repak X team, and not affiliated with NetEase or Marvel.
 
-## Get started
+## Install
 
 You need Windows 10 or 11 and Marvel Rivals.
 
 1. Download the file ending in `-windows-setup.exe` from the [newest release](https://github.com/cablemp5/repak-xtra/releases/latest).
 2. Close Marvel Rivals and run the setup. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
-3. Click **Set up repakxtra**. It finds the game and installs what mods need.
-4. Install a mod (`.pak`, `.zip`, `.rar`, or `.7z`, no need to unzip it) and click **Launch**.
+3. In repakxtra, click **Continue**, then **Set up mods**. It finds the game and installs what mods need.
 
-New to mods? The [How-to guides](https://cablemp5.github.io/repak-xtra/how-to.html) walk through setup, your first mod,
-loadouts, previews, and the Mod Updater with pictures.
+The [installation guide](https://cablemp5.github.io/repak-xtra/xtra-install.html) shows each screen. Close the game
+before you install, switch, or delete mods.
 
-<img src=".github/screenshots/onboarding.png" alt="The first-launch setup saying Modding is set up" width="100%">
+## What it does
 
-> [!WARNING]
-> Close the game before you install, switch, or delete mods, or change anything in **Setup**.
-
-## Features
-
-### Loadouts
-
-A loadout is a group of mods behind one switch, like one look for a hero. Turn a whole look on or off with one click,
-sort loadouts into collections, and pin one to `Ctrl+1` to `Ctrl+9`. **New > Smart loadouts** sorts the mods you
-already have into loadouts for you.
-
-<img src=".github/screenshots/loadout-page.png" alt="A loadout's page with its preview, its mods, and the mods to add" width="100%">
-
-### Previews
-
-Each loadout shows its skin rendered on its hero. **Rotate in 3D** turns it around, dances play with their sound, VFX
-mods get a palette of their colors, and **Generate all previews** renders every loadout at once. It is built in, so
-there is nothing to install.
-
-### Mod Updater
-
-A game update can break VFX, material, UI, emote, and KO prompt mods. Click the **Mod Updater** button, then **Update**,
-and it rebuilds the ticked mods on the new game files. Updated mods keep their names, loadouts, and tags.
-
-<img src=".github/screenshots/mod-updater.png" alt="The Mod Updater with eight mods ticked under Needs an update" width="100%">
-
-### Conflicts and crashes
-
-**Check conflicts** finds mods that change the same files and lets you pick one. After a crash, **See suspects** lists
-the mods that may have caused it, and **Find the crashing mod** narrows it down to one.
-
-<img src=".github/screenshots/conflicts.png" alt="Conflicts showing a group of three effects mods with Use this one beside each" width="100%">
-
-### Everything else
-
-- **Library:** filter by hero and type, search in plain words, and get deleted mods back for 7 days.
-- **Sounds and KO prompts:** swap game sounds for your own, or recolor a hero's KO prompt, and install the result as a mod.
-- **Setup:** the signature bypass, Project Galacta, and **Backups** that restore mods after a Steam verify.
-
-<table>
-  <tr>
-    <td width="50%"><img src=".github/screenshots/library.png" alt="The Library"><br><sub>Library</sub></td>
-    <td width="50%"><img src=".github/screenshots/smart-loadouts.png" alt="Smart loadouts listing the loadouts it found"><br><sub>Smart loadouts</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src=".github/screenshots/setup.png" alt="Mod setup with the signature bypass, Project Galacta, and the preview renderer"><br><sub>Setup</sub></td>
-    <td width="50%"><img src=".github/screenshots/settings.png" alt="Settings, Interface"><br><sub>Settings</sub></td>
-  </tr>
-</table>
+- **[Loadouts](https://cablemp5.github.io/repak-xtra/how-to.html#first-mod):** group a skin with its effects and sounds
+  behind one switch, sort loadouts into collections, and pin one to `Ctrl+1` to `Ctrl+9`.
+- **[Smart loadouts](https://cablemp5.github.io/repak-xtra/how-to.html#smart-loadouts):** sorts the mods you already
+  have into loadouts by look.
+- **[Previews](https://cablemp5.github.io/repak-xtra/how-to.html#previews):** renders each skin on its hero, plays emotes
+  as short clips with sound, and turns the hero around in [3D](https://cablemp5.github.io/repak-xtra/how-to.html#rotate-3d).
+- **[Mod Updater](https://cablemp5.github.io/repak-xtra/how-to.html#mod-updater):** rebuilds VFX, material, UI, emote,
+  and KO prompt mods on the new game files after a patch, and keeps their names and loadouts.
+- **[Conflicts and crashes](https://cablemp5.github.io/repak-xtra/how-to.html#conflicts):** finds mods that change the
+  same files, explains the likely cause of a crash, and narrows a crash down to one mod.
+- **[Sound Editor](https://cablemp5.github.io/repak-xtra/how-to.html#sound-editor):** replaces hit, kill, announcer, and
+  ult voice sounds with your own files and installs them as one mod.
+- **[KO Editor](https://cablemp5.github.io/repak-xtra/how-to.html#ko-editor):** recolors a hero's KO prompt and installs
+  it as a mod.
+- **Library:** filter by hero and type, search with typos or words in any order, and get deleted mods back for 7 days.
+  **Backups** put your mods back after a Steam verify.
 
 Press `F1` in the app for every keyboard shortcut.
 
-## FAQ
+## Help
 
-<details>
-<summary><strong>Is repakxtra safe?</strong></summary>
-<br>
-
-repakxtra moves, renames, and switches mod files in the game's `~mods` folder, and **Setup** puts the signature bypass
-in `Binaries\Win64`. It does not change the game's own files, run inside the game, or read game memory. The source is
-public, releases are built from it, and it has no account, ads, analytics, or telemetry.
-
-The app is not code-signed, so Windows may warn the first time. Each release links its VirusTotal scan. Mods break the
-game's terms, and no mod is safe from a ban. Mods that match the anti-cheat notice get a **Ban risk** badge.
-
-</details>
-
-<details>
-<summary><strong>What are the signature bypass and Project Galacta?</strong></summary>
-<br>
-
-Marvel Rivals only loads files it has signed, so every mod needs the signature bypass. Most skin mods also need
-[Project Galacta](https://github.com/0xSaturno/ProjectGalacta), which loads more kinds of mods. **Setup** installs both
-in one click and keeps them up to date.
-
-</details>
-
-<details>
-<summary><strong>Can I keep Repak X installed too?</strong></summary>
-<br>
-
-Yes. Both change the same game files, so repakxtra waits to change mods while Repak X is open and says why.
-
-</details>
-
-<details>
-<summary><strong>The game crashed after an update. What now?</strong></summary>
-<br>
-
-Open the **Mod Updater** and update the mods it ticks. If it still crashes, use **See suspects** on the crash alert, or
-**Find the crashing mod** in **Settings > Crash reports**.
-
-</details>
-
-<details>
-<summary><strong>How do I update repakxtra?</strong></summary>
-<br>
-
-Updates download by themselves. Click **Restart now** when repakxtra says one is ready, or use **Settings > Updates >
-Check now**. Your loadouts and settings carry over.
-
-</details>
-
-<details>
-<summary><strong>I found a bug. Where do I report it?</strong></summary>
-<br>
-
-Update first, since a newer release may fix it. Then click **Copy setup report** in **Setup** and paste it on
-[Discord](https://discord.gg/C7geHdWBP5) with what happened. The report leaves out your folder paths and user name.
-
-</details>
+The [FAQ](https://cablemp5.github.io/repak-xtra/#faq) answers the common questions. For a bug, update first, then
+click **Copy setup report** in **Setup** and paste it on [Discord](https://discord.gg/C7geHdWBP5) with what happened.
+The report leaves out your folder paths and user name.
 
 ## Building from source
 
@@ -184,7 +96,7 @@ Build:
 .\build.ps1 -Release
 ```
 
-There is no plain stable build: an installed copy updates itself from the releases (**Settings > Updates**).
+There is no plain stable build: an installed copy updates itself from the releases (**Settings > General > App updates**).
 
 > [!NOTE]
 > The app runs one copy at a time and both builds share `%APPDATA%\repakxtra`: close the stable repakxtra before opening the test one.
@@ -242,4 +154,3 @@ This serves the interface in a normal browser with a mock backend (`src/dev/mock
 ## License
 
 GPL-3.0, the same as Repak X. See [LICENSE](LICENSE).
-
