@@ -62,6 +62,7 @@ pub(crate) fn ask_continue(text: &str) -> bool {
     const MB_YESNO: u32 = 0x4;
     const MB_ICONWARNING: u32 = 0x30;
     const IDYES: i32 = 6;
+    crate::xtra_updater::keep_update_while_asking();
     unsafe { sys::MessageBoxW(0, sys::wide(text).as_ptr(), sys::wide(crate::xtra_edition::APP_NAME).as_ptr(), MB_YESNO | MB_ICONWARNING) == IDYES }
 }
 

@@ -107,6 +107,7 @@ pub fn capture() {
         app: var("RX_APP").map(PathBuf::from),
         exe: var("RX_EXE").map(PathBuf::from),
     };
+    crate::xtra_updater::note_timed_start(launch.check.as_deref());
     for k in LAUNCH_VARS { std::env::remove_var(k) }
     let (Ok(me), Ok(version)) = (std::env::current_exe(), semver::Version::parse(crate::xtra_update::version())) else { return };
     let Some(dir) = me.parent() else { return };

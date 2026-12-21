@@ -511,13 +511,35 @@ pub fn launch_zip(zip: &Path, digest: &str, app_dir: &Path, exe: &Path, only: &[
 /// the new window has loaded, so the waiting update script may drop the previous version's backup
 #[tauri::command]
 pub fn xtra_started_ok() {
-    let marker = match std::env::var("REPAKXTRA_INSTALL_READY") {
-        Ok(id) if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) => format!("started-{id}"),
-        _ => "started".to_owned(), // a zip updater, including one from before the installer
-    };
+    let marker = started_marker();
     let said = update_dir().join(&marker);
     started_ok_in(&update_dir(), &marker, || crate::xtra_migrate::after_start(move || accepted(&said, std::time::Duration::from_secs(90))),
         || std::env::remove_var(crate::xtra_migrate::MOVED_FROM));
+}
+
+/// A start the zip update script is timing (RX_CHECK): without the started marker it puts the previous version back after 60 s.
+static TIMED_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// xtra_zip_move::capture(), which reads the launch variables and clears them.
+pub(crate) fn note_timed_start(check: Option<&str>) {
+    TIMED_START.store(check == Some("1"), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Before a question that blocks the first start (xtra_identity::ask_continue): a slow answer must not roll the update back
+/// under it. The installer's marker stays the window's to write, as it also moves the old copy's shortcuts.
+pub(crate) fn keep_update_while_asking() {
+    keep_while_asking_in(&update_dir(), TIMED_START.load(std::sync::atomic::Ordering::Relaxed), &started_marker());
+}
+
+fn keep_while_asking_in(dir: &Path, timed: bool, marker: &str) {
+    if timed && marker == "started" { started_ok_in(dir, marker, || (), || ()) }
+}
+
+fn started_marker() -> String {
+    match std::env::var("REPAKXTRA_INSTALL_READY") {
+        Ok(id) if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) => format!("started-{id}"),
+        _ => "started".to_owned(), // a zip updater, including one from before the installer
+    }
 }
 
 /// the installer deletes the marker once it has kept the install, so shortcuts never follow a copy being uninstalled
@@ -840,6 +862,28 @@ mod tests {
         assert_eq!(fs::read(app.join("repakxtra.exe")).unwrap(), b"old exe");
         assert_eq!(fs::read(app.join("run.cmd")).unwrap(), OLD_APP);
         assert!(!app.join("added.dll").exists());
+        let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[test]
+    fn a_first_start_question_answered_after_the_wait_keeps_the_update() {
+        // what ask_continue does: the marker first, then a question the user answers after the update's wait
+        const ASKS: &[u8] = b"@echo ok> \"%RX_TEMP%\\started\"\r\n@ping -n 6 127.0.0.1 >nul\r\n";
+        let r = plain_root("asks");
+        let (code, app) = started_app_with(&r, ASKS, &[("RX_HEALTH", "3")]);
+        assert_eq!(code, Some(0));
+        assert_eq!(fs::read(app.join("repakxtra.exe")).unwrap(), b"new exe");
+        let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[test]
+    fn only_a_timed_zip_start_writes_the_marker_before_asking() {
+        let r = plain_root("asking");
+        keep_while_asking_in(&r, false, "started");
+        keep_while_asking_in(&r, true, "started-0123456789abcdef0123456789abcdef");
+        assert!(fs::read_dir(&r).unwrap().next().is_none(), "an untimed start or the installer's leaves the marker to the window");
+        keep_while_asking_in(&r, true, "started");
+        assert_eq!(fs::read(r.join("started")).unwrap(), crate::xtra_edition::NAME.as_bytes());
         let _ = fs::remove_dir_all(r.parent().unwrap());
     }
 
