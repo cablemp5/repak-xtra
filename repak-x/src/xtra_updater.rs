@@ -443,8 +443,10 @@ if ($env:RX_TEST -ne '1') {
     if ($started) {
         $health = if ($env:RX_HEALTH) { [int]$env:RX_HEALTH } else { 60 }
         $deadline = (Get-Date).AddSeconds($health)
-        while (-not (Test-Path -LiteralPath $marker) -and -not $started.HasExited -and (Get-Date) -lt $deadline) {
+        # the question is looked for before the deadline: one asked in the last poll, or open across a sleep, still counts
+        while (-not (Test-Path -LiteralPath $marker) -and -not $started.HasExited) {
             if (Test-Path -LiteralPath $asking) { $deadline = (Get-Date).AddSeconds($health) }
+            elseif ((Get-Date) -ge $deadline) { break }
             Start-Sleep -Milliseconds 200
         }
     }
