@@ -443,14 +443,17 @@ if ($env:RX_TEST -ne '1') {
     $asking = Join-Path $temp ("asking-" + $env:REPAKXTRA_INSTALL_READY)
     if ($started) {
         $health = if ($env:RX_HEALTH) { [int]$env:RX_HEALTH } else { 60 }
-        $deadline = (Get-Date).AddSeconds($health)
+        $deadline = [DateTime]::UtcNow.AddSeconds($health)
         while (-not (Test-Path -LiteralPath $marker) -and -not $started.HasExited) {
-            $question = Get-Item -LiteralPath $asking -ErrorAction SilentlyContinue
-            if ($question) {
+            # the clock first, then the file, then its time: the app never removes it, so missing now means missing at $now,
+            # and the time read after 'answered' is the answer's. UTC, so a clock change never shortens the wait
+            $now = [DateTime]::UtcNow
+            if (Test-Path -LiteralPath $asking) {
                 $answered = (Get-Content -Raw -LiteralPath $asking -ErrorAction SilentlyContinue) -match 'answered'
-                $deadline = if ($answered) { $question.LastWriteTime.AddSeconds($health) } else { (Get-Date).AddSeconds($health) }
+                $at = if ($answered) { (Get-Item -LiteralPath $asking -ErrorAction SilentlyContinue).LastWriteTimeUtc }
+                $deadline = if ($at) { $at.AddSeconds($health) } else { $now.AddSeconds($health) }
             }
-            if ((Get-Date) -ge $deadline) { break }
+            if ($now -ge $deadline) { break }
             Start-Sleep -Milliseconds 200
         }
     }
