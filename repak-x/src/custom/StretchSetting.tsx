@@ -133,7 +133,6 @@ export default function StretchSetting({ alert }: { alert: ReturnType<typeof use
                 value={choice.join('x')} placeholder="Choose a supported size"
                 onChange={value => save(options.find(size => size.join('x') === value) ?? null)} />
             </div>}
-            <p className="setting-hint">If black bars stay, change scaling in your graphics software to Full panel (AMD), <span style={{ whiteSpace: 'nowrap' }}>Full-screen</span> (NVIDIA), or Stretched (Intel).</p>
           </div>
         </div>
       </div>}

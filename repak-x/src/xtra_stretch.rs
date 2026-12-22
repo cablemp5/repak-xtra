@@ -40,17 +40,21 @@ fn same_id(a: windows_sys::Win32::Foundation::LUID, b: windows_sys::Win32::Found
 
 impl Config {
     fn read() -> Option<Self> {
+        Self::query(QDC_ONLY_ACTIVE_PATHS)
+    }
+
+    fn query(flags: QUERY_DISPLAY_CONFIG_FLAGS) -> Option<Self> {
         // A display that connects between the two calls makes the buffers too small, so size them again.
         for _ in 0..8 {
             unsafe {
                 let (mut n, mut m) = (0, 0);
-                if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut n, &mut m) != 0 {
+                if GetDisplayConfigBufferSizes(flags, &mut n, &mut m) != 0 {
                     return None;
                 }
                 let mut paths = vec![zeroed(); n as usize];
                 let mut modes = vec![zeroed(); m as usize];
                 match QueryDisplayConfig(
-                    QDC_ONLY_ACTIVE_PATHS,
+                    flags,
                     &mut n,
                     paths.as_mut_ptr(),
                     &mut m,
@@ -455,9 +459,29 @@ fn same_timing(a: &DISPLAYCONFIG_MODE_INFO, b: &DISPLAYCONFIG_MODE_INFO) -> bool
         && unsafe { a.Anonymous.videoStandard == b.Anonymous.videoStandard }
 }
 
-/// Intel drivers apply the size and report "identity" instead of "stretched". Only a reported border rules a stretch out.
+/// "Identity" is common here: Windows then scales the desktop itself. Only a reported border rules a stretch out.
 fn may_fill(reported: DISPLAYCONFIG_SCALING) -> bool {
     !matches!(reported, DISPLAYCONFIG_SCALING_CENTERED | DISPLAYCONFIG_SCALING_ASPECTRATIOCENTEREDMAX)
+}
+
+/// The image must cover the surface, and the surface must reach the panel's edges as it is or stretched by the driver.
+fn image_fills(image: &DISPLAYCONFIG_DESKTOP_IMAGE_INFO, panel: DISPLAYCONFIG_2DREGION, scaling: DISPLAYCONFIG_SCALING) -> bool {
+    let (surface, r) = (image.PathSourceSize, image.DesktopImageRegion);
+    let size = (i64::from(surface.x), i64::from(surface.y));
+    let panel = (i64::from(panel.cx), i64::from(panel.cy));
+    r.left == 0 && r.top == 0 && (r.right, r.bottom) == (surface.x, surface.y)
+        && (scaling == DISPLAYCONFIG_SCALING_STRETCHED || size == panel || size == (panel.1, panel.0))
+}
+
+/// Where Windows says the desktop lands on this panel. False when it cannot say.
+fn fills_panel(target: &DISPLAYCONFIG_PATH_TARGET_INFO) -> bool {
+    let Some(config) = Config::query(QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE) else { return false };
+    let Some(live) = config.paths.iter().map(|p| p.targetInfo).find(|t| t.id == target.id && same_id(t.adapterId, target.adapterId)) else { return false };
+    // Two 16-bit mode indexes: the desktop image, then the target.
+    let packed = unsafe { live.Anonymous.Anonymous._bitfield };
+    let mode = |index: u32, kind| config.modes.get(index as usize).filter(|m| m.infoType == kind);
+    let (Some(image), Some(panel)) = (mode(packed & 0xffff, DISPLAYCONFIG_MODE_INFO_TYPE_DESKTOP_IMAGE), mode(packed >> 16, DISPLAYCONFIG_MODE_INFO_TYPE_TARGET)) else { return false };
+    unsafe { image_fills(&image.Anonymous.desktopImageInfo, panel.Anonymous.targetMode.targetVideoSignalInfo.activeSize, live.scaling) }
 }
 
 struct Session {
@@ -591,9 +615,8 @@ impl Drop for Restore {
     }
 }
 
-fn ask([w, h]: Size, confirmed: bool) -> bool {
-    let bars = if confirmed { "" } else { "\n\nIf you see black bars, set scaling to Stretched or Full-screen in your graphics software." };
-    let text:Vec<_>=format!("Keep {w} × {h} on the Rivals monitor for this session? Your desktop also stretches. Choose Yes within 15 seconds or the previous resolution will return.{bars}\0").encode_utf16().collect();
+fn ask([w, h]: Size) -> bool {
+    let text:Vec<_>=format!("Keep {w} × {h} on the Rivals monitor for this session? Your desktop also stretches. Choose Yes within 15 seconds or the previous resolution will return.\n\nIf you see black bars, set scaling to Stretched or Full-screen in your graphics software.\0").encode_utf16().collect();
     let title: Vec<_> = "repakxtra\0".encode_utf16().collect();
     unsafe {
         MessageBoxW(
@@ -669,17 +692,20 @@ fn guard(request: Size, pid: u32) -> Option<i32> {
         return Some(SIGNAL_CHANGED);
     }
     restore.verified = true;
-    // Borderless Rivals must follow the new desktop size before we offer to keep it.
+    // Borderless Rivals must follow the new desktop size before it is kept.
     while monitor(pid) != Some(device) {
         if applied.elapsed() >= Duration::from_secs(4) || rx.recv_timeout(Duration::from_millis(100)).is_ok() {
             return Some(BORDERLESS);
         }
     }
     let start = Instant::now();
-    thread::spawn(move || {
-        let _ = tx.send(ask(request, scaling == DISPLAYCONFIG_SCALING_STRETCHED));
-    });
-    let mut confirmed = false;
+    // The signal is unchanged by now, so a picture that fills the panel leaves nothing to ask.
+    let mut confirmed = fills_panel(&target);
+    if !confirmed {
+        thread::spawn(move || {
+            let _ = tx.send(ask(request));
+        });
+    }
     loop {
         if !keep(
             confirmed,
@@ -892,6 +918,23 @@ mod tests {
         assert_eq!(read(), saved(2, 2));
         assert!(!kept.exists());
         assert!(borderless(""), "settings without a mode never block a stretch");
+    }
+
+    #[test]
+    fn a_stretch_is_kept_unasked_only_when_the_picture_covers_the_panel() {
+        let image = |[w, h]: [i32; 2], [left, top, right, bottom]: [i32; 4]| DISPLAYCONFIG_DESKTOP_IMAGE_INFO {
+            PathSourceSize: windows_sys::Win32::Foundation::POINTL { x: w, y: h },
+            DesktopImageRegion: windows_sys::Win32::Foundation::RECTL { left, top, right, bottom },
+            DesktopImageClip: windows_sys::Win32::Foundation::RECTL { left: 0, top: 0, right: 1600, bottom: 1200 },
+        };
+        let panel = DISPLAYCONFIG_2DREGION { cx: 1920, cy: 1200 };
+        let (own, driver) = (DISPLAYCONFIG_SCALING_IDENTITY, DISPLAYCONFIG_SCALING_STRETCHED);
+        assert!(image_fills(&image([1920, 1200], [0, 0, 1920, 1200]), panel, own), "scaled by Windows");
+        assert!(!image_fills(&image([1920, 1200], [160, 0, 1760, 1200]), panel, own), "bars at the sides");
+        assert!(!image_fills(&image([1920, 1200], [0, 0, 1600, 1200]), panel, own), "a bar on the right");
+        assert!(image_fills(&image([1600, 1200], [0, 0, 1600, 1200]), panel, driver), "scaled by the driver");
+        assert!(!image_fills(&image([1600, 1200], [0, 0, 1600, 1200]), panel, own), "a smaller surface nobody scales");
+        assert!(image_fills(&image([1200, 1920], [0, 0, 1200, 1920]), panel, own), "a rotated panel");
     }
 
     #[test]
