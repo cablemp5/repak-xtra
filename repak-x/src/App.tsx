@@ -70,6 +70,7 @@ import { scanGame, useScanProgress } from './custom/scanProgress' // repakxtra
 import { useGamePoll } from './custom/gamePoll' // repakxtra
 import { useSavedList } from './custom/savedList' // repakxtra
 import ScanStatus from './custom/ScanStatus' // repakxtra
+import StretchStatus from './custom/StretchStatus' // repakxtra
 import { useGameUpdateWatch } from './custom/gameUpdate' // repakxtra
 import { useUsmapWatch } from './custom/usmapWatch' // repakxtra
 import { raiseWindow } from './custom/raiseWindow' // repakxtra: a minimized window comes back too
@@ -4233,12 +4234,13 @@ function App() {
         <ViewTabs />{/* repakxtra: Home | Library */}
         <div className="header-actions-right">
           <ScanStatus />{/* repakxtra: the mod checks' progress, also once their toast is gone */}
+          <StretchStatus launchWaiting={launchWaiting} gameRunning={gameRunning} alert={alert} />{/* repakxtra: Larger HUD being made, or why it was not */}
           <button
             className="btn-settings"
             data-tour="launch-btn"
             data-hotkey="Ctrl+G"
             data-launch={gameRunning ? 'running' : launchSuccess ? 'done' : launchWaiting ? 'waiting' : 'idle'}
-            title={gameRunning ? "The game is running" : launchWaiting ? "Rivals starts once Larger HUD is ready" : "Launch Rivals"}
+            title={gameRunning ? "The game is running" : launchWaiting ? "Rivals starts once stretch res is set up" : "Launch Rivals"}
             style={{
               background: gameRunning
                 ? 'rgba(255, 152, 0, 0.15)'
@@ -4305,7 +4307,7 @@ function App() {
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.5 }}
                 >
-                  <LoaderCircle size={20} className="scan-status-spin" /> <span className="hdr-label">Building HUD</span>
+                  <LoaderCircle size={20} className="scan-status-spin" /> <span className="hdr-label">Launching after setup</span>
                 </motion.span>
               ) : (
                 <motion.span
