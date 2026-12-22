@@ -294,17 +294,62 @@ pub async fn stretch_modes() -> Result<Vec<Vec<Size>>, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Exclusive fullscreen (0) fills the monitor like Borderless (1) does, but draws at its own size whatever the desktop is.
-fn exclusive_fullscreen(settings: &str) -> bool {
-    settings.lines().find_map(|line| line.trim().strip_prefix("FullscreenMode=")).is_some_and(|mode| mode.trim() == "0")
+const MODE_KEYS: [&str; 3] = ["FullscreenMode", "LastConfirmedFullscreenMode", "PreferredFullscreenMode"];
+
+fn mode_line(line: &str) -> Option<(&str, &str)> {
+    let (key, value) = line.trim().split_once('=')?;
+    MODE_KEYS.contains(&key).then_some((key, value))
 }
 
-/// Rivals' own saved display mode. A file that cannot be read never blocks a stretch.
-#[tauri::command(async)]
-pub fn stretch_fullscreen() -> bool {
-    dirs::data_local_dir()
-        .and_then(|local| std::fs::read_to_string(local.join(r"Marvel\Saved\Config\Windows\GameUserSettings.ini")).ok())
-        .is_some_and(|settings| exclusive_fullscreen(&settings))
+/// Exclusive fullscreen (0) fills the monitor like Borderless (1) does, but draws at its own size whatever the desktop is.
+fn borderless(settings: &str) -> bool {
+    settings.lines().filter_map(mode_line).find(|(key, _)| *key == MODE_KEYS[0]).is_none_or(|(_, mode)| mode == "1")
+}
+
+fn with_modes(settings: &str, mode: impl Fn(&str) -> Option<String>) -> String {
+    settings.split_inclusive('\n').map(|line| match mode_line(line).and_then(|(key, _)| Some((key, mode(key)?))) {
+        Some((key, value)) => format!("{key}={value}{}", line.strip_prefix(line.trim_end()).unwrap_or_default()),
+        None => line.to_owned(),
+    }).collect()
+}
+
+fn game_settings() -> Option<std::path::PathBuf> {
+    Some(dirs::data_local_dir()?.join(r"Marvel\Saved\Config\Windows\GameUserSettings.ini"))
+}
+
+/// Unreadable settings never block a stretch.
+fn game_borderless() -> bool {
+    game_settings().and_then(|file| std::fs::read_to_string(file).ok()).is_none_or(|settings| borderless(&settings))
+}
+
+/// Rivals reads its mode when it starts, so a stretched launch sets Borderless and the next one without stretch gives the old mode back.
+pub fn set_game_mode(stretch: bool) {
+    // A running game would write its own copy over this.
+    if crate::game_start_info().is_some() { return; }
+    let Some(file) = game_settings() else { return };
+    if let Err(e) = switch_mode(&file, stretch) {
+        log::warn!("[stretch] could not change Rivals' display mode: {e}");
+    }
+}
+
+fn switch_mode(file: &std::path::Path, stretch: bool) -> std::io::Result<()> {
+    let kept = file.with_extension("ini.before-stretch");
+    if !stretch && !kept.exists() { return Ok(()); }
+    let settings = std::fs::read_to_string(file)?;
+    if stretch {
+        if borderless(&settings) { return Ok(()); }
+        let before: String = settings.lines().filter_map(mode_line).map(|(key, value)| format!("{key}={value}\n")).collect();
+        crate::xtra_datadir::write_atomic(&kept, &before)?;
+        return crate::xtra_datadir::write_atomic(file, &with_modes(&settings, |_| Some("1".into())));
+    }
+    // A mode picked in the game since then wins.
+    if borderless(&settings) {
+        let before = std::fs::read_to_string(&kept)?;
+        crate::xtra_datadir::write_atomic(file, &with_modes(&settings, |key| {
+            before.lines().filter_map(mode_line).find(|(k, _)| *k == key).map(|(_, value)| value.to_owned())
+        }))?;
+    }
+    std::fs::remove_file(kept)
 }
 
 struct Window {
@@ -410,7 +455,14 @@ fn same_timing(a: &DISPLAYCONFIG_MODE_INFO, b: &DISPLAYCONFIG_MODE_INFO) -> bool
         && unsafe { a.Anonymous.videoStandard == b.Anonymous.videoStandard }
 }
 
+/// Intel drivers apply the size and report "identity" instead of "stretched". Only a reported border rules a stretch out.
+fn may_fill(reported: DISPLAYCONFIG_SCALING) -> bool {
+    !matches!(reported, DISPLAYCONFIG_SCALING_CENTERED | DISPLAYCONFIG_SCALING_ASPECTRATIOCENTEREDMAX)
+}
+
 struct Session {
+    /// What the driver reports while stretched, which is how a restore knows the change is still ours.
+    scaling: DISPLAYCONFIG_SCALING,
     before: Layout,
     during: Layout,
     target: DISPLAYCONFIG_PATH_TARGET_INFO,
@@ -468,7 +520,7 @@ impl Session {
 
     fn owns(&self, config: &Config) -> Option<bool> {
         let i = self.index(config)?;
-        Some(config.size(i)? == self.request && config.paths[i].targetInfo.scaling == DISPLAYCONFIG_SCALING_STRETCHED)
+        Some(config.size(i)? == self.request && config.paths[i].targetInfo.scaling == self.scaling)
     }
 
     fn restore(&self, verified: bool) -> Option<bool> {
@@ -539,8 +591,9 @@ impl Drop for Restore {
     }
 }
 
-fn ask([w, h]: Size) -> bool {
-    let text:Vec<_>=format!("Keep {w} × {h} on the Rivals monitor for this session? Your desktop also stretches. Choose Yes within 15 seconds or the previous resolution will return.\0").encode_utf16().collect();
+fn ask([w, h]: Size, confirmed: bool) -> bool {
+    let bars = if confirmed { "" } else { "\n\nIf you see black bars, set scaling to Stretched or Full-screen in your graphics software." };
+    let text:Vec<_>=format!("Keep {w} × {h} on the Rivals monitor for this session? Your desktop also stretches. Choose Yes within 15 seconds or the previous resolution will return.{bars}\0").encode_utf16().collect();
     let title: Vec<_> = "repakxtra\0".encode_utf16().collect();
     unsafe {
         MessageBoxW(
@@ -560,6 +613,7 @@ const UNSUPPORTED: i32 = 3;
 const BORDERLESS: i32 = 4;
 const SIGNAL_CHANGED: i32 = 5;
 const DECLINED: i32 = 6;
+const FULLSCREEN: i32 = 7;
 
 fn guard(request: Size, pid: u32) -> Option<i32> {
     crate::xtra_capture::per_monitor_dpi();
@@ -593,6 +647,7 @@ fn guard(request: Size, pid: u32) -> Option<i32> {
     }
     let mut restore = Restore {
         session: Session {
+            scaling: DISPLAYCONFIG_SCALING_STRETCHED,
             before: config.layout(),
             during: selected.layout(),
             target,
@@ -604,9 +659,12 @@ fn guard(request: Size, pid: u32) -> Option<i32> {
         verified: false,
     };
     let applied = Instant::now();
-    if !restore
+    let live = Config::read()?;
+    let scaling = live.paths[restore.session.index(&live)?].targetInfo.scaling;
+    restore.session.scaling = scaling;
+    if !may_fill(scaling) || !restore
         .session
-        .matches(request, DISPLAYCONFIG_SCALING_STRETCHED, true, &restore.session.during)?
+        .matches(request, scaling, true, &restore.session.during)?
     {
         return Some(SIGNAL_CHANGED);
     }
@@ -619,7 +677,7 @@ fn guard(request: Size, pid: u32) -> Option<i32> {
     }
     let start = Instant::now();
     thread::spawn(move || {
-        let _ = tx.send(ask(request));
+        let _ = tx.send(ask(request, scaling == DISPLAYCONFIG_SCALING_STRETCHED));
     });
     let mut confirmed = false;
     loop {
@@ -683,11 +741,6 @@ pub fn launch(app: tauri::AppHandle, (id, request): (u64, Size), pid: Option<u32
         use tauri::Emitter;
         crate::xtra_capture::per_monitor_dpi();
         if LAUNCH.load(Ordering::Acquire) != id { return; }
-        if stretch_fullscreen() {
-            log::info!("[stretch] {request:?} skipped, Rivals is set to Fullscreen");
-            let _ = app.emit("stretch-unavailable", "Rivals is set to Fullscreen, which can’t stretch. Switch it to Borderless in the game’s display settings, then launch again.");
-            return;
-        }
         let pid = pid.or_else(|| {
             // The launch record has already been restored. Slow launchers get a separate, cancellable wait.
             let start = Instant::now();
@@ -716,6 +769,7 @@ pub fn launch(app: tauri::AppHandle, (id, request): (u64, Size), pid: Option<u32
                 return;
             }
             Ok(UNSUPPORTED) => "The monitor running Rivals doesn’t support this stretch. Turn on GPU scaling in your graphics software, try a different ratio, or use an unmirrored display.",
+            Ok(FULLSCREEN) => "Rivals didn’t switch to Borderless, and it can’t stretch without it. Set Display Mode to Borderless in the game, then launch again.",
             Ok(BORDERLESS) => "Rivals didn’t fill the game monitor. Set the game to Borderless and launch again.",
             Ok(SIGNAL_CHANGED) => "The display driver changed scaling, timing, or color settings. Turn on GPU scaling in your graphics software or try a different resolution.",
             _ => "Windows couldn’t verify the game display. Check your display settings before retrying.",
@@ -731,6 +785,7 @@ fn outcome(result: Result<i32, ()>) -> String {
     match result {
         Ok(0) => "no problem: kept until the game closed, or canceled".into(),
         Ok(UNSUPPORTED) => "the monitor or driver refusing the size".into(),
+        Ok(FULLSCREEN) => "Rivals not in Borderless".into(),
         Ok(BORDERLESS) => "the game window not filling the monitor".into(),
         Ok(SIGNAL_CHANGED) => "the driver changing scaling, timing, or color".into(),
         Ok(DECLINED) => "the Keep question answered No or not answered in time".into(),
@@ -746,6 +801,7 @@ fn watch(id: u64, [w, h]: Size, pid: u32) -> Result<i32, ()> {
             return Ok(0);
         }
         if monitor(pid).is_some() {
+            if !game_borderless() { return Ok(FULLSCREEN); }
             *BEFORE_STRETCH.lock().unwrap_or_else(|e| e.into_inner()) = Config::read();
             let mut child = crate::hidden_command(std::env::current_exe().map_err(|_| ())?)
                 .arg(GUARD)
@@ -807,13 +863,35 @@ mod tests {
     }
 
     #[test]
-    fn only_a_saved_exclusive_fullscreen_mode_rules_stretch_out() {
-        let saved = |mode: &str| format!("[/Script/Marvel.MarvelGameUserSettings]\r\nResolutionSizeX=1920\r\nFullscreenMode={mode}\r\nLastConfirmedFullscreenMode=0\r\n");
-        assert!(exclusive_fullscreen(&saved("0")));
-        assert!(!exclusive_fullscreen(&saved("1")));
-        assert!(!exclusive_fullscreen(&saved("2")));
-        assert!(!exclusive_fullscreen("LastConfirmedFullscreenMode=0\nPreferredFullscreenMode=0"));
-        assert!(!exclusive_fullscreen(""));
+    fn a_stretched_launch_borrows_borderless_and_gives_the_players_mode_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("GameUserSettings.ini");
+        let kept = dir.path().join("GameUserSettings.ini.before-stretch");
+        let saved = |a: u8, b: u8| format!("[/Script/Marvel.MarvelGameUserSettings]\r\nResolutionSizeX=1920\r\nFullscreenMode={a}\r\nLastConfirmedFullscreenMode={b}\r\nPreferredFullscreenMode={a}\r\nbUseVSync=False\r\n");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        for (a, b) in [(0, 0), (2, 0)] {
+            std::fs::write(&file, saved(a, b)).unwrap();
+            switch_mode(&file, false).unwrap();
+            assert_eq!(read(), saved(a, b), "a launch without stretch never touches the mode");
+            switch_mode(&file, true).unwrap();
+            switch_mode(&file, true).unwrap();
+            assert_eq!(read(), saved(1, 1));
+            switch_mode(&file, false).unwrap();
+            assert_eq!(read(), saved(a, b));
+            assert!(!kept.exists());
+        }
+        // already Borderless: nothing to give back
+        std::fs::write(&file, saved(1, 1)).unwrap();
+        switch_mode(&file, true).unwrap();
+        assert!(!kept.exists());
+        // the player picked another mode in the game after the switch
+        std::fs::write(&file, saved(0, 0)).unwrap();
+        switch_mode(&file, true).unwrap();
+        std::fs::write(&file, saved(2, 2)).unwrap();
+        switch_mode(&file, false).unwrap();
+        assert_eq!(read(), saved(2, 2));
+        assert!(!kept.exists());
+        assert!(borderless(""), "settings without a mode never block a stretch");
     }
 
     #[test]
@@ -858,6 +936,7 @@ mod tests {
         let mut changed = next.resized(1, [2560, 1440], DISPLAYCONFIG_SCALING_IDENTITY).unwrap();
         changed.modes[1].Anonymous.sourceMode.position.x = 2560;
         let mut session = Session {
+            scaling: DISPLAYCONFIG_SCALING_STRETCHED,
             before: c.layout(),
             during: next.layout(),
             target: c.paths[1].targetInfo,
@@ -873,6 +952,14 @@ mod tests {
         assert_eq!(session.owns(&changed), Some(true));
         changed.paths[0].targetInfo.scaling = DISPLAYCONFIG_SCALING_CENTERED;
         assert_eq!(session.owns(&changed), Some(false));
+        // a driver that stretches but reports identity: accepted, and still ours to restore
+        assert!(may_fill(DISPLAYCONFIG_SCALING_IDENTITY) && may_fill(DISPLAYCONFIG_SCALING_STRETCHED));
+        assert!(!may_fill(DISPLAYCONFIG_SCALING_CENTERED) && !may_fill(DISPLAYCONFIG_SCALING_ASPECTRATIOCENTEREDMAX));
+        changed.paths[0].targetInfo.scaling = DISPLAYCONFIG_SCALING_IDENTITY;
+        assert_eq!(session.owns(&changed), Some(false));
+        session.scaling = DISPLAYCONFIG_SCALING_IDENTITY;
+        assert_eq!(session.owns(&changed), Some(true));
+        session.scaling = DISPLAYCONFIG_SCALING_STRETCHED;
         let same = |_: DISPLAYCONFIG_PATH_TARGET_INFO| Some(Signal { hdr: 0, depth: 8, rate: (144, 1) });
         assert!(session.settled(&c, true, same));
         assert!(!session.settled(&next, true, same), "still stretched");
@@ -931,6 +1018,7 @@ mod tests {
             assert_eq!(next.layout()[&(0, 0, 1)], expected);
             assert_eq!(next.size(1), config.size(1));
             let session = Session {
+                scaling: DISPLAYCONFIG_SCALING_STRETCHED,
                 before: config.layout(), during: next.layout(), target: config.paths[0].targetInfo,
                 timing: unsafe { zeroed() }, original: [1920, 1080], request: [1440, 900],
                 signal: Signal { hdr: 0, depth: 8, rate: (144, 1) },
@@ -962,6 +1050,7 @@ mod tests {
         solo.paths.truncate(1);
         solo.modes.truncate(1);
         let mut session = Session {
+            scaling: DISPLAYCONFIG_SCALING_STRETCHED,
             before: solo.layout(), during: solo.stretch(0, [1440, 900]).unwrap().layout(),
             target: solo.paths[0].targetInfo, timing: unsafe { zeroed() },
             original: [1920, 1080], request: [1440, 900],

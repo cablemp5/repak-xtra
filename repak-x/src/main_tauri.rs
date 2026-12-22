@@ -6265,6 +6265,8 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
     let _ = stretch;
     #[cfg(windows)]
     let stretch = xtra_stretch::prepare(stretch);
+    #[cfg(windows)]
+    xtra_stretch::set_game_mode(stretch.is_some());
 
     // Get game path (this is the ~mods folder inside Paks)
     let (mods_path, launcher_type) = {
@@ -9914,7 +9916,6 @@ fn main() {
             launch_game,
             #[cfg(windows)]
             xtra_stretch::stretch_modes,
-            xtra_stretch::stretch_fullscreen,
             #[cfg(windows)]
             xtra_stretch::cancel_stretch,
             skip_launcher_patch,

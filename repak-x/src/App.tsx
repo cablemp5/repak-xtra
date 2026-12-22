@@ -635,7 +635,7 @@ function App() {
   useSoundBankToast(mods, gamePath, alert) // repakxtra: a sound mod came on whose bank another one uses
   useEffect(() => {
     if (!supportsStretch()) return
-    const off = listen<string>('stretch-unavailable', ({ payload }) => alert.warning('Stretched resolution didn’t start', stretchHudOn() ? `${payload} Menus stay narrower while Larger HUD is on.` : payload, { duration: 90000 }))
+    const off = listen<string>('stretch-unavailable', ({ payload }) => alert.warning('Stretched resolution didn’t start', stretchHudOn() ? `${payload} Menus stay narrower while Larger HUD is on.` : payload, { duration: 0 }))
     const declined = listen('stretch-declined', () => {
       if (stretchHudOn()) alert.info('Menus stay narrower', 'Larger HUD is made for stretch. Restart Rivals to stretch, or close it and turn Larger HUD off in Settings.')
     })

@@ -56,17 +56,12 @@ export default function StretchSetting({ alert }: { alert: ReturnType<typeof use
   const modes = displays && choices(displays)
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
-  const [fullscreen, setFullscreen] = useState(false)
   useEffect(() => {
     let live = true
     invoke<Size[][]>('stretch_modes').then(values => { if (live) setDisplays(values ?? []) })
       .catch(() => { if (live) { setDisplays([]); setError('Windows couldn’t check your displays.') } })
     void loadBuiltins()
-    // the mode is changed inside the game, so coming back from it checks again
-    const check = () => { invoke<boolean>('stretch_fullscreen').then(on => { if (live) setFullscreen(on === true) }).catch(() => { /* unknown never warns */ }) }
-    check()
-    window.addEventListener('focus', check)
-    return () => { live = false; window.removeEventListener('focus', check) }
+    return () => { live = false }
   }, [])
 
   function setHud(on: boolean) {
@@ -109,7 +104,7 @@ export default function StretchSetting({ alert }: { alert: ReturnType<typeof use
   return <div className="setting-section">
     <h3>Stretched resolution{' '}<span className="exp-tag"><TriangleAlert size={12} aria-hidden="true" />Experimental</span></h3>
     <div className="setting-group">
-      <p className="setting-hint">Set Rivals to Borderless. Your desktop stretches too while you play.</p>
+      <p className="setting-hint">Launching from here switches Rivals to Borderless. Your desktop stretches too while you play.</p>
       <div className="segmented-control" role="group" aria-label="Stretched resolution on launch" style={{ maxWidth: '520px' }}>
         {['Off', '16:10', '4:3'].map(label => {
           const first = modes?.find(size => family(size) === label)
@@ -119,7 +114,6 @@ export default function StretchSetting({ alert }: { alert: ReturnType<typeof use
         })}
       </div>
       <p className="setting-hint" role="status" hidden={!note}>{note}</p>
-      {choice && fullscreen && <p className="setting-warn" role="status"><TriangleAlert size={14} aria-hidden="true" />Rivals is set to Fullscreen, which can’t stretch. Switch it to Borderless in the game’s display settings.</p>}
       {choice && <div className={`ia sr-adv${open ? ' is-open' : ''}`}>
         <button type="button" className="ia-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
           <ChevronRight size={14} className="ia-caret" aria-hidden="true" />
