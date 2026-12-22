@@ -38,9 +38,10 @@ export function SnapshotCard({ alert }: { alert: Alert }) {
     : `the ${drops.length} oldest, from ${when(drops[drops.length - 1].created)} to ${when(drops[0].created)}`
   const make = () => run('make', async () => {
     const s = await invoke<Snapshot>('snapshot_create')
-    finish('make')
     // repakxtra: "Removed" only for the old ones really gone (the backend's prune can fail on a file in use)
-    const after = drops.length ? await invoke<Snapshot[]>('snapshot_list').catch(() => null) : []
+    const after = await invoke<Snapshot[]>('snapshot_list').catch(() => null)
+    if (after) setList(after)
+    finish('make')
     const kept = after ? drops.filter(d => after.some(x => x.id === d.id)).length : 0
     const pruned = !drops.length ? '' : !after ? ' Could not check that the older ones were removed.' : kept ? ` Could not remove ${plural(kept, 'older backup')}. Delete ${kept === 1 ? 'it' : 'them'} below.` : ` Removed ${dropText}.`
     alert[kept || (drops.length && !after) ? 'warning' : 'success']('Backup saved', `${plural(s.files, 'file')}, ${size(s.bytes)}.${pruned} You can verify game files in Steam now.`)
@@ -77,7 +78,7 @@ export function SnapshotCard({ alert }: { alert: Alert }) {
       <SetupRow name="Backups" warn={Boolean(failed)} note={failed}
         line={failed ? 'Could not read your backups.' : drops.length ? `You have ${list!.length} backups, and 3 are kept. A new one replaces ${dropText}.`
           : 'Saves your mods and the bypass files. Restore puts back what goes missing.'}
-        right={failed ? <button type="button" className={setupBtn()} onClick={refresh}><RotateCw size={14} aria-hidden="true" />Try again</button> : <>
+        right={failed ? <button type="button" className={setupBtn()} disabled={locked} onClick={refresh}><RotateCw size={14} aria-hidden="true" />Try again</button> : <>
           <button type="button" className={setupBtn()} disabled={locked || !list} onClick={importZip} title="Reads a .zip of a backup or of mod files">
             <Import size={14} aria-hidden="true" />{busy === 'import' ? 'Importing…' : 'Import'}</button>
           {/* only once the list is read: the line about the oldest one has to be right before a new one can drop it */}

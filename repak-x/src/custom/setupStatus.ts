@@ -15,10 +15,12 @@ export function setupStatus({ bypass, loader, loaderName, failed = false, empty 
   if (bypass === 'partial' || bypass === 'other') return no('Your mods may not load. Repair Signature bypass.')
   if (failed) return no('Could not check whether your mods will load.')
   if (!bypass || !loader) return { ok: null, text: 'Checking…' }
-  if (loader.other_loader) return no(`Your mods may load twice. ${loader.other_loader} is on too.`)
-  if (!loader.installed) return no(`Some mods will not load yet. Install ${loaderName}.`)
-  if (loader.disabled) return no(`Some mods will not load. ${loaderName} is off.`)
+  const own = Boolean(loader.installed) && !loader.disabled
+  if (loader.other_loader && own) return no(`Your mods may load twice. ${loader.other_loader} is on too.`)
+  if (!loader.other_loader && !loader.installed) return no(`Some mods will not load yet. Install ${loaderName}.`)
+  if (!loader.other_loader && loader.disabled) return no(`Some mods will not load. ${loaderName} is off.`)
   if (empty) return no(`No mods in ${empty.here} yet. Yours are in ${empty.home}.`)
+  if (loader.other_loader) return { ok: null, text: `${loader.other_loader} is on instead of ${loaderName}.` }
   if (loader.up_to_date === false) return no(`Your mods will load. ${loaderName} has an update.`)
   return { ok: true, text: 'Your mods will load' }
 }
@@ -31,5 +33,7 @@ if (import.meta.env?.DEV) {
   console.assert(say({ bypass: 'missing', loader: null }).ok === false && say({ bypass: null }).ok === null && say({ loader: null }).ok === null, 'a known problem never waits for the loader, and nothing reads as fine before both are read')
   console.assert(say({ bypass: null, failed: true }).ok === false, 'a failed read is not Checking for ever')
   console.assert(say({ loader: { ...loader, installed: null } }).ok === false && say({ loader: { ...loader, disabled: true } }).ok === false && say({ loader: { ...loader, up_to_date: false } }).ok === false, 'missing, off, or old loader')
+  const other = { ...loader, other_loader: 'Another mod loader' }
+  console.assert(/twice/.test(say({ loader: other }).text) && [{ ...other, installed: null }, { ...other, disabled: true }].every(l => say({ loader: l }).ok === null && !/twice|Install/.test(say({ loader: l }).text)), 'twice only when both loaders are on')
   console.assert(say({ empty: { here: 'Epic Games', home: 'Steam' } }).text === 'No mods in Epic Games yet. Yours are in Steam.', 'the other install has the mods')
 }

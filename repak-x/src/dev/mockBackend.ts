@@ -46,7 +46,7 @@ const baseName = (p: string) => (p.split(/[\\/]/).pop() || p).replace(/(_\d+_P)?
 const unset = fresh || localStorage.getItem('mock.unset') === '1'
 let mockBypass = unset ? 'missing' : localStorage.getItem('mock.oldBypass') === '1' ? 'outdated' : localStorage.getItem('mock.bypassBlocked') === '1' ? 'partial' : 'installed'   // a fresh PC has neither, 'mock.oldBypass' = '1': the older release
 let mockSnapshots: any[] = []
-let mockGalacta: any = { installed: unset ? null : 'C:/Game/~mods', disabled: false, up_to_date: false }
+let mockGalacta: any = { installed: unset ? null : 'C:/Game/~mods', disabled: false, up_to_date: false, other_loader: localStorage.getItem('mock.otherLoader') ? 'Another mod loader' : null }
 const galactaRelease = { latest: 'v1.4.1', published: '2026-10-14T14:29:44Z', url: 'https://github.com/0xSaturno/ProjectGalacta/releases/tag/v1.4.1',
   notes: "## What's new:\n\n### Mod Loader:\n- Mods that add custom VFX to abilities are no longer blocked." }
 const setupBypass = () => ({ state: mockBypass, license: 'MIT License\n\nCopyright (c) 2023 ThirteenAG',

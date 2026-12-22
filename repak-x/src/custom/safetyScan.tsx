@@ -141,7 +141,7 @@ export function SafetyCard({ alert }: { alert: Alert }) {
           {on.length > 0 && <button type="button" className={setupBtn()} disabled={Boolean(busy || asking)} onClick={() => void turnOff(on, 'mods')}
             title="Switches them off like the Library does. The toast's Undo turns them back on">
             <PowerOff size={14} aria-hidden="true" />{busy === 'mods' ? 'Turning off…' : on.length === 1 ? 'Turn it off' : `Turn off all ${on.length}`}</button>}
-          {retry && <button type="button" className={setupBtn()} onClick={() => { void load(); recheckRisks() }}><RotateCw size={14} aria-hidden="true" />Try again</button>}
+          {retry && <button type="button" className={setupBtn()} disabled={Boolean(busy || asking)} onClick={() => { void load(); recheckRisks() }}><RotateCw size={14} aria-hidden="true" />Try again</button>}
           {banned && <span className="su-chip is-danger">Remove flagged files</span>}
           {!problems.length && !checking && !n && <SetupOk>Nothing flagged</SetupOk>}
         </>}
