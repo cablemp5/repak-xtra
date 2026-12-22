@@ -1,0 +1,6 @@
+- Added a line at the top of Mod setup that says whether your mods will load and what to fix when they will not
+- Added a one-click choice of game install in Mod setup when you have Marvel Rivals more than once
+- Changed Mod setup to one short row per part, with its switch or button beside it and the details folded under its name
+- Changed every warning in Mod setup to say what is wrong next to the button that fixes it
+- Moved Guided setup to First-time setup under Advanced
+- Removed the Project Galacta folder choice, so new installs go in the mods folder and updates stay where it already is

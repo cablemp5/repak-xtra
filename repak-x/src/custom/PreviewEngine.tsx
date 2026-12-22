@@ -73,10 +73,10 @@ export function RendererOptions({ blender, checking, ready, choose, onThree }: {
   blender: boolean; checking: boolean; ready: boolean; choose: () => void; onThree?: () => void
 }) {
   return (
-    <div className="segmented-control" role="group" aria-label="Preview renderer" style={{ maxWidth: '520px' }}>
+    <div className="segmented-control" role="group" aria-label="Preview renderer">
       <button type="button" className={`segment-btn${!blender ? ' active' : ''}`} aria-pressed={!blender}
         disabled={checking} onClick={() => { onThree?.(); select(false) }}>
-        <ThreeLogo /> Three.js
+        <ThreeLogo /> Three.js (recommended)
       </button>
       <button type="button" className={`segment-btn${blender ? ' active' : ''}`} aria-pressed={blender}
         disabled={checking} onClick={blender && ready ? undefined : choose}>

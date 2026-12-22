@@ -154,8 +154,9 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       // the second Why pass and Check Conflicts' hidden mods: set mock.whyOverrides / mock.hidden in localStorage to show them
       case 'xtra_why_overrides': return wait(1.2).then(() => JSON.parse(localStorage.getItem('mock.whyOverrides') || '[]'))
       case 'xtra_load_order': return wait(0.6).then(() => { const get = (k: string, d: string) => JSON.parse(localStorage.getItem(k) || d); return { hidden: get('mock.hidden', '[]'), tied: get('mock.tied', '[]'), unsure: get('mock.unsure', '[]'), unread: get('mock.unread', '[]') } })
-      case 'xtra_safety_plugins': return [{ name: 'dsound.dll', place: '', kind: 'bundled' }, { name: 'MarvelRivalsUTOCSignatureBypass.asi', place: 'plugins', kind: 'bundled' }]
-      case 'xtra_safety_mods': return { risks: [], unread: [] } // the mock's file lists are guessed: no risk badges
+      // 'mock.safety' = {"risks": Risk[], "unread": string[], "plugins": Plugin[]} shows Setup's Ban risk findings
+      case 'xtra_safety_plugins': return [...(JSON.parse(localStorage.getItem('mock.safety') || '{}').plugins ?? []), { name: 'dsound.dll', place: '', kind: 'bundled' }, { name: 'MarvelRivalsUTOCSignatureBypass.asi', place: 'plugins', kind: 'bundled' }]
+      case 'xtra_safety_mods': return { risks: [], unread: [], ...JSON.parse(localStorage.getItem('mock.safety') || '{}') } // the mock's file lists are guessed: no risk badges
       case 'snapshot_estimate': return [data.mods.length * 3, data.mods.length * 3 * 4e7]
       case 'snapshot_create': return wait(1).then(() => { const s = { id: String(Math.floor(Date.now() / 1000)), created: Math.floor(Date.now() / 1000), files: data.mods.length * 3, bytes: data.mods.length * 3 * 4e7 }; mockSnapshots = [s, ...mockSnapshots].slice(0, 3); return s })
       case 'snapshot_import': return wait(0.8).then(() => { const s = { id: String(Math.floor(Date.now() / 1000)), created: Math.floor(Date.now() / 1000), files: 9, bytes: 3.6e8 }; mockSnapshots = [s, ...mockSnapshots]; return s })
