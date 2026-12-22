@@ -1,5 +1,5 @@
 - Marked stretched resolution as experimental
-- Added an option under Stretched resolution that removes the black bars at 4:3 and fits the HUD and menus to the narrower screen
+- Added a Black bars menu to stretched resolution at 4:3, which takes them off and makes the HUD bigger or keeps them with the normal HUD
 - Fixed stretched resolution giving up on restoring the desktop when a display connects or disconnects, and it now falls back to the settings Windows saved
 - Replaced the filled triangles on sections that open with the same line arrow used elsewhere
 - Added a note beside Launch while the stretched resolution HUD is rebuilt after a game update, with Try again if it fails

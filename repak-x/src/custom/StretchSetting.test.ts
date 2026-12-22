@@ -1,9 +1,9 @@
-import { choices, hudFollows, partialSupport, stretchChoice, stretchKey } from './StretchSetting'
+import { choices, needsHud, partialSupport, stretchChoice, stretchKey } from './StretchSetting'
 
 if (import.meta.env.DEV) {
   const store = (value: string | null) => ({ getItem: (key: string) => key === stretchKey() ? value : null })
-  console.assert(hudFollows(false, true, false) === true && hudFollows(true, false, false) === false, 'the HUD part follows stretch')
-  console.assert(hudFollows(false, true, true) === null && hudFollows(true, true, false) === null, 'a declined HUD stays off, a ratio change leaves it alone')
+  console.assert(needsHud([4, 3], false) && needsHud([1440, 1080], false), '4:3 takes the black bars off unless the user keeps them')
+  console.assert(!needsHud([4, 3], true) && !needsHud([16, 10], false) && !needsHud([1728, 1080], false) && !needsHud(null, false), 'kept bars, 16:10, and Off leave the HUD alone')
   console.assert(stretchChoice(store(null)) === null, 'standalone stretch needs a local opt-in')
   console.assert(stretchChoice({ getItem: () => { throw new Error('storage denied') } }) === null, 'launch normally if storage is unavailable')
   console.assert(stretchChoice(store('1728x1080'))?.join('x') === '1728x1080', 'wide launch for the game monitor')

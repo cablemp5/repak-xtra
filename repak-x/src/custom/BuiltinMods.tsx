@@ -9,7 +9,7 @@ import { savedItem } from './storageCarryOver'
 import { setView } from './loadoutStore'
 import { ClapperboardIcon, type BuiltinIconComponent } from './PixelIcon'
 import { cue } from './sounds'
-import { stretchChoice } from './StretchSetting'
+import { stretchHudWanted } from './StretchSetting'
 
 export type Builtin = { id: string; on: boolean; current: boolean; active: boolean; builtAt?: number; summary?: string; error?: string; path: string; size: number
   ready?: boolean; gameChanged?: boolean; buildSeconds?: number | null
@@ -69,16 +69,17 @@ export function revealBuiltin(id: string) {
 }
 const load = () => invoke<Builtin[]>('xtra_builtins_list').then(v => { list = v.filter(b => Boolean(ABOUT[b.id])); emit() }).catch(e => console.warn('[builtins]', e))
 
-/** Stretch can be turned off while Rivals holds the HUD's files: the next check takes them out. */
-async function dropLeftHud() {
-  if (!snap.hud?.on || busy.size || stretchChoice()) return
-  await invoke('xtra_builtins_set', { id: STRETCH_HUD, on: false }).then(() => load(), () => { /* Rivals is still open */ })
+/** Puts the stretched resolution HUD in step with its settings when a switch could not (Rivals or Repak X held its files). */
+async function settleHud() {
+  const due = () => snap.hud && !busy.size && snap.hud.on !== stretchHudWanted()
+  if (!due() || await invoke<boolean>('check_game_running').catch(() => false) || !due()) return
+  await change(STRETCH_HUD, { on: stretchHudWanted() })
 }
 
 /** rebuilds the on-but-stale ones after a game update, skipped while the game runs since its files are locked */
 export async function refreshBuiltins() {
   await load()
-  await dropLeftHud()
+  await settleHud()
   const stale = list.filter(b => b.on && !b.current && !b.gaveUp).map(b => b.id)
   if (!stale.length || busy.size || await invoke<boolean>('check_game_running').catch(() => false)) return
   busy = new Set(stale); building = new Set(stale); emit()
@@ -98,7 +99,7 @@ export function watchBuiltins() {
 /** Turning it on builds only when no build for this game is kept: otherwise the switch just moves files. Pure. */
 export const buildsOnSwitch = (b: Pick<Builtin, 'ready' | 'current'> | undefined, on?: boolean) => on === true && !b?.ready && !b?.current
 
-async function change(id: string, args: { on?: boolean }, alert: LoadoutProps['alert']) {
+async function change(id: string, args: { on?: boolean }, alert?: LoadoutProps['alert']) {
   if (args.on !== undefined) wanted.set(id, args.on)
   busy = new Set(busy).add(id)
   if (buildsOnSwitch(list.find(b => b.id === id), args.on)) building = new Set(building).add(id)
@@ -112,7 +113,7 @@ async function change(id: string, args: { on?: boolean }, alert: LoadoutProps['a
     if (after?.current && after.on && after.builtAt !== before) cue('success')
   } catch (e) {
     await load() // a build error is saved on the built-in and shown on its row, anything else (Repak X open) is a toast
-    if (list.find(b => b.id === id)?.error !== String(e)) alert.error(`${name} not changed`, String(e))
+    if (list.find(b => b.id === id)?.error !== String(e)) alert?.error(`${name} not changed`, String(e))
   }
   wanted.delete(id)
   busy = new Set([...busy].filter(x => x !== id)); building = new Set([...building].filter(x => x !== id)); emit()

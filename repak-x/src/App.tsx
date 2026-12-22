@@ -4073,6 +4073,7 @@ function App() {
           isCheckingUpdates={isCheckingUpdates}
           onGuides={handleGuides}
           onOpenShortcuts={() => setPanel('shortcuts', true)}
+          gameRunning={gameRunning}
         /></Suspense>
       )}
 

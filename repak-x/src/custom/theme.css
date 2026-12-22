@@ -2304,10 +2304,12 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .ia-caret { flex: none; transition: transform 150ms ease; }
 .ia.is-open .ia-caret { transform: rotate(90deg); }
 .ia-on { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
+.sr-bars { max-width: 520px; }
+.sr-bars[data-open="false"] { margin-top: -8px; }   /* closed: no gap where the row was */
 .sr-adv { max-width: 520px; padding: 0 !important; border: none !important; }
 .sr-adv .t-acc-panel-inner > :first-child { margin-top: 12px; }
-.sr-adv .t-acc-panel-inner:has(.custom-dropdown-menu) { overflow: visible; position: relative; z-index: 1; }   /* the open list reaches past the fold */
-.sr-size { display: flex; align-items: center; gap: 12px; margin: 4px 0 12px; font-size: var(--fs-body); }
+:is(.sr-bars, .sr-adv) .t-acc-panel-inner:has(.custom-dropdown-menu) { overflow: visible; position: relative; z-index: 1; }   /* the open list reaches past the fold */
+.sr-row { display: flex; align-items: center; gap: 12px; margin: 4px 0; font-size: var(--fs-body); }
 /* every native fold shows the app's line chevron, never the browser's filled triangle */
 summary { list-style: none; }
 summary::-webkit-details-marker { display: none; }
