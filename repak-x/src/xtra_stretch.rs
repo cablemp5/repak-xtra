@@ -25,6 +25,7 @@ const GUARD: &str = "--repakxtra-display-guard";
 static LAUNCH: AtomicU64 = AtomicU64::new(0);
 static DISPLAY: Mutex<()> = Mutex::new(());
 static BEFORE_STRETCH: Mutex<Option<Config>> = Mutex::new(None);
+const WINDOWS_SCALES: QUERY_DISPLAY_CONFIG_FLAGS = QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE;
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 // The source is the desktop surface. Leave the target signal and its exact timings alone.
@@ -219,6 +220,37 @@ impl Config {
             shift(y, s.position.y, s.height, size[1]),
         ]);
         next.connected().then_some(next)
+    }
+
+    /// Where a "virtual mode aware" read keeps the desktop image and the panel of one display. None when Windows can't scale for it.
+    fn picture(&self, target: &DISPLAYCONFIG_PATH_TARGET_INFO) -> Option<(usize, DISPLAYCONFIG_2DREGION, DISPLAYCONFIG_SCALING)> {
+        let path = self.paths.iter().find(|p| p.targetInfo.id == target.id && same_id(p.targetInfo.adapterId, target.adapterId))?;
+        if path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE == 0 { return None; }
+        // Two 16-bit mode indexes: the desktop image, then the target.
+        let packed = unsafe { path.targetInfo.Anonymous.Anonymous._bitfield };
+        let (image, panel) = ((packed & 0xffff) as usize, (packed >> 16) as usize);
+        let kind = |i: usize, kind| self.modes.get(i).filter(|m| m.infoType == kind);
+        kind(image, DISPLAYCONFIG_MODE_INFO_TYPE_DESKTOP_IMAGE)?;
+        let panel = kind(panel, DISPLAYCONFIG_MODE_INFO_TYPE_TARGET)?;
+        Some((image, unsafe { panel.Anonymous.targetMode.targetVideoSignalInfo.activeSize }, path.targetInfo.scaling))
+    }
+
+    /// Shrinks only the desktop inside a picture that already covers the panel, so bars set in the graphics software play no part.
+    fn drawn_by_windows(&self, mut live: Self, target: &DISPLAYCONFIG_PATH_TARGET_INFO, [w, h]: Size) -> Option<Self> {
+        let (image, panel, scaling) = live.picture(target)?;
+        let info = unsafe { &mut live.modes[image].Anonymous.desktopImageInfo };
+        if !image_fills(info, panel, scaling) { return None; }
+        (info.DesktopImageClip.right, info.DesktopImageClip.bottom) = (w.try_into().ok()?, h.try_into().ok()?);
+        for mode in live.modes.iter_mut().filter(|m| m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE) {
+            let key = source_key(mode);
+            mode.Anonymous = self.modes.iter().find(|m| m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE && source_key(m) == key)?.Anonymous;
+        }
+        Some(live)
+    }
+
+    fn apply(&self, target: &DISPLAYCONFIG_PATH_TARGET_INFO, size: Size) -> bool {
+        Self::query(WINDOWS_SCALES).and_then(|live| self.drawn_by_windows(live, target, size))
+            .is_some_and(|c| c.submit(SDC_APPLY | SDC_VIRTUAL_MODE_AWARE)) || self.submit(SDC_APPLY)
     }
 
     fn find(&self, device: &Device) -> Option<usize> {
@@ -473,15 +505,31 @@ fn image_fills(image: &DISPLAYCONFIG_DESKTOP_IMAGE_INFO, panel: DISPLAYCONFIG_2D
         && (scaling == DISPLAYCONFIG_SCALING_STRETCHED || size == panel || size == (panel.1, panel.0))
 }
 
-/// Where Windows says the desktop lands on this panel. False when it cannot say.
-fn fills_panel(target: &DISPLAYCONFIG_PATH_TARGET_INFO) -> bool {
-    let Some(config) = Config::query(QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE) else { return false };
-    let Some(live) = config.paths.iter().map(|p| p.targetInfo).find(|t| t.id == target.id && same_id(t.adapterId, target.adapterId)) else { return false };
-    // Two 16-bit mode indexes: the desktop image, then the target.
-    let packed = unsafe { live.Anonymous.Anonymous._bitfield };
-    let mode = |index: u32, kind| config.modes.get(index as usize).filter(|m| m.infoType == kind);
-    let (Some(image), Some(panel)) = (mode(packed & 0xffff, DISPLAYCONFIG_MODE_INFO_TYPE_DESKTOP_IMAGE), mode(packed >> 16, DISPLAYCONFIG_MODE_INFO_TYPE_TARGET)) else { return false };
-    unsafe { image_fills(&image.Anonymous.desktopImageInfo, panel.Anonymous.targetMode.targetVideoSignalInfo.activeSize, live.scaling) }
+/// Where the desktop lands on this panel. A display Windows can't scale for has only its driver's word.
+fn fills_panel(config: &Config, target: &DISPLAYCONFIG_PATH_TARGET_INFO) -> bool {
+    match config.picture(target) {
+        Some((image, panel, scaling)) => image_fills(unsafe { &config.modes[image].Anonymous.desktopImageInfo }, panel, scaling),
+        None => config.paths.iter().any(|p| p.targetInfo.id == target.id && same_id(p.targetInfo.adapterId, target.adapterId)
+            && p.targetInfo.scaling == DISPLAYCONFIG_SCALING_STRETCHED),
+    }
+}
+
+/// Names the card and who scales, so a log from hardware nobody here owns still says what happened.
+fn describe(device: &Device) -> Option<String> {
+    let config = Config::query(WINDOWS_SCALES)?;
+    let target = config.paths[config.find(device)?].targetInfo;
+    let mut name: DISPLAYCONFIG_ADAPTER_NAME = unsafe { zeroed() };
+    name.header = DISPLAYCONFIG_DEVICE_INFO_HEADER {
+        r#type: DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME,
+        size: size_of::<DISPLAYCONFIG_ADAPTER_NAME>().try_into().ok()?,
+        adapterId: target.adapterId,
+        id: 0,
+    };
+    unsafe { DisplayConfigGetDeviceInfo(&mut name.header) };
+    let path = String::from_utf16_lossy(&name.adapterDevicePath);
+    let card = path.trim_start_matches(['\\', '?']).split('&').take(2).collect::<Vec<_>>().join(" ");
+    Some(format!("on {card}, scaled by {}, driver scaling {}, fills the screen: {}",
+        if config.picture(&target).is_some() { "Windows" } else { "the driver" }, target.scaling, fills_panel(&config, &target)))
 }
 
 struct Session {
@@ -637,6 +685,7 @@ const BORDERLESS: i32 = 4;
 const SIGNAL_CHANGED: i32 = 5;
 const DECLINED: i32 = 6;
 const FULLSCREEN: i32 = 7;
+const BARS: i32 = 8;
 
 fn guard(request: Size, pid: u32) -> Option<i32> {
     crate::xtra_capture::per_monitor_dpi();
@@ -665,7 +714,7 @@ fn guard(request: Size, pid: u32) -> Option<i32> {
     if rx.try_recv().is_ok() || monitor(pid) != Some(device) {
         return None;
     }
-    if !selected.submit(SDC_APPLY) {
+    if !selected.apply(&target, request) {
         return Some(UNSUPPORTED);
     }
     let mut restore = Restore {
@@ -685,10 +734,11 @@ fn guard(request: Size, pid: u32) -> Option<i32> {
     let live = Config::read()?;
     let scaling = live.paths[restore.session.index(&live)?].targetInfo.scaling;
     restore.session.scaling = scaling;
-    if !may_fill(scaling) || !restore
-        .session
-        .matches(request, scaling, true, &restore.session.during)?
-    {
+    let mut confirmed = Config::query(WINDOWS_SCALES).is_some_and(|c| fills_panel(&c, &target));
+    if !confirmed && !may_fill(scaling) {
+        return Some(BARS);
+    }
+    if !restore.session.matches(request, scaling, true, &restore.session.during)? {
         return Some(SIGNAL_CHANGED);
     }
     restore.verified = true;
@@ -700,7 +750,6 @@ fn guard(request: Size, pid: u32) -> Option<i32> {
     }
     let start = Instant::now();
     // The signal is unchanged by now, so a picture that fills the panel leaves nothing to ask.
-    let mut confirmed = fills_panel(&target);
     if !confirmed {
         thread::spawn(move || {
             let _ = tx.send(ask(request));
@@ -798,6 +847,7 @@ pub fn launch(app: tauri::AppHandle, (id, request): (u64, Size), pid: Option<u32
             Ok(FULLSCREEN) => "Rivals didn’t switch to Borderless, and it can’t stretch without it. Set Display Mode to Borderless in the game, then launch again.",
             Ok(BORDERLESS) => "Rivals didn’t fill the game monitor. Set the game to Borderless and launch again.",
             Ok(SIGNAL_CHANGED) => "The display driver changed scaling, timing, or color settings. Turn on GPU scaling in your graphics software or try a different resolution.",
+            Ok(BARS) => "Your graphics software is set to keep black bars. Set its scaling to Full-screen or Full panel, then launch again. In NVIDIA Control Panel, that’s under Adjust desktop size and position.",
             _ => "Windows couldn’t verify the game display. Check your display settings before retrying.",
         };
         if LAUNCH.load(Ordering::Acquire) == id {
@@ -814,6 +864,7 @@ fn outcome(result: Result<i32, ()>) -> String {
         Ok(FULLSCREEN) => "Rivals not in Borderless".into(),
         Ok(BORDERLESS) => "the game window not filling the monitor".into(),
         Ok(SIGNAL_CHANGED) => "the driver changing scaling, timing, or color".into(),
+        Ok(BARS) => "the driver keeping black bars".into(),
         Ok(DECLINED) => "the Keep question answered No or not answered in time".into(),
         Ok(code) => format!("helper exit code {code}"),
         Err(()) => "a cancel, or the helper not running".into(),
@@ -826,7 +877,7 @@ fn watch(id: u64, [w, h]: Size, pid: u32) -> Result<i32, ()> {
         if crate::game_start_info().is_none_or(|p| p.1 != pid) {
             return Ok(0);
         }
-        if monitor(pid).is_some() {
+        if let Some(device) = monitor(pid) {
             if !game_borderless() { return Ok(FULLSCREEN); }
             *BEFORE_STRETCH.lock().unwrap_or_else(|e| e.into_inner()) = Config::read();
             let mut child = crate::hidden_command(std::env::current_exe().map_err(|_| ())?)
@@ -838,7 +889,12 @@ fn watch(id: u64, [w, h]: Size, pid: u32) -> Result<i32, ()> {
             for value in [w, h, pid] {
                 pipe.write_all(&value.to_le_bytes()).map_err(|_| ())?;
             }
+            let mut described = Some(Instant::now());
             while LAUNCH.load(Ordering::Acquire) == id {
+                if described.is_some_and(|since| since.elapsed() > Duration::from_secs(3)) {
+                    described = None;
+                    log::info!("[stretch] {}", describe(&device).unwrap_or_else(|| "the display could not be read".into()));
+                }
                 if let Some(status) = child.try_wait().map_err(|_| ())? {
                     return status.code().ok_or(());
                 }
@@ -935,6 +991,48 @@ mod tests {
         assert!(image_fills(&image([1600, 1200], [0, 0, 1600, 1200]), panel, driver), "scaled by the driver");
         assert!(!image_fills(&image([1600, 1200], [0, 0, 1600, 1200]), panel, own), "a smaller surface nobody scales");
         assert!(image_fills(&image([1200, 1920], [0, 0, 1200, 1920]), panel, own), "a rotated panel");
+    }
+
+    #[test]
+    fn windows_scales_where_it_can_so_the_drivers_own_setting_never_matters() {
+        const PANEL: [i32; 2] = [1920, 1080];
+        let full = windows_sys::Win32::Foundation::RECTL { left: 0, top: 0, right: PANEL[0], bottom: PANEL[1] };
+        let mut live = displays();
+        for (i, p) in live.paths.iter_mut().enumerate() {
+            p.flags = DISPLAYCONFIG_PATH_ACTIVE | DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE;
+            p.targetInfo.Anonymous.Anonymous._bitfield = (i as u32 * 2 + 2) | ((i as u32 * 2 + 3) << 16);
+            let (mut image, mut panel): (DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO) = unsafe { (zeroed(), zeroed()) };
+            image.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_DESKTOP_IMAGE;
+            image.Anonymous.desktopImageInfo = DISPLAYCONFIG_DESKTOP_IMAGE_INFO {
+                PathSourceSize: windows_sys::Win32::Foundation::POINTL { x: PANEL[0], y: PANEL[1] }, DesktopImageRegion: full, DesktopImageClip: full,
+            };
+            panel.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_TARGET;
+            panel.Anonymous.targetMode.targetVideoSignalInfo.activeSize = DISPLAYCONFIG_2DREGION { cx: 1920, cy: 1080 };
+            live.modes.extend([image, panel]);
+        }
+        let config = displays();
+        let target = config.paths[0].targetInfo;
+        let selected = config.stretch(0, [1440, 1080]).unwrap();
+        let drawn = selected.drawn_by_windows(live.clone(), &target, [1440, 1080]).unwrap();
+        let info = unsafe { drawn.modes[2].Anonymous.desktopImageInfo };
+        let edges = |r: windows_sys::Win32::Foundation::RECTL| [r.left, r.top, r.right, r.bottom];
+        assert_eq!(edges(info.DesktopImageRegion), [0, 0, 1920, 1080], "the picture still covers the panel");
+        assert_eq!(edges(info.DesktopImageClip), [0, 0, 1440, 1080], "from the smaller desktop");
+        assert_eq!(unsafe { drawn.modes[0].Anonymous.sourceMode.width }, 1440);
+        assert_eq!(drawn.layout(), selected.layout(), "the neighbor moves along");
+        assert_eq!(edges(unsafe { drawn.modes[4].Anonymous.desktopImageInfo.DesktopImageClip }), [0, 0, 1920, 1080], "the neighbor keeps its picture");
+        assert_eq!(drawn.paths[0].targetInfo.scaling, DISPLAYCONFIG_SCALING_IDENTITY, "nothing left for the driver to scale");
+        assert!(fills_panel(&drawn, &target));
+
+        // bars already on screen, or a display only its driver can scale: the driver is asked instead
+        let mut bars = live.clone();
+        bars.modes[2].Anonymous.desktopImageInfo.DesktopImageRegion.right = 1440;
+        assert!(selected.drawn_by_windows(bars, &target, [1440, 1080]).is_none());
+        live.paths[0].flags = DISPLAYCONFIG_PATH_ACTIVE;
+        assert!(selected.drawn_by_windows(live.clone(), &target, [1440, 1080]).is_none());
+        assert!(!fills_panel(&live, &target), "a driver that says nothing about stretching");
+        live.paths[0].targetInfo.scaling = DISPLAYCONFIG_SCALING_STRETCHED;
+        assert!(fills_panel(&live, &target));
     }
 
     #[test]

@@ -6,3 +6,4 @@
 - Changed Launch to switch Rivals to Borderless while stretched resolution is on, and to put the earlier display mode back once it is off
 - Fixed stretched resolution undoing itself moments after launch on AMD and Intel graphics
 - Changed stretched resolution to start without a Yes or No box once Windows confirms the picture fills the screen
+- Changed stretched resolution to have Windows stretch the picture where it can, so black bars set in NVIDIA, AMD, or Intel software no longer get in the way
