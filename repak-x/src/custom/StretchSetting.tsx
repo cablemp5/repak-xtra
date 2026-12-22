@@ -9,7 +9,7 @@ import { BUILD } from './version'
 
 // Display consent belongs to this copy, outside the shared settings store.
 export const stretchKey = (build = BUILD) => `repakxtra-displayStretch.v1.${build || 'stable'}`
-/** Set once the user turns Larger HUD off, so choosing a ratio again leaves it off. */
+/** Set once the user turns the HUD part off, so choosing a ratio again leaves it off. */
 export const hudKey = (build = BUILD) => `${stretchKey(build)}.hudOff`
 type Size = [number, number]
 const auto: Size[] = [[16, 10], [4, 3]]
@@ -42,7 +42,7 @@ export function partialSupport(displays: Size[][], ratio: string | null) {
   return count > 0 && count < displays.length
 }
 
-/** Larger HUD follows stretch on and off, unless the user turned it off. Null leaves it as it is. */
+/** The HUD part follows stretch on and off, unless the user turned it off. Null leaves it as it is. */
 export function hudFollows(was: boolean, now: boolean, declined: boolean): boolean | null {
   return was === now ? null : now && !declined ? true : now ? null : false
 }
@@ -90,16 +90,14 @@ export default function StretchSetting({ alert }: { alert: ReturnType<typeof use
   const hudBuilding = building.has(STRETCH_HUD)
   const hudOn = Boolean(hud?.on) || hudBuilding
   const hudError = hud?.on && !hudBuilding ? hud.error : ''
-  const hudText = hudBuilding ? 'Building from your game files. Launch waits for it.'
-    : hud?.on && !hud.current ? 'Waiting to rebuild for this game version. Close Rivals and it rebuilds by itself.'
-    : active === '4:3' ? 'Removes the black bars and makes the HUD about 20% bigger.'
-    : 'Makes the HUD about 11% bigger.'
-  const changed = choice ? [!auto.some(size => size.join('x') === choice.join('x')) && choice.join(' × '), !hudOn && 'Larger HUD off'].filter(Boolean) : []
+  const bars = active === '4:3'
+  const hudText = hud?.on && !hud.current && !hudBuilding ? 'Waiting to rebuild for this game version. Close Rivals and it rebuilds by itself.' : ''
+  const changed = choice ? [!auto.some(size => size.join('x') === choice.join('x')) && choice.join(' × '), !hudOn && (bars ? 'Black bars stay' : 'HUD not adjusted')].filter(Boolean) : []
   const missing = choice && modes && !options.some(size => size.join('x') === choice.join('x'))
   const note = error || (!modes ? ''
     : !modes.length ? 'No connected display supports stretch right now. Turn on GPU scaling in your graphics software, then reopen Settings.'
     : missing ? 'This resolution is unavailable. Choose another under Advanced or turn stretch off.'
-    : choice && hudError ? `Larger HUD isn’t ready. ${hudError}`
+    : choice && hudError ? `The HUD isn’t ready. ${hudError}`
     : choice && partial ? 'Only some of your monitors support this shape.' : '')
   return <div className="setting-section">
     <h3>Stretched resolution{' '}<span className="exp-tag"><TriangleAlert size={12} aria-hidden="true" />Experimental</span></h3>
@@ -123,8 +121,8 @@ export default function StretchSetting({ alert }: { alert: ReturnType<typeof use
         <div className="t-acc-panel" data-open={open} ref={el => { el?.toggleAttribute('inert', !open) }}>
           <div className="t-acc-panel-inner">
             <div className="setting-item">
-              <Checkbox checked={hudOn} disabled={busy.has(STRETCH_HUD)} onChange={setHud}><span>Larger HUD</span></Checkbox>
-              <p className="setting-subtext" role="status">{hudText}</p>
+              <Checkbox checked={hudOn} disabled={busy.has(STRETCH_HUD)} onChange={setHud}><span>{bars ? 'Remove black bars and adjust the HUD to fit stretched resolution' : 'Adjust the HUD to fit stretched resolution'}</span></Checkbox>
+              <p className="setting-subtext" role="status" hidden={!hudText}>{hudText}</p>
             </div>
             {options.length > 0 && <div className="sr-size">
               <span>Resolution</span>

@@ -1,8 +1,8 @@
 - Marked stretched resolution as experimental
-- Added Larger HUD under Stretched resolution, which removes the black bars at 4:3 and fits the menus to the narrower screen
+- Added an option under Stretched resolution that removes the black bars at 4:3 and fits the HUD and menus to the narrower screen
 - Fixed stretched resolution giving up on restoring the desktop when a display connects or disconnects, and it now falls back to the settings Windows saved
 - Replaced the filled triangles on sections that open with the same line arrow used elsewhere
-- Added a note beside Launch while Larger HUD is rebuilt after a game update, with Try again if it fails
+- Added a note beside Launch while the stretched resolution HUD is rebuilt after a game update, with Try again if it fails
 - Changed Launch to switch Rivals to Borderless while stretched resolution is on, and to put the earlier display mode back once it is off
 - Fixed stretched resolution undoing itself moments after launch on AMD and Intel graphics
 - Changed stretched resolution to start without a Yes or No box once Windows confirms the picture fills the screen

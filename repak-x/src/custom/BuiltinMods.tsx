@@ -20,7 +20,7 @@ export type Builtin = { id: string; on: boolean; current: boolean; active: boole
 // icon: a pixel-grid drawing (PixelIcon.tsx), sharp at any display scale. A new built-in adds its drawing there
 const ABOUT: Record<string, { name: string; what: string; icon: BuiltinIconComponent }> = {
   'skip-intro-movies': { name: 'Skip startup logos', what: 'The game opens faster, without the Marvel, NetEase, and Unreal Engine logo videos that play each time it starts', icon: ClapperboardIcon },
-  'stretched-hud': { name: 'Larger HUD', what: 'Fits the HUD and menus to stretched resolution', icon: ClapperboardIcon },
+  'stretched-hud': { name: 'Stretched resolution HUD', what: 'Fits the HUD and menus to stretched resolution', icon: ClapperboardIcon },
 }
 /** Its switch sits under Stretched resolution in Settings, so neither Home nor the Library lists it. */
 export const STRETCH_HUD = 'stretched-hud'
@@ -43,7 +43,7 @@ export const useBuiltins = useStore
 export const loadBuiltins = () => load()
 export const stretchHudOn = () => Boolean(snap.hud?.on)
 export const stretchHudBusy = () => snap.busy.has(STRETCH_HUD)
-/** Resolves once Larger HUD is not building or moving files: Rivals reads its mods only as it starts. */
+/** Resolves once the stretched resolution HUD is not building or moving files: Rivals reads its mods only as it starts. */
 export const stretchHudSettled = () => new Promise<void>(done => {
   if (!stretchHudBusy()) { done(); return }
   const off = subscribe(() => { if (!stretchHudBusy()) { off(); done() } })

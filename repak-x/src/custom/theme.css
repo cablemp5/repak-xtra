@@ -3303,7 +3303,7 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 [data-theme="light"] .scan-menu-warn svg { color: #9a7d00; }
 .scan-status-spin { animation: scan-status-spin 1s linear infinite; }
 @keyframes scan-status-spin { to { transform: rotate(360deg); } }
-/* Larger HUD's setup beside Launch (StretchStatus.tsx): the scan pill's look and rise, but nothing to click */
+/* The stretched resolution HUD's setup beside Launch (StretchStatus.tsx): the scan pill's look and rise, but nothing to click */
 .stretch-status { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 16px 0 10px; font-size: var(--fs-body); font-weight: 500; color: var(--text-secondary);
   white-space: nowrap; animation: t-rise-in var(--stagger-dur) var(--stagger-ease) backwards; }
 .stretch-status > svg { flex: none; }
