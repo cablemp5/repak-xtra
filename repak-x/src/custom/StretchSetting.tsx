@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { TriangleAlert } from 'lucide-react'
+import { ChevronRight, TriangleAlert } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import type { useAlert } from '../components/AlertHandler'
 import CustomDropdown from '../components/CustomDropdown'
@@ -55,6 +55,7 @@ export default function StretchSetting({ alert }: { alert: ReturnType<typeof use
   const [displays, setDisplays] = useState<Size[][] | null>(null)
   const modes = displays && choices(displays)
   const [error, setError] = useState('')
+  const [open, setOpen] = useState(false)
   useEffect(() => {
     let live = true
     invoke<Size[][]>('stretch_modes').then(values => { if (live) setDisplays(values ?? []) })
@@ -87,16 +88,23 @@ export default function StretchSetting({ alert }: { alert: ReturnType<typeof use
   const partial = partialSupport(displays ?? [], active)
   const options = (modes ?? []).filter(size => family(size) === active)
   const hudBuilding = building.has(STRETCH_HUD)
-  const hudText = hudBuilding ? 'Building from your game files. Wait for it before you launch Rivals.'
-    : hud?.on && hud.error ? hud.error
+  const hudOn = Boolean(hud?.on) || hudBuilding
+  const hudError = hud?.on && !hudBuilding ? hud.error : ''
+  const hudText = hudBuilding ? 'Building from your game files. Launch waits for it.'
     : hud?.on && !hud.current ? 'Waiting to rebuild for this game version. Close Rivals and it rebuilds by itself.'
-    : active === '4:3' ? 'Removes the black bars and makes the HUD about 20% bigger. Menus get narrower to fit.'
-    : 'Makes the HUD about 11% bigger. Menus get narrower to fit. 16:10 has no black bars either way.'
+    : active === '4:3' ? 'Removes the black bars and makes the HUD about 20% bigger.'
+    : 'Makes the HUD about 11% bigger.'
+  const changed = choice ? [!auto.some(size => size.join('x') === choice.join('x')) && choice.join(' × '), !hudOn && 'Larger HUD off'].filter(Boolean) : []
   const missing = choice && modes && !options.some(size => size.join('x') === choice.join('x'))
+  const note = error || (!modes ? ''
+    : !modes.length ? 'No connected display supports stretch right now. Turn on GPU scaling in your graphics software, then reopen Settings.'
+    : missing ? 'This resolution is unavailable. Choose another under Advanced or turn stretch off.'
+    : choice && hudError ? `Larger HUD isn’t ready. ${hudError}`
+    : choice && partial ? 'Only some of your monitors support this shape.' : '')
   return <div className="setting-section">
     <h3>Stretched resolution{' '}<span className="exp-tag"><TriangleAlert size={12} aria-hidden="true" />Experimental</span></h3>
     <div className="setting-group">
-      <p className="setting-hint">Use Borderless in Rivals. Stretch also affects the desktop on that monitor until you exit Rivals or quit repakxtra.</p>
+      <p className="setting-hint">Set Rivals to Borderless. Your desktop stretches too while you play.</p>
       <div className="segmented-control" role="group" aria-label="Stretched resolution on launch" style={{ maxWidth: '520px' }}>
         {['Off', '16:10', '4:3'].map(label => {
           const first = modes?.find(size => family(size) === label)
@@ -105,21 +113,29 @@ export default function StretchSetting({ alert }: { alert: ReturnType<typeof use
             onClick={() => { if (label !== active) save(first ?? null) }}>{label}</button>
         })}
       </div>
-      <p className="setting-hint" role="status">{error || (!modes ? 'Checking connected displays…'
-        : !modes.length ? 'No connected display supports stretch right now. Turn on GPU scaling in your graphics software, then reopen Settings.'
-        : missing ? 'This choice is unavailable. Choose another size or turn stretch off.'
-        : choice ? `${partial ? 'Only some monitors support this ratio. ' : ''}${active === '4:3' && !hud?.on && !hudBuilding ? 'Rivals shows black bars without Larger HUD. ' : ''}Confirm within 15 seconds to keep this size for the session.`
-        : '16:10 stretches less. 4:3 stretches more and needs Larger HUD to remove black bars.')}</p>
-      {choice && <p className="setting-hint">Still see black bars? Set scaling to Full panel in AMD Software, Full-screen in NVIDIA Control Panel, or Stretched in Intel’s graphics app.</p>}
-      {choice && options.length > 0 && <div style={{ width: 'fit-content' }}>
-        <CustomDropdown className="hud-choice" ariaLabel="Game monitor resolution"
-          options={options.map(size => ({ value: size.join('x'), label: auto.includes(size) ? 'Auto · Game monitor' : size.join(' × ') }))}
-          value={choice.join('x')} placeholder="Choose a supported size"
-          onChange={value => save(options.find(size => size.join('x') === value) ?? null)} />
-      </div>}
-      {choice && <div className="setting-item">
-        <Checkbox checked={Boolean(hud?.on) || hudBuilding} disabled={busy.has(STRETCH_HUD)} onChange={setHud}><span>Larger HUD</span></Checkbox>
-        <p className="setting-subtext" role="status">{hudText}</p>
+      <p className="setting-hint" role="status" hidden={!note}>{note}</p>
+      {choice && <div className={`ia sr-adv${open ? ' is-open' : ''}`}>
+        <button type="button" className="ia-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <ChevronRight size={14} className="ia-caret" aria-hidden="true" />
+          Advanced
+          {!open && changed.length > 0 && <span className="ia-on">{changed.join(' · ')}</span>}
+        </button>
+        <div className="t-acc-panel" data-open={open} ref={el => { el?.toggleAttribute('inert', !open) }}>
+          <div className="t-acc-panel-inner">
+            <div className="setting-item">
+              <Checkbox checked={hudOn} disabled={busy.has(STRETCH_HUD)} onChange={setHud}><span>Larger HUD</span></Checkbox>
+              <p className="setting-subtext" role="status">{hudText}</p>
+            </div>
+            {options.length > 0 && <div className="sr-size">
+              <span>Resolution</span>
+              <CustomDropdown ariaLabel="Resolution"
+                options={options.map(size => ({ value: size.join('x'), label: auto.includes(size) ? 'Automatic' : size.join(' × ') }))}
+                value={choice.join('x')} placeholder="Choose a supported size"
+                onChange={value => save(options.find(size => size.join('x') === value) ?? null)} />
+            </div>}
+            <p className="setting-hint">If black bars stay, change scaling in your graphics software to Full panel (AMD), <span style={{ whiteSpace: 'nowrap' }}>Full-screen</span> (NVIDIA), or Stretched (Intel).</p>
+          </div>
+        </div>
       </div>}
     </div>
   </div>

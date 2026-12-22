@@ -42,6 +42,12 @@ const useStore = () => useSyncExternalStore(subscribe, () => snap)
 export const useBuiltins = useStore
 export const loadBuiltins = () => load()
 export const stretchHudOn = () => Boolean(snap.hud?.on)
+export const stretchHudBusy = () => snap.busy.has(STRETCH_HUD)
+/** Resolves once Larger HUD is not building or moving files: Rivals reads its mods only as it starts. */
+export const stretchHudSettled = () => new Promise<void>(done => {
+  if (!stretchHudBusy()) { done(); return }
+  const off = subscribe(() => { if (!stretchHudBusy()) { off(); done() } })
+})
 export const builtinAbout = (id: string) => ABOUT[id]
 /** Its icon where a mod row shows its hero (the Library's rows). */
 export function BuiltinIcon({ id }: { id: string }) {

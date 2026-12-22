@@ -1,3 +1,4 @@
 - Marked stretched resolution as experimental and added the AMD, NVIDIA, and Intel scaling settings that remove black bars
 - Added Larger HUD under Stretched resolution, which removes the black bars at 4:3 and fits the menus to the narrower screen
 - Fixed stretched resolution giving up on restoring the desktop when a display connects or disconnects, and it now falls back to the settings Windows saved
+- Replaced the filled triangles on sections that open with the same line arrow used elsewhere

@@ -7,7 +7,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { listen } from '@tauri-apps/api/event'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useDebouncedCallback } from 'use-debounce'
-import { ArrowUpDown, Atom, Check, FolderInput, FolderPlus, Grid3x3, Layers, LayoutGrid, List, ListTree, PanelRight, Play, RefreshCw, Search, Settings, Tag, ToggleLeft, ToggleRight, Toolbox, Trash2, TriangleAlert, X } from 'lucide-react' // repakxtra: one icon set
+import { ArrowUpDown, Atom, Check, FolderInput, FolderPlus, Grid3x3, Layers, LayoutGrid, List, ListTree, LoaderCircle, PanelRight, Play, RefreshCw, Search, Settings, Tag, ToggleLeft, ToggleRight, Toolbox, Trash2, TriangleAlert, X } from 'lucide-react' // repakxtra: one icon set
 import Checkbox from './components/ui/Checkbox'
 import ModDetailsPanel from './components/ModDetailsPanel'
 import ModsList from './components/ModsList'
@@ -163,7 +163,7 @@ import { stageOffFiles } from './custom/offFiles' // repakxtra: .pak.off files
 import CrashSuspects, { crashSummary, previousCrashes, withSuspects } from './custom/CrashSuspects' // repakxtra: crash suspects
 import { fitHeader } from './custom/fit' // repakxtra: header buttons fall back to icons when their names do not fit
 import { crashOfTest } from './custom/crashBisect' // repakxtra: a crash test shows its own crash note
-import { revealBuiltin, stretchHudOn, toggleBuiltin, useBuiltins, watchBuiltins } from './custom/BuiltinMods' // repakxtra: built-in mods
+import { revealBuiltin, stretchHudBusy, stretchHudOn, stretchHudSettled, toggleBuiltin, useBuiltins, watchBuiltins } from './custom/BuiltinMods' // repakxtra: built-in mods
 import { isBuiltin, useBuiltinRows } from './custom/builtinRows'
 
 type ModRecord = {
@@ -507,6 +507,7 @@ function App() {
 
   const [clashes, setClashes] = useState<ClashRecord[]>([])
   const [launchSuccess, setLaunchSuccess] = useState(false)
+  const [launchWaiting, setLaunchWaiting] = useState(false)
   const [characterData, setCharacterData] = useState<CharacterDataEntry[]>(characterDataStatic as CharacterDataEntry[])
   useEffect(() => discordLibrary(mods, modDetails, characterData), [mods, modDetails, characterData]) // repakxtra: count the enabled rows on screen
   const { list: builtinList, busy: builtinBusy } = useBuiltins() // repakxtra: built-in mods, listed in the Library
@@ -4236,8 +4237,8 @@ function App() {
             className="btn-settings"
             data-tour="launch-btn"
             data-hotkey="Ctrl+G"
-            data-launch={gameRunning ? 'running' : launchSuccess ? 'done' : 'idle'}
-            title={gameRunning ? "The game is running" : "Launch Rivals"}
+            data-launch={gameRunning ? 'running' : launchSuccess ? 'done' : launchWaiting ? 'waiting' : 'idle'}
+            title={gameRunning ? "The game is running" : launchWaiting ? "Rivals starts once Larger HUD is ready" : "Launch Rivals"}
             style={{
               background: gameRunning
                 ? 'rgba(255, 152, 0, 0.15)'
@@ -4257,8 +4258,13 @@ function App() {
               cursor: gameRunning ? 'default' : 'pointer'
             }}
             onClick={async () => {
-              if (gameRunning || launchSuccess) return
+              if (gameRunning || launchSuccess || launchWaiting) return
               try {
+                if (stretchHudBusy()) {
+                  setLaunchWaiting(true)
+                  await stretchHudSettled()
+                  setLaunchWaiting(false)
+                }
                 await invoke('launch_game', { stretch: supportsStretch() ? stretchChoice() : null })
                 poll.launched() // repakxtra
                 setStatus('Game launched')
@@ -4290,6 +4296,16 @@ function App() {
                   exit={{ opacity: 0, scale: 0.5 }}
                 >
                   <Check size={20} /> <span className="hdr-label">Launched</span>
+                </motion.span>
+              ) : launchWaiting ? (
+                <motion.span
+                  key="waiting"
+                  className="launch-button-content"
+                  initial={{ opacity: 0, scale: 0.5 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.5 }}
+                >
+                  <LoaderCircle size={20} className="scan-status-spin" /> <span className="hdr-label">Building HUD</span>
                 </motion.span>
               ) : (
                 <motion.span
