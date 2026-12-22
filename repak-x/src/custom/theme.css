@@ -2560,6 +2560,9 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 .setting-warn { display: grid; grid-template-columns: 20px 1fr; column-gap: 8px; align-items: start; margin: 8px 0 0; font-size: var(--fs-body); line-height: 1.45; color: #f5a524; }
 .setting-warn svg { justify-self: center; margin-top: 2px; }
 [data-theme="light"] .setting-warn { color: #9a5b00; }
+.exp-tag { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-small); font-weight: 500; color: #f5a524; }   /* the warning amber of .setting-warn */
+[data-theme="light"] .exp-tag { color: #9a5b00; }
+.setting-section h3 .exp-tag { margin-left: 4px; letter-spacing: 0; vertical-align: middle; }
 .settings-content .xs-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .settings-content .xs-label { font-size: var(--fs-body); font-weight: 400; color: var(--text-primary); }
 .settings-content .xs-text .setting-subtext { padding: 0 !important; margin: 0 !important; }

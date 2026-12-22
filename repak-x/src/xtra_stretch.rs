@@ -11,7 +11,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use windows_sys::Win32::{Devices::Display::*, Foundation::HWND, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
+use windows_sys::Win32::{Devices::Display::*, Foundation::{ERROR_INSUFFICIENT_BUFFER, HWND}, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
 
 type Device = [u16; 32];
 type Size = [u32; 2];
@@ -40,28 +40,34 @@ fn same_id(a: windows_sys::Win32::Foundation::LUID, b: windows_sys::Win32::Found
 
 impl Config {
     fn read() -> Option<Self> {
-        unsafe {
-            let (mut n, mut m) = (0, 0);
-            if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut n, &mut m) != 0 {
-                return None;
+        // A display that connects between the two calls makes the buffers too small, so size them again.
+        for _ in 0..8 {
+            unsafe {
+                let (mut n, mut m) = (0, 0);
+                if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut n, &mut m) != 0 {
+                    return None;
+                }
+                let mut paths = vec![zeroed(); n as usize];
+                let mut modes = vec![zeroed(); m as usize];
+                match QueryDisplayConfig(
+                    QDC_ONLY_ACTIVE_PATHS,
+                    &mut n,
+                    paths.as_mut_ptr(),
+                    &mut m,
+                    modes.as_mut_ptr(),
+                    null_mut(),
+                ) {
+                    0 => {
+                        paths.truncate(n as usize);
+                        modes.truncate(m as usize);
+                        return Some(Self { paths, modes });
+                    }
+                    ERROR_INSUFFICIENT_BUFFER => {}
+                    _ => return None,
+                }
             }
-            let mut paths = vec![zeroed(); n as usize];
-            let mut modes = vec![zeroed(); m as usize];
-            if QueryDisplayConfig(
-                QDC_ONLY_ACTIVE_PATHS,
-                &mut n,
-                paths.as_mut_ptr(),
-                &mut m,
-                modes.as_mut_ptr(),
-                null_mut(),
-            ) != 0
-            {
-                return None;
-            }
-            paths.truncate(n as usize);
-            modes.truncate(m as usize);
-            Some(Self { paths, modes })
         }
+        None
     }
 
     fn submit(&self, action: u32) -> bool {
@@ -480,6 +486,23 @@ impl Session {
         }
         self.matches(self.original, self.target.scaling, !verified, &next.layout())
     }
+
+    // Stretch is never saved, so Windows still holds the display settings from before it.
+    fn restore_saved(&self, verified: bool) -> bool {
+        let sent = unsafe { SetDisplayConfig(0, null(), 0, null(), SDC_APPLY | SDC_USE_DATABASE_CURRENT) } == 0;
+        sent && Config::read().is_some_and(|config| self.settled(&config, verified, signal))
+    }
+
+    fn settled(&self, config: &Config, verified: bool, signal: impl Fn(DISPLAYCONFIG_PATH_TARGET_INFO) -> Option<Signal>) -> bool {
+        // A disconnected game monitor has nothing left to restore.
+        let Some(i) = self.index(config) else { return true };
+        let target = config.paths[i].targetInfo;
+        config.size(i) == Some(self.original)
+            && target.scaling == self.target.scaling
+            && (verified
+                || (config.target_index(i).is_some_and(|t| same_timing(&self.timing, &config.modes[t]))
+                    && signal(target).as_ref() == Some(&self.signal)))
+    }
 }
 
 struct Restore {
@@ -489,7 +512,7 @@ struct Restore {
 
 impl Drop for Restore {
     fn drop(&mut self) {
-        if self.session.restore(self.verified) != Some(true) {
+        if self.session.restore(self.verified) != Some(true) && !self.session.restore_saved(self.verified) {
             let message:Vec<_>="Windows could not confirm the original display mode. Check resolution, refresh rate, and HDR in Display settings.\0".encode_utf16().collect();
             unsafe {
                 MessageBoxW(
@@ -666,9 +689,9 @@ pub fn launch(app: tauri::AppHandle, (id, request): (u64, Size), pid: Option<u32
         BEFORE_STRETCH.lock().unwrap_or_else(|e| e.into_inner()).take();
         let reason = match result {
             Ok(0) => return,
-            Ok(UNSUPPORTED) => "The monitor running Rivals doesn’t support this stretch. Try a different ratio or an unmirrored display.",
+            Ok(UNSUPPORTED) => "The monitor running Rivals doesn’t support this stretch. Turn on GPU scaling in your graphics software, try a different ratio, or use an unmirrored display.",
             Ok(BORDERLESS) => "Rivals didn’t fill the game monitor. Set the game to Borderless and launch again.",
-            Ok(SIGNAL_CHANGED) => "The display driver changed scaling, timing, or color settings. Try a different resolution.",
+            Ok(SIGNAL_CHANGED) => "The display driver changed scaling, timing, or color settings. Turn on GPU scaling in your graphics software or try a different resolution.",
             _ => "Windows couldn’t verify the game display. Check your display settings before retrying.",
         };
         if LAUNCH.load(Ordering::Acquire) == id {
@@ -801,6 +824,20 @@ mod tests {
         assert_eq!(session.owns(&changed), Some(true));
         changed.paths[0].targetInfo.scaling = DISPLAYCONFIG_SCALING_CENTERED;
         assert_eq!(session.owns(&changed), Some(false));
+        let same = |_: DISPLAYCONFIG_PATH_TARGET_INFO| Some(Signal { hdr: 0, depth: 8, rate: (144, 1) });
+        assert!(session.settled(&c, true, same));
+        assert!(!session.settled(&next, true, same), "still stretched");
+        assert!(!session.settled(&c, false, same), "timing was never confirmed");
+        let mut timed = c.clone();
+        session.timing.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_TARGET;
+        session.timing.id = 1;
+        timed.modes.push(session.timing);
+        timed.paths[1].targetInfo.Anonymous.modeInfoIdx = 2;
+        assert!(session.settled(&timed, false, same));
+        assert!(!session.settled(&timed, false, |_| Some(Signal { hdr: 2, depth: 8, rate: (144, 1) })), "HDR changed");
+        let mut unplugged = c.clone();
+        unplugged.paths.pop();
+        assert!(session.settled(&unplugged, true, same));
         changed.paths[0].targetInfo.scaling = DISPLAYCONFIG_SCALING_STRETCHED;
         session.timing.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_TARGET;
         session.timing.id = 1;

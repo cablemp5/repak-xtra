@@ -1,0 +1,2 @@
+- Marked stretched resolution as experimental and added the AMD, NVIDIA, and Intel scaling settings that remove black bars
+- Fixed stretched resolution giving up on restoring the desktop when a display connects or disconnects, and it now falls back to the settings Windows saved
