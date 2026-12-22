@@ -3,3 +3,4 @@
 - Fixed stretched resolution giving up on restoring the desktop when a display connects or disconnects, and it now falls back to the settings Windows saved
 - Replaced the filled triangles on sections that open with the same line arrow used elsewhere
 - Added a note beside Launch while Larger HUD is rebuilt after a game update, with Try again if it fails
+- Added a warning when Rivals is set to Fullscreen, where stretched resolution cannot work

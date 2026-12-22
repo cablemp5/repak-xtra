@@ -8,6 +8,9 @@ import { stretchChoice } from './StretchSetting'
 export const stretchSetup = (hud: Pick<Builtin, 'on' | 'error'> | undefined, building: boolean, stretch: boolean): 'building' | 'failed' | null =>
   building ? 'building' : stretch && hud?.on && hud.error ? 'failed' : null
 
+/** Hidden in a narrow header, which leaves "stretch". */
+const FULL_NAME = <span className="stretch-full">ed resolution</span>
+
 export default function StretchStatus({ launchWaiting, gameRunning, alert }: { launchWaiting: boolean; gameRunning: boolean; alert: ReturnType<typeof useAlert> }) {
   const { hud, building } = useBuiltins()
   const state = stretchSetup(hud, building.has(STRETCH_HUD), Boolean(stretchChoice()))
@@ -15,11 +18,11 @@ export default function StretchStatus({ launchWaiting, gameRunning, alert }: { l
   if (!state || (state === 'building' && launchWaiting)) return null
   if (state === 'building') {
     return <span className="stretch-status" role="status" title="Making Larger HUD from your game files. If you press Launch now, Rivals starts once it is ready">
-      <LoaderCircle size={14} className="scan-status-spin" aria-hidden="true" />Setting up stretch res</span>
+      <LoaderCircle size={14} className="scan-status-spin" aria-hidden="true" /><span>Setting up stretch{FULL_NAME}</span></span>
   }
   return <>
     <span className="stretch-status is-warn" role="status" tabIndex={0} title={`${hud?.error?.replace(/\.$/, '')}. To play without it, turn off Larger HUD in Settings`}>
-      <TriangleAlert size={14} aria-hidden="true" />Stretch res setup failed</span>
+      <TriangleAlert size={14} aria-hidden="true" /><span>Stretch{FULL_NAME} setup failed</span></span>
     {retryable(hud?.error) && <button type="button" className="lo-text-btn stretch-retry" aria-label="Try again" disabled={gameRunning} title={gameRunning ? 'Close Marvel Rivals to try again' : 'Set it up again'}
       onClick={() => { void toggleBuiltin(STRETCH_HUD, true, alert) }}><RotateCcw size={13} aria-hidden="true" /> Try again</button>}
   </>

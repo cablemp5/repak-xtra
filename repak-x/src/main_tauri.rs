@@ -9914,6 +9914,7 @@ fn main() {
             launch_game,
             #[cfg(windows)]
             xtra_stretch::stretch_modes,
+            xtra_stretch::stretch_fullscreen,
             #[cfg(windows)]
             xtra_stretch::cancel_stretch,
             skip_launcher_patch,

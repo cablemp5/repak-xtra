@@ -2798,9 +2798,9 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 .header[data-compact] .scan-status .scan-status-in { font-size: 0 !important; gap: 0 !important; }
 .header[data-compact] .scan-status svg { margin: 0 !important; }
 /* its words stay, since an icon alone would not say what is being set up. Try again gives up its own, then these do for a mod scan */
-.header[data-compact] .stretch-status { padding: 0 4px; gap: 6px; font-size: var(--fs-small); }
+.header[data-compact] .stretch-status { padding: 0 12px 0 4px; gap: 6px; font-size: var(--fs-small); }
 @media (max-width: 1260px) { .header[data-compact] .stretch-status.is-warn { padding: 0; } .header[data-compact] .stretch-status.is-warn > svg { display: none; } }
-@media (max-width: 1360px) { .header[data-compact] .stretch-retry { width: 32px; padding: 0 !important; justify-content: center; gap: 0 !important; font-size: 0 !important; } }
+@media (max-width: 1360px) { .header[data-compact] .stretch-full { display: none; } .header[data-compact] .stretch-retry { width: 32px; padding: 0 !important; justify-content: center; gap: 0 !important; font-size: 0 !important; } }
 .header[data-compact] .scan-gen ~ .stretch-status { width: 32px; padding: 0; justify-content: center; gap: 0; font-size: 0; }
 @media (max-width: 860px) {
   .header[data-compact] .header-actions-right .btn-settings:not([data-tour="launch-btn"]),
@@ -3304,7 +3304,7 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 .scan-status-spin { animation: scan-status-spin 1s linear infinite; }
 @keyframes scan-status-spin { to { transform: rotate(360deg); } }
 /* Larger HUD's setup beside Launch (StretchStatus.tsx): the scan pill's look and rise, but nothing to click */
-.stretch-status { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; font-size: var(--fs-body); font-weight: 500; color: var(--text-secondary);
+.stretch-status { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 16px 0 10px; font-size: var(--fs-body); font-weight: 500; color: var(--text-secondary);
   white-space: nowrap; animation: t-rise-in var(--stagger-dur) var(--stagger-ease) backwards; }
 .stretch-status > svg { flex: none; }
 .stretch-status.is-warn { color: #f5a524; }

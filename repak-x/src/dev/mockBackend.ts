@@ -92,6 +92,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         return localStorage.getItem('mock.bypass') === 'false' ? { ...data.settings, bypassGameRunningLock: false } : data.settings
       case 'save_app_settings': Object.assign(data.settings, args?.settings); return null // the first-launch flow's Discord switch
       case 'stretch_modes': return [[[1728, 1080], [1440, 1080], [1280, 960]]]
+      case 'stretch_fullscreen': return false
       case 'cancel_stretch': return null
       case 'discord_connect': case 'discord_disconnect': case 'discord_set_status': case 'discord_set_theme': case 'launch_game': return null
       case 'get_game_path': return new Promise(r => setTimeout(() => r(data.gamePath), 300)) // async like the real one: first-run setup must wait for it

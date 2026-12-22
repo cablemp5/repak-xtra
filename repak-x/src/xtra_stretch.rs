@@ -294,6 +294,19 @@ pub async fn stretch_modes() -> Result<Vec<Vec<Size>>, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Exclusive fullscreen (0) fills the monitor like Borderless (1) does, but draws at its own size whatever the desktop is.
+fn exclusive_fullscreen(settings: &str) -> bool {
+    settings.lines().find_map(|line| line.trim().strip_prefix("FullscreenMode=")).is_some_and(|mode| mode.trim() == "0")
+}
+
+/// Rivals' own saved display mode. A file that cannot be read never blocks a stretch.
+#[tauri::command(async)]
+pub fn stretch_fullscreen() -> bool {
+    dirs::data_local_dir()
+        .and_then(|local| std::fs::read_to_string(local.join(r"Marvel\Saved\Config\Windows\GameUserSettings.ini")).ok())
+        .is_some_and(|settings| exclusive_fullscreen(&settings))
+}
+
 struct Window {
     pid: u32,
     area: i64,
@@ -670,6 +683,11 @@ pub fn launch(app: tauri::AppHandle, (id, request): (u64, Size), pid: Option<u32
         use tauri::Emitter;
         crate::xtra_capture::per_monitor_dpi();
         if LAUNCH.load(Ordering::Acquire) != id { return; }
+        if stretch_fullscreen() {
+            log::info!("[stretch] {request:?} skipped, Rivals is set to Fullscreen");
+            let _ = app.emit("stretch-unavailable", "Rivals is set to Fullscreen, which can’t stretch. Switch it to Borderless in the game’s display settings, then launch again.");
+            return;
+        }
         let pid = pid.or_else(|| {
             // The launch record has already been restored. Slow launchers get a separate, cancellable wait.
             let start = Instant::now();
@@ -679,6 +697,7 @@ pub fn launch(app: tauri::AppHandle, (id, request): (u64, Size), pid: Option<u32
             let _ = app.emit("stretch-wait", (id, false));
             found
         });
+        log::info!("[stretch] {request:?} requested, game process {pid:?}");
         let Some(pid) = pid else {
             if LAUNCH.load(Ordering::Acquire) == id {
                 let _ = app.emit("stretch-unavailable", "Rivals didn’t start within two minutes. Launch again to use stretch.");
@@ -688,6 +707,7 @@ pub fn launch(app: tauri::AppHandle, (id, request): (u64, Size), pid: Option<u32
         // Let the previous helper finish restoring before the new one snapshots the display.
         let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
         let result = watch(id, request, pid);
+        log::info!("[stretch] ended with {}", outcome(result));
         BEFORE_STRETCH.lock().unwrap_or_else(|e| e.into_inner()).take();
         let reason = match result {
             Ok(0) => return,
@@ -704,6 +724,19 @@ pub fn launch(app: tauri::AppHandle, (id, request): (u64, Size), pid: Option<u32
             let _ = app.emit("stretch-unavailable", reason);
         }
     });
+}
+
+/// A stretch that never showed leaves no other trace, so the log names how each one ended.
+fn outcome(result: Result<i32, ()>) -> String {
+    match result {
+        Ok(0) => "no problem: kept until the game closed, or canceled".into(),
+        Ok(UNSUPPORTED) => "the monitor or driver refusing the size".into(),
+        Ok(BORDERLESS) => "the game window not filling the monitor".into(),
+        Ok(SIGNAL_CHANGED) => "the driver changing scaling, timing, or color".into(),
+        Ok(DECLINED) => "the Keep question answered No or not answered in time".into(),
+        Ok(code) => format!("helper exit code {code}"),
+        Err(()) => "a cancel, or the helper not running".into(),
+    }
 }
 
 fn watch(id: u64, [w, h]: Size, pid: u32) -> Result<i32, ()> {
@@ -771,6 +804,16 @@ mod tests {
         assert_eq!(slow, Some(123));
         assert_eq!(wait_for_pid(id, || (Duration::from_secs(90),None), || panic!()),None);
         assert_eq!(wait_for_pid(id, || (Duration::ZERO,None), || cancel_stretch(Some(id))),None);
+    }
+
+    #[test]
+    fn only_a_saved_exclusive_fullscreen_mode_rules_stretch_out() {
+        let saved = |mode: &str| format!("[/Script/Marvel.MarvelGameUserSettings]\r\nResolutionSizeX=1920\r\nFullscreenMode={mode}\r\nLastConfirmedFullscreenMode=0\r\n");
+        assert!(exclusive_fullscreen(&saved("0")));
+        assert!(!exclusive_fullscreen(&saved("1")));
+        assert!(!exclusive_fullscreen(&saved("2")));
+        assert!(!exclusive_fullscreen("LastConfirmedFullscreenMode=0\nPreferredFullscreenMode=0"));
+        assert!(!exclusive_fullscreen(""));
     }
 
     #[test]
