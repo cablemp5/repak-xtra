@@ -9,6 +9,7 @@ import { savedItem } from './storageCarryOver'
 import { setView } from './loadoutStore'
 import { ClapperboardIcon, type BuiltinIconComponent } from './PixelIcon'
 import { cue } from './sounds'
+import { stretchChoice } from './StretchSetting'
 
 export type Builtin = { id: string; on: boolean; current: boolean; active: boolean; builtAt?: number; summary?: string; error?: string; path: string; size: number
   ready?: boolean; gameChanged?: boolean; buildSeconds?: number | null
@@ -19,7 +20,10 @@ export type Builtin = { id: string; on: boolean; current: boolean; active: boole
 // icon: a pixel-grid drawing (PixelIcon.tsx), sharp at any display scale. A new built-in adds its drawing there
 const ABOUT: Record<string, { name: string; what: string; icon: BuiltinIconComponent }> = {
   'skip-intro-movies': { name: 'Skip startup logos', what: 'The game opens faster, without the Marvel, NetEase, and Unreal Engine logo videos that play each time it starts', icon: ClapperboardIcon },
+  'stretched-hud': { name: 'Larger HUD', what: 'Fits the HUD and menus to stretched resolution', icon: ClapperboardIcon },
 }
+/** Its switch sits under Stretched resolution in Settings, so neither Home nor the Library lists it. */
+export const STRETCH_HUD = 'stretched-hud'
 const FOLD_KEY = 'repakxtra.builtins.folded'
 const BLOCKED = 'Close Marvel Rivals to change built-in mods'
 
@@ -29,13 +33,15 @@ let busy = new Set<string>()
 let building = new Set<string>() // the busy ones that really build: the rest only move files
 const wanted = new Map<string, boolean>()
 const listeners = new Set<() => void>()
-let snap = { list, busy, building }
-const emit = () => { snap = { list, busy, building }; listeners.forEach(l => l()) }
+const shown = () => ({ list: list.filter(b => b.id !== STRETCH_HUD), hud: list.find(b => b.id === STRETCH_HUD) })
+let snap = { ...shown(), busy, building }
+const emit = () => { snap = { ...shown(), busy, building }; listeners.forEach(l => l()) }
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
 const useStore = () => useSyncExternalStore(subscribe, () => snap)
 /** The built-ins and which are building, for the Library's rows. */
 export const useBuiltins = useStore
 export const loadBuiltins = () => load()
+export const stretchHudOn = () => Boolean(snap.hud?.on)
 export const builtinAbout = (id: string) => ABOUT[id]
 /** Its icon where a mod row shows its hero (the Library's rows). */
 export function BuiltinIcon({ id }: { id: string }) {
@@ -57,9 +63,16 @@ export function revealBuiltin(id: string) {
 }
 const load = () => invoke<Builtin[]>('xtra_builtins_list').then(v => { list = v.filter(b => Boolean(ABOUT[b.id])); emit() }).catch(e => console.warn('[builtins]', e))
 
+/** Stretch can be turned off while Rivals holds the HUD's files: the next check takes them out. */
+async function dropLeftHud() {
+  if (!snap.hud?.on || busy.size || stretchChoice()) return
+  await invoke('xtra_builtins_set', { id: STRETCH_HUD, on: false }).then(() => load(), () => { /* Rivals is still open */ })
+}
+
 /** rebuilds the on-but-stale ones after a game update, skipped while the game runs since its files are locked */
 export async function refreshBuiltins() {
   await load()
+  await dropLeftHud()
   const stale = list.filter(b => b.on && !b.current && !b.gaveUp).map(b => b.id)
   if (!stale.length || busy.size || await invoke<boolean>('check_game_running').catch(() => false)) return
   busy = new Set(stale); building = new Set(stale); emit()

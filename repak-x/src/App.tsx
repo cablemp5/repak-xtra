@@ -163,7 +163,7 @@ import { stageOffFiles } from './custom/offFiles' // repakxtra: .pak.off files
 import CrashSuspects, { crashSummary, previousCrashes, withSuspects } from './custom/CrashSuspects' // repakxtra: crash suspects
 import { fitHeader } from './custom/fit' // repakxtra: header buttons fall back to icons when their names do not fit
 import { crashOfTest } from './custom/crashBisect' // repakxtra: a crash test shows its own crash note
-import { revealBuiltin, toggleBuiltin, useBuiltins, watchBuiltins } from './custom/BuiltinMods' // repakxtra: built-in mods
+import { revealBuiltin, stretchHudOn, toggleBuiltin, useBuiltins, watchBuiltins } from './custom/BuiltinMods' // repakxtra: built-in mods
 import { isBuiltin, useBuiltinRows } from './custom/builtinRows'
 
 type ModRecord = {
@@ -633,7 +633,10 @@ function App() {
   useSoundBankToast(mods, gamePath, alert) // repakxtra: a sound mod came on whose bank another one uses
   useEffect(() => {
     if (!supportsStretch()) return
-    const off = listen<string>('stretch-unavailable', ({ payload }) => alert.warning('Resolution unavailable', payload))
+    const off = listen<string>('stretch-unavailable', ({ payload }) => alert.warning('Resolution unavailable', stretchHudOn() ? `${payload} Menus stay narrower while Larger HUD is on.` : payload))
+    const declined = listen('stretch-declined', () => {
+      if (stretchHudOn()) alert.info('Menus stay narrower', 'Larger HUD is made for stretch. Restart Rivals to stretch, or close it and turn Larger HUD off in Settings.')
+    })
     const waiting = new Map<number, number>()
     const slow = listen<[number, boolean]>('stretch-wait', ({ payload: [id, pending] }) => {
       if (pending) {
@@ -647,7 +650,7 @@ function App() {
         waiting.delete(id)
       }
     })
-    return () => { for (const subscription of [off, slow]) void subscription.then(stop => stop()) }
+    return () => { for (const subscription of [off, declined, slow]) void subscription.then(stop => stop()) }
   }, [alert])
   useScanProgress() // repakxtra: the background mod checks' progress line
   useGameUpdateWatch(alert, isModsLoading, mods.length, () => { showAll(); setModState('broken') }) // repakxtra: game update notice

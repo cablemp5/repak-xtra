@@ -546,6 +546,7 @@ fn keep(confirmed: bool, elapsed: Duration, alive: bool) -> bool {
 const UNSUPPORTED: i32 = 3;
 const BORDERLESS: i32 = 4;
 const SIGNAL_CHANGED: i32 = 5;
+const DECLINED: i32 = 6;
 
 fn guard(request: Size, pid: u32) -> Option<i32> {
     crate::xtra_capture::per_monitor_dpi();
@@ -622,7 +623,8 @@ fn guard(request: Size, pid: u32) -> Option<i32> {
             _ => break,
         }
     }
-    Some(0)
+    let playing = crate::game_start_info().is_some_and(|p| p.1 == pid);
+    Some(if playing && !confirmed { DECLINED } else { 0 })
 }
 
 pub fn helper() -> bool {
@@ -689,6 +691,10 @@ pub fn launch(app: tauri::AppHandle, (id, request): (u64, Size), pid: Option<u32
         BEFORE_STRETCH.lock().unwrap_or_else(|e| e.into_inner()).take();
         let reason = match result {
             Ok(0) => return,
+            Ok(DECLINED) => {
+                if LAUNCH.load(Ordering::Acquire) == id { let _ = app.emit("stretch-declined", ()); }
+                return;
+            }
             Ok(UNSUPPORTED) => "The monitor running Rivals doesn’t support this stretch. Turn on GPU scaling in your graphics software, try a different ratio, or use an unmirrored display.",
             Ok(BORDERLESS) => "Rivals didn’t fill the game monitor. Set the game to Borderless and launch again.",
             Ok(SIGNAL_CHANGED) => "The display driver changed scaling, timing, or color settings. Turn on GPU scaling in your graphics software or try a different resolution.",

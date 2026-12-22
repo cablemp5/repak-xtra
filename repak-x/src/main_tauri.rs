@@ -88,6 +88,7 @@ mod xtra_usmap_diff; // repakxtra: what each game patch moved, from the USMAPs
 mod xtra_safe_off; // repakxtra: mods turned off because they can crash the game stay off
 mod xtra_mi_layout; // repakxtra: the VFX Updater rewrites materials cooked in an older property layout
 mod xtra_uat_cli; // repakxtra: IoStore extracts through UAssetTool's parallel command line
+mod xtra_stretch_hud;
 mod xtra_builtins; // repakxtra: built-in mods made from the game's own tables
 mod xtra_ko; // repakxtra: the KO Editor's game files
 mod xtra_json_bytes; // repakxtra: the Mod Updater's material JSON as raw bytes

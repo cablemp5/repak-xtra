@@ -330,7 +330,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                   </div>
                 </div>
 
-                {supportsStretch() && <StretchSetting />}
+                {supportsStretch() && <StretchSetting alert={alert} />}
 
                 <div className="setting-section" data-search="faster processing speed">
                   <h3>Performance</h3>

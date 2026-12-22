@@ -21,7 +21,7 @@ const LOGO_FLAGS: [&str; 4] = ["bUsedInCn", "bUsedInHkMoTw", "bUsedInJpKr", "bUs
 /// the warning moves on once its 4.75 s progress bar fills; the skip hides its root and shortens the bar to a tick
 const WARN: &str = "Marvel/Content/Marvel/UI/Blueprints/Login/WBP_Login_Panel_Warn";
 pub const SKIP_INTRO: &str = "skip-intro-movies";
-const IDS: [&str; 1] = [SKIP_INTRO];
+const IDS: [&str; 2] = [SKIP_INTRO, crate::xtra_stretch_hud::ID];
 
 /// One build at a time: they share the work folder root and UAssetTool.
 static BUILDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -554,7 +554,7 @@ pub(crate) fn mappings_behind() -> String {
     format!("Not active yet. The game updated and {} waits for the support files for it. It checks for them at every start", crate::xtra_edition::APP_NAME)
 }
 
-fn read_json(p: &Path) -> Result<Value, String> {
+pub(crate) fn read_json(p: &Path) -> Result<Value, String> {
     let t = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
     let v: Value = serde_json::from_str(t.trim_start_matches('\u{feff}')).map_err(|e| format!("{}: {e}", p.display()))?;
     // UAssetTool keeps an export it cannot decode as raw bytes: the USMAP is older than the installed game
@@ -564,7 +564,7 @@ fn read_json(p: &Path) -> Result<Value, String> {
     Ok(v)
 }
 
-fn write_json(p: &Path, v: &Value) -> Result<(), String> {
+pub(crate) fn write_json(p: &Path, v: &Value) -> Result<(), String> {
     std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
     let text = serde_json::to_string(v).map_err(|e| e.to_string())?;
     std::fs::write(p, format!("\u{feff}{text}")).map_err(|e| e.to_string())
@@ -614,6 +614,9 @@ async fn make(tool: &Path, id: &str, paks: &Path, work: &Path, out_base: &Path) 
     let (session, mappings) = tokio::join!(ensure_vfx_uat_session(&tool), usmap());
     session?;
     let usmap = mappings?;
+    if id == crate::xtra_stretch_hud::ID {
+        return crate::xtra_stretch_hud::make(&tool, &usmap, paks, work, out_base).await;
+    }
     // repakxtra: the game files it reads must be ones no patch newer than the USMAP rewrote
     usmap_ready(paks, &usmap, &[LOGO.to_string(), WARN.to_string()])?;
     let tables: &[&str] = &[LOGO];

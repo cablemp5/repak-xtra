@@ -1,0 +1,209 @@
+//! Rivals draws at most 2400 UI units tall: a 3200 wide canvas makes 4:3 exactly that, so no bars, and the menus are narrowed to fit.
+use std::path::Path;
+
+use serde_json::Value;
+
+use crate::vfx_updater::progress::NoOpProgressSink;
+use crate::vfx_updater::uasset_tool::{convert_json_to_uassets, convert_uassets_to_json, extract_vanilla_assets, pack_to_iostore};
+
+pub(crate) const ID: &str = "stretched-hud";
+const RULE: &str = "MarvelDPIScalingRuleBP";
+const ROOT: &str = "Marvel/Content/Marvel/UI/Blueprints/";
+
+/// Widget, field, the game's value, the new value, and how many widgets of that name hold it.
+type Edit = (&'static str, &'static [&'static str], f64, f64, usize);
+
+const LEFT: &[&str] = &["LayoutData", "Offsets", "Left"];
+const WIDTH: &[&str] = &["LayoutData", "Offsets", "Right"];
+const HEIGHT: &[&str] = &["LayoutData", "Offsets", "Bottom"];
+const ALIGN: &[&str] = &["LayoutData", "Alignment", "Alignment", "X"];
+const PAD_LEFT: &[&str] = &["Padding", "Left"];
+const PAD_RIGHT: &[&str] = &["Padding", "Right"];
+const BOX_WIDTH: &[&str] = &["WidthOverride"];
+
+const PACKAGES: &[(&str, &[Edit])] = &[
+    (RULE, &[("Default__MarvelDPIScalingRuleBP_C", &["StandardSize", "StandardSize", "X"], 3840.0, 3200.0, 1)]),
+    ("SelectHero/Corona/WBP_SelectHero_HeroCorona", &[
+        ("CanvasPanelSlot_1", LEFT, 1746.0, 1534.0, 1),
+        ("CanvasPanelSlot_2", LEFT, 1746.0, 1534.0, 1),
+        ("CanvasPanelSlot_3", LEFT, 1854.0, 1642.0, 1),
+        ("CanvasPanelSlot_4", ALIGN, 0.5, 0.55, 1),
+        ("CanvasPanelSlot_5", LEFT, 1854.0, 1642.0, 1),
+    ]),
+    ("Career/Career_V2/WBP_Career_GameRecord", &[
+        ("CanvasPanelSlot_1", WIDTH, 3200.0, 2976.0, 1),
+        ("CanvasPanelSlot_1", HEIGHT, 1520.0, 1916.0, 1),
+        ("CanvasPanelSlot_1", ALIGN, 0.5, 0.4625, 1),
+        ("OverlaySlot_3", PAD_RIGHT, 120.0, 516.0, 1),
+    ]),
+    ("Career/Career_V2/WBP_Career_GameRecord_Item", &[
+        ("OverlaySlot_12", PAD_LEFT, 1780.0, 1640.0, 1),
+        ("OverlaySlot_3", PAD_LEFT, 2300.0, 2076.0, 1),
+        ("SizeBox_GameMode", BOX_WIDTH, 560.0, 440.0, 1),
+        ("WBP_ComList_Lvx", &["Size", "Size", "X"], 3200.0, 2976.0, 1),
+    ]),
+    ("Common/Common_Tab/WBP_Lobby_NavigationBar_Lv1", &[("OverlaySlot_4", PAD_LEFT, 120.0, -75.0, 1)]),
+    ("Setting/WBP_Setting_Panel_R", &[("CanvasPanelSlot_2", WIDTH, 3520.0, 3200.0, 1)]),
+    ("Setting/WBP_Setting_Window", &[("SizeBox_Right", BOX_WIDTH, 1280.0, 960.0, 1)]),
+    ("Settlement/WBP_Settlement_EntrySlot", &[("OverlaySlot_20", PAD_LEFT, -224.0, 320.0, 1)]),
+    ("Settlement/V2/WBP_Settlement_Standard_DataEntry", &[
+        ("OverlaySlot_2", PAD_LEFT, 702.0, 690.0, 1),
+        ("OverlaySlot_3", PAD_LEFT, 970.0, 946.0, 1),
+        ("OverlaySlot_4", PAD_LEFT, 1220.0, 1180.0, 1),
+        ("OverlaySlot_5", PAD_LEFT, 1478.0, 1390.0, 1),
+        ("SizeBox_Player", BOX_WIDTH, 400.0, 320.0, 1),
+        ("SizeBox_Player", &["MaxDesiredWidth"], 400.0, 320.0, 1),
+    ]),
+    ("Settlement/V2/WBP_Settlement_Standard_EntryList", &[
+        ("CanvasPanelSlot_1", WIDTH, 3200.0, 3000.0, 1),
+        ("CanvasPanelSlot_1", ALIGN, 0.5, 0.46875, 1),
+        ("OverlaySlot_12", PAD_LEFT, 702.0, 690.0, 2),
+        ("OverlaySlot_13", PAD_LEFT, 970.0, 946.0, 2),
+        ("OverlaySlot_14", PAD_LEFT, 1220.0, 1180.0, 2),
+        ("OverlaySlot_15", PAD_LEFT, 1478.0, 1390.0, 2),
+        ("OverlaySlot_8", PAD_LEFT, 1910.0, 1810.0, 2),
+    ]),
+    ("Settlement/V2/WBP_Settlement_Standard_EntrySlot", &[
+        ("CanvasPanelSlot_0", WIDTH, 3200.0, 3000.0, 1),
+        ("OverlaySlot_1", PAD_LEFT, 1914.0, 1814.0, 1),
+        ("OverlaySlot_12", PAD_RIGHT, 2708.0, 2508.0, 1),
+    ]),
+];
+
+pub(crate) fn inputs() -> Vec<String> {
+    PACKAGES.iter().map(|(package, _)| format!("{ROOT}{package}")).collect()
+}
+
+fn field<'a>(data: &'a mut Value, path: &[&str]) -> Option<&'a mut Value> {
+    path.iter().try_fold(data, |at, name| match at {
+        Value::Array(list) => list.iter_mut().find(|p| p["Name"] == *name)?.get_mut("Value"),
+        other => other.get_mut(*name),
+    })
+}
+
+/// All of a package's edits, or an error when the game no longer holds one of the values they start from.
+fn edit(doc: &mut Value, edits: &[Edit]) -> Result<(), String> {
+    for &(object, path, from, to, count) in edits {
+        let mut done = 0;
+        for export in doc["Exports"].as_array_mut().into_iter().flatten().filter(|e| e["ObjectName"] == object) {
+            if let Some(value) = field(&mut export["Data"], path).filter(|v| v.as_f64() == Some(from)) {
+                *value = to.into();
+                done += 1;
+            }
+        }
+        if done != count {
+            return Err(format!("{object} {}: {done} of {count} values match", path.join(".")));
+        }
+    }
+    Ok(())
+}
+
+/// Only the edited numbers may differ: proof on bytes, so mappings older than the game cannot spoil a build unnoticed.
+#[allow(clippy::cast_possible_truncation)] // the file stores some of these numbers as f32
+fn only_edits(old: &[u8], new: &[u8], edits: &[Edit]) -> bool {
+    let holds = |data: &[u8], value: f64| data.starts_with(&value.to_le_bytes()) || data.starts_with(&(value as f32).to_le_bytes());
+    let mut left: Vec<(f64, f64)> = edits.iter().flat_map(|e| std::iter::repeat_n((e.2, e.3), e.4)).collect();
+    let mut at = 0;
+    while let Some(step) = old.get(at..).and_then(|rest| rest.iter().zip(&new[at.min(new.len())..]).position(|(a, b)| a != b)) {
+        let differs = at + step;
+        let found = (at.max(differs.saturating_sub(7))..=differs).find_map(|start| {
+            left.iter().position(|&(from, to)| holds(&old[start..], from) && holds(&new[start..], to)).map(|i| (start, i))
+        });
+        let Some((start, i)) = found else { return false };
+        let (from, _) = left.swap_remove(i);
+        at = start + if old[start..].starts_with(&from.to_le_bytes()) { 8 } else { 4 };
+    }
+    old.len() == new.len() && left.is_empty()
+}
+
+/// Extracts, edits, checks, and packs the HUD into `out_base`. A menu the game changed stays as the game ships it.
+pub(crate) async fn make(tool: &Path, usmap: &str, paks: &Path, work: &Path, out_base: &Path) -> Result<String, String> {
+    let s = |p: &Path| p.to_string_lossy().to_string();
+    let [legacy, json, edited, rebuilt, staged] = ["legacy", "json", "edited", "rt", "mod"].map(|d| work.join(d));
+    let sink = NoOpProgressSink;
+    extract_vanilla_assets(tool, &s(paks), &s(&legacy), &inputs(), &sink).await?;
+    convert_uassets_to_json(tool, usmap, &s(&legacy), &s(&json), &sink).await?;
+
+    let mut made = Vec::new();
+    for (package, edits) in PACKAGES {
+        let rel = format!("{ROOT}{package}");
+        let file = json.join(format!("{rel}.json"));
+        match crate::xtra_builtins::read_json(&file).and_then(|mut doc| edit(&mut doc, edits).map(|_| doc)) {
+            Ok(doc) => {
+                crate::xtra_builtins::write_json(&edited.join(format!("{rel}.json")), &doc)?;
+                made.push((rel, *edits));
+            }
+            Err(e) => {
+                // Older mappings can be why it did not fit: then wait for them.
+                crate::xtra_builtins::usmap_ready(paks, usmap, &inputs())?;
+                if *package == RULE { return Err(format!("The game changed how it scales the HUD ({e})")); }
+                log::warn!("[stretched-hud] {package} left as the game ships it: {e}");
+            }
+        }
+    }
+
+    convert_json_to_uassets(tool, usmap, &s(&edited), &s(&rebuilt), &sink).await?;
+    for (rel, edits) in &made {
+        let from = |dir: &Path, ext: &str| dir.join(format!("{rel}.{ext}"));
+        let read = |dir: &Path| std::fs::read(from(dir, "uexp")).map_err(|e| format!("{rel}: {e}"));
+        if !only_edits(&read(&legacy)?, &read(&rebuilt)?, edits) {
+            return Err(format!("{} did not rebuild cleanly, so nothing was installed", rel.rsplit('/').next().unwrap_or(rel)));
+        }
+        // The values keep their size, so the game's own header still fits.
+        let to = from(&staged, "uasset");
+        std::fs::create_dir_all(to.parent().unwrap()).map_err(|e| e.to_string())?;
+        std::fs::copy(from(&legacy, "uasset"), &to).map_err(|e| format!("{rel}: {e}"))?;
+        std::fs::copy(from(&rebuilt, "uexp"), from(&staged, "uexp")).map_err(|e| format!("{rel}: {e}"))?;
+    }
+    pack_to_iostore(tool, usmap, &s(&staged), &s(out_base), None, &sink).await?;
+    let menus = PACKAGES.len() - 1;
+    let left = PACKAGES.len() - made.len();
+    Ok(if left == 0 { format!("HUD scale and {menus} menus fitted") } else { format!("HUD scale fitted, {left} of {menus} menus left as the game ships them") })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn slot(name: &str, left: f64) -> Value {
+        json!({ "ObjectName": name, "Data": [{ "Name": "Padding", "Value": [{ "Name": "Left", "Value": left }] }] })
+    }
+
+    #[test]
+    fn edits_only_the_values_the_game_still_holds() {
+        let edits: &[Edit] = &[("Slot", PAD_LEFT, 702.0, 690.0, 2)];
+        let mut doc = json!({ "Exports": [slot("Slot", 702.0), slot("Slot", 5.0), slot("Slot", 702.0), slot("Other", 702.0)] });
+        edit(&mut doc, edits).unwrap();
+        let want = json!({ "Exports": [slot("Slot", 690.0), slot("Slot", 5.0), slot("Slot", 690.0), slot("Other", 702.0)] });
+        assert_eq!(doc, want);
+        assert!(edit(&mut doc, edits).is_err(), "a changed layout is left alone");
+        assert!(edit(&mut json!({ "Exports": [] }), edits).is_err());
+
+        let mut rule = json!({ "Exports": [{ "ObjectName": "Default__MarvelDPIScalingRuleBP_C", "Data": [
+            { "Name": "StandardSize", "Value": [{ "Name": "StandardSize", "Value": { "X": 3840.0, "Y": 2160.0 } }] }] }] });
+        edit(&mut rule, PACKAGES[0].1).unwrap();
+        assert_eq!(rule["Exports"][0]["Data"][0]["Value"][0]["Value"], json!({ "X": 3200.0, "Y": 2160.0 }));
+    }
+
+    #[test]
+    fn a_rebuilt_file_may_differ_only_in_the_edited_numbers() {
+        let file = |single: f32, double: f64, tail: u8| [&[7u8, 7][..], &single.to_le_bytes(), &double.to_le_bytes(), &[tail]].concat();
+        let edits: &[Edit] = &[("A", LEFT, 702.0, 690.0, 1), ("B", ALIGN, 0.5, 0.55, 1)];
+        let old = file(702.0, 0.5, 1);
+        assert!(only_edits(&old, &file(690.0, 0.55, 1), edits));
+        assert!(!only_edits(&old, &file(690.0, 0.55, 2), edits), "another byte changed");
+        assert!(!only_edits(&old, &file(690.0, 0.5, 1), edits), "an edit is missing");
+        assert!(!only_edits(&old, &file(691.0, 0.55, 1), edits), "a wrong value");
+        assert!(!only_edits(&old, &[file(690.0, 0.55, 1), vec![0]].concat(), edits), "a longer file");
+    }
+
+    #[test]
+    fn four_by_three_fills_the_height_the_game_draws() {
+        let width = PACKAGES[0].1[0].3;
+        let units_tall = |w: f64, h: f64| h / (w / width).min(h / 2160.0);
+        assert!((units_tall(1440.0, 1080.0) - 2400.0).abs() < 1e-6);
+        assert!((units_tall(1280.0, 960.0) - 2400.0).abs() < 1e-6);
+        assert_eq!(units_tall(1728.0, 1080.0), 2160.0);
+    }
+}
