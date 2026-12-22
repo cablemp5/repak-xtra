@@ -46,8 +46,8 @@ before you install, switch, or delete mods.
   behind one switch, sort loadouts into collections, and pin one to `Ctrl+1` to `Ctrl+9`.
 - **[Smart loadouts](https://cablemp5.github.io/repak-xtra/how-to.html#smart-loadouts):** sorts the mods you already
   have into loadouts by look.
-- **[Previews](https://cablemp5.github.io/repak-xtra/how-to.html#previews):** renders each skin on its hero, plays emotes
-  as short clips with sound, and turns the hero around in [3D](https://cablemp5.github.io/repak-xtra/how-to.html#rotate-3d).
+- **[Previews](https://cablemp5.github.io/repak-xtra/how-to.html#previews):** preview every mod before you play, watch
+  emotes as short clips with sound, and turn the hero around in [3D](https://cablemp5.github.io/repak-xtra/how-to.html#rotate-3d).
 - **[Mod Updater](https://cablemp5.github.io/repak-xtra/how-to.html#mod-updater):** rebuilds VFX, material, UI, emote,
   and KO prompt mods on the new game files after a patch, and keeps their names and loadouts.
 - **[Conflicts and crashes](https://cablemp5.github.io/repak-xtra/how-to.html#conflicts):** finds mods that change the
