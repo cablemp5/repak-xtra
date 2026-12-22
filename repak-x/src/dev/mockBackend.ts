@@ -160,6 +160,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'snapshot_create': return wait(1).then(() => { const s = { id: String(Math.floor(Date.now() / 1000)), created: Math.floor(Date.now() / 1000), files: data.mods.length * 3, bytes: data.mods.length * 3 * 4e7 }; mockSnapshots = [s, ...mockSnapshots].slice(0, 3); return s })
       case 'snapshot_import': return wait(0.8).then(() => { const s = { id: String(Math.floor(Date.now() / 1000)), created: Math.floor(Date.now() / 1000), files: 9, bytes: 3.6e8 }; mockSnapshots = [s, ...mockSnapshots]; return s })
       case 'snapshot_restore': return wait(0.6).then(() => ({ mods: 0, setup: 0 }))
+      case 'snapshot_restore_app': return null
       case 'snapshot_delete': mockSnapshots = mockSnapshots.filter((s: any) => s.id !== args?.id); return null
       case 'snapshot_missing': return null
       case 'setup_bypass': return wait(0.6).then(() => {

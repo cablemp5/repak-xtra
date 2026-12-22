@@ -23,6 +23,7 @@ mod xtra_stretch;
 #[cfg(windows)]
 mod xtra_process; // repakxtra: a names-only snapshot for the game poll
 mod xtra_snapshot; // repakxtra: mods folder snapshots (Setup > Snapshots)
+mod xtra_snapshot_app; // repakxtra: the loadouts and settings in a snapshot
 mod xtra_safety; // repakxtra: ban risk check (plugins and mods)
 mod xtra_why; // repakxtra: Why isn't this mod working? (custom/WhyNotWorking.tsx)
 mod xtra_cleanup; // repakxtra: Settings > Storage
@@ -503,8 +504,11 @@ async fn get_accent_presets() -> Result<Vec<AccentColorPreset>, String> {
 
 #[tauri::command]
 async fn get_app_settings(state: State<'_, Arc<Mutex<AppState>>>) -> Result<AppSettings, String> {
-    let state = state.lock().unwrap();
-    Ok(AppSettings {
+    Ok(app_settings(&state.lock().unwrap()))
+}
+
+fn app_settings(state: &AppState) -> AppSettings {
+    AppSettings {
         theme: state.theme.clone(),
         accent_color: state.accent_color.clone(),
         view_mode: state.view_mode.clone(),
@@ -525,7 +529,7 @@ async fn get_app_settings(state: State<'_, Arc<Mutex<AppState>>>) -> Result<AppS
         launcher_type: state.launcher_type.clone(),
         enable_animations: state.enable_animations,
         window_opacity: xtra_opacity::clamp(state.window_opacity), // repakxtra
-    })
+    }
 }
 
 #[tauri::command]
@@ -9867,7 +9871,7 @@ fn main() {
             xtra_why::xtra_why_overrides, // repakxtra
             xtra_why::xtra_load_order, // repakxtra
             xtra_safety::xtra_safety_plugins, xtra_safety::xtra_safety_remove_plugin, xtra_safety::xtra_safety_mods, // repakxtra
-            xtra_snapshot::snapshot_list, xtra_snapshot::snapshot_estimate, xtra_snapshot::snapshot_create, xtra_snapshot::snapshot_import, xtra_snapshot::snapshot_export, xtra_snapshot::snapshot_missing, xtra_snapshot::snapshot_restore, xtra_snapshot::snapshot_delete, // repakxtra
+            xtra_snapshot::snapshot_list, xtra_snapshot::snapshot_estimate, xtra_snapshot::snapshot_create, xtra_snapshot::snapshot_import, xtra_snapshot::snapshot_export, xtra_snapshot::snapshot_missing, xtra_snapshot::snapshot_restore, xtra_snapshot_app::snapshot_restore_app, xtra_snapshot::snapshot_delete, // repakxtra
             xtra_setup::setup_bypass,
             xtra_setup::setup_galacta_status,
             xtra_setup::setup_galacta_install,

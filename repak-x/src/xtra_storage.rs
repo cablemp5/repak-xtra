@@ -8,14 +8,14 @@ use std::sync::Mutex;
 /// one write at a time, and a late save never replaces a newer snapshot
 static WRITING: Mutex<u64> = Mutex::new(0);
 
-const MAX_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 fn file(name: &str) -> PathBuf {
     crate::app_dir().join(name)
 }
 
 /// An object of string values under repakxtra.* names, so no copy ever loads anything else.
-fn checked_data(v: &serde_json::Value) -> bool {
+pub(crate) fn checked_data(v: &serde_json::Value) -> bool {
     v.as_object().is_some_and(|m| m.iter().all(|(k, v)| k.starts_with("repakxtra.") && v.is_string()))
 }
 
