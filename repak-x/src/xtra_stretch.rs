@@ -1,6 +1,6 @@
 //! Temporary mode changes belong to a separate process so the app can exit at any point.
 use std::{
-    io::{Read, Write},
+    io::{BufRead, Read, Write},
     mem::{size_of, zeroed},
     process::Stdio,
     ptr::{null, null_mut},
@@ -27,6 +27,11 @@ static DISPLAY: Mutex<()> = Mutex::new(());
 static BEFORE_STRETCH: Mutex<Option<Config>> = Mutex::new(None);
 const WINDOWS_SCALES: QUERY_DISPLAY_CONFIG_FLAGS = QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE;
 const TIMEOUT: Duration = Duration::from_secs(15);
+const GAME_START: Duration = Duration::from_secs(120);
+const GAME_LOAD: Duration = Duration::from_secs(120);
+/// What the helper says when the screen is stretched, and when the game's process appears. Anything else it says goes to the log.
+const READY: &str = "ready";
+const OPENED: &str = "opened";
 
 // The source is the desktop surface. Leave the target signal and its exact timings alone.
 #[derive(Clone)]
@@ -331,19 +336,21 @@ pub async fn stretch_modes() -> Result<Vec<Vec<Size>>, String> {
 }
 
 const MODE_KEYS: [&str; 3] = ["FullscreenMode", "LastConfirmedFullscreenMode", "PreferredFullscreenMode"];
+/// Rivals may save the stretched size, which a return to Fullscreen would then use.
+const SIZE_KEYS: [&str; 4] = ["ResolutionSizeX", "ResolutionSizeY", "LastUserConfirmedResolutionSizeX", "LastUserConfirmedResolutionSizeY"];
 
-fn mode_line(line: &str) -> Option<(&str, &str)> {
+fn display_line(line: &str) -> Option<(&str, &str)> {
     let (key, value) = line.trim().split_once('=')?;
-    MODE_KEYS.contains(&key).then_some((key, value))
+    (MODE_KEYS.contains(&key) || SIZE_KEYS.contains(&key)).then_some((key, value))
 }
 
 /// Exclusive fullscreen (0) fills the monitor like Borderless (1) does, but draws at its own size whatever the desktop is.
 fn borderless(settings: &str) -> bool {
-    settings.lines().filter_map(mode_line).find(|(key, _)| *key == MODE_KEYS[0]).is_none_or(|(_, mode)| mode == "1")
+    settings.lines().filter_map(display_line).find(|(key, _)| *key == MODE_KEYS[0]).is_none_or(|(_, mode)| mode == "1")
 }
 
-fn with_modes(settings: &str, mode: impl Fn(&str) -> Option<String>) -> String {
-    settings.split_inclusive('\n').map(|line| match mode_line(line).and_then(|(key, _)| Some((key, mode(key)?))) {
+fn with_display(settings: &str, value: impl Fn(&str) -> Option<String>) -> String {
+    settings.split_inclusive('\n').map(|line| match display_line(line).and_then(|(key, _)| Some((key, value(key)?))) {
         Some((key, value)) => format!("{key}={value}{}", line.strip_prefix(line.trim_end()).unwrap_or_default()),
         None => line.to_owned(),
     }).collect()
@@ -374,30 +381,46 @@ fn switch_mode(file: &std::path::Path, stretch: bool) -> std::io::Result<()> {
     let settings = std::fs::read_to_string(file)?;
     if stretch {
         if borderless(&settings) { return Ok(()); }
-        let before: String = settings.lines().filter_map(mode_line).map(|(key, value)| format!("{key}={value}\n")).collect();
+        let before: String = settings.lines().filter_map(display_line).map(|(key, value)| format!("{key}={value}\n")).collect();
         crate::xtra_datadir::write_atomic(&kept, &before)?;
-        return crate::xtra_datadir::write_atomic(file, &with_modes(&settings, |_| Some("1".into())));
+        return crate::xtra_datadir::write_atomic(file, &with_display(&settings, |key| MODE_KEYS.contains(&key).then(|| "1".into())));
     }
     // A mode picked in the game since then wins.
     if borderless(&settings) {
         let before = std::fs::read_to_string(&kept)?;
-        crate::xtra_datadir::write_atomic(file, &with_modes(&settings, |key| {
-            before.lines().filter_map(mode_line).find(|(k, _)| *k == key).map(|(_, value)| value.to_owned())
+        crate::xtra_datadir::write_atomic(file, &with_display(&settings, |key| {
+            before.lines().filter_map(display_line).find(|(k, _)| *k == key).map(|(_, value)| value.to_owned())
         }))?;
     }
     std::fs::remove_file(kept)
 }
 
+fn saved_monitor(settings: &str) -> Option<String> {
+    let value = settings.lines().find_map(|line| line.trim().strip_prefix("MonitorID="))?;
+    Some(value.trim_matches('"').replace(r"\\", r"\"))
+}
+
+fn display_device(card: *const u16, n: u32) -> Option<DISPLAY_DEVICEW> {
+    let mut found: DISPLAY_DEVICEW = unsafe { zeroed() };
+    found.cb = size_of::<DISPLAY_DEVICEW>().try_into().ok()?;
+    (unsafe { EnumDisplayDevicesW(card, n, &mut found, 0) } != 0).then_some(found)
+}
+
+/// Where Rivals will open: the monitor in its own settings while that is connected, else the main one.
+fn game_display() -> Option<Device> {
+    let saved = game_settings().and_then(|file| std::fs::read_to_string(file).ok()).and_then(|settings| saved_monitor(&settings));
+    let cards: Vec<_> = (0..).map_while(|n| display_device(null(), n)).filter(|c| c.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0).collect();
+    let shows = |card: &&DISPLAY_DEVICEW| (0..).map_while(|n| display_device(card.DeviceName.as_ptr(), n)).any(|monitor| {
+        Some(String::from_utf16_lossy(&monitor.DeviceID).trim_end_matches('\0')) == saved.as_deref()
+    });
+    cards.iter().find(shows).or_else(|| cards.iter().find(|c| c.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0)).map(|c| c.DeviceName)
+}
+
 struct Window {
     pid: u32,
-    area: i64,
+    /// Zero while the game has no window or is minimized.
+    size: [i32; 2],
     device: Option<Device>,
-}
-impl Window {
-    fn still_on(&self, device: Device) -> bool {
-        // A minimized game has no visible client area.
-        self.area == 0 || self.device == Some(device)
-    }
 }
 unsafe extern "system" fn visit(hwnd: HWND, data: isize) -> i32 {
     let found = &mut *(data as *mut Window);
@@ -410,15 +433,16 @@ unsafe extern "system" fn visit(hwnd: HWND, data: isize) -> i32 {
         let mut r = zeroed();
         let mut origin = zeroed();
         if GetClientRect(hwnd, &mut r) != 0 && r.right >= 640 && r.bottom >= 360 {
-            let area = i64::from(r.right) * i64::from(r.bottom);
+            let area = |[w, h]: [i32; 2]| i64::from(w) * i64::from(h);
+            let size = [r.right, r.bottom];
             let mut info: MONITORINFOEXW = zeroed();
-            let Ok(size) = size_of::<MONITORINFOEXW>().try_into() else { return 1 };
-            info.monitorInfo.cbSize = size;
-            if area > found.area
+            let Ok(bytes) = size_of::<MONITORINFOEXW>().try_into() else { return 1 };
+            info.monitorInfo.cbSize = bytes;
+            if area(size) > area(found.size)
                 && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL), &mut info.monitorInfo) != 0
                 && ClientToScreen(hwnd, &mut origin) != 0
             {
-                found.area = area;
+                found.size = size;
                 let bounds = info.monitorInfo.rcMonitor;
                 let fills = GetWindowLongW(hwnd, GWL_STYLE) as u32 & (WS_CAPTION | WS_THICKFRAME) == 0
                     && origin.x == bounds.left && origin.y == bounds.top
@@ -433,17 +457,13 @@ unsafe extern "system" fn visit(hwnd: HWND, data: isize) -> i32 {
 fn game_window(pid: u32) -> Window {
     let mut w = Window {
         pid,
-        area: 0,
+        size: [0; 2],
         device: None,
     };
     unsafe {
         EnumWindows(Some(visit), &mut w as *mut Window as isize);
     }
     w
-}
-
-fn monitor(pid: u32) -> Option<Device> {
-    game_window(pid).device
 }
 
 #[derive(PartialEq)]
@@ -676,18 +696,47 @@ fn ask([w, h]: Size) -> bool {
     }
 }
 
-fn keep(confirmed: bool, elapsed: Duration, alive: bool) -> bool {
-    alive && (confirmed || elapsed < TIMEOUT)
-}
-
 const UNSUPPORTED: i32 = 3;
 const BORDERLESS: i32 = 4;
 const SIGNAL_CHANGED: i32 = 5;
 const DECLINED: i32 = 6;
 const FULLSCREEN: i32 = 7;
 const BARS: i32 = 8;
+const NO_GAME: i32 = 9;
+const OTHER_MONITOR: i32 = 10;
 
-fn guard(request: Size, pid: u32) -> Option<i32> {
+/// One stretched session, from Launch to the game closing.
+#[derive(Default)]
+struct Play {
+    opened: bool,
+    filled: bool,
+    /// When the window last sat right, or the process appeared.
+    since: Duration,
+}
+
+impl Play {
+    /// Rivals shows its window while it still loads and can't follow the screen yet, so only a mismatch that lasts ends the stretch.
+    fn ended(&mut self, now: Duration, window: Option<&Window>, device: &Device) -> Option<i32> {
+        let Some(window) = window else {
+            return if self.opened { Some(0) } else { (now >= GAME_START).then_some(NO_GAME) };
+        };
+        if !self.opened { (self.opened, self.since) = (true, now); }
+        if window.device == Some(*device) || (self.filled && window.size == [0; 2]) {
+            (self.filled, self.since) = (true, now);
+            return None;
+        }
+        let elsewhere = window.device.is_some();
+        let limit = if self.filled || elsewhere { TIMEOUT } else { GAME_LOAD };
+        (now.saturating_sub(self.since) >= limit).then_some(if self.filled { 0 } else if elsewhere { OTHER_MONITOR } else { BORDERLESS })
+    }
+}
+
+fn say(line: &str) {
+    let mut out = std::io::stdout();
+    let _ = writeln!(out, "{line}").and_then(|()| out.flush());
+}
+
+fn guard(request: Size) -> Option<i32> {
     crate::xtra_capture::per_monitor_dpi();
     let (tx, rx) = std::sync::mpsc::channel();
     let closed = tx.clone();
@@ -695,10 +744,10 @@ fn guard(request: Size, pid: u32) -> Option<i32> {
         let _ = std::io::stdin().read_exact(&mut [0]);
         let _ = closed.send(false);
     });
-    if crate::game_start_info()?.1 != pid {
+    if crate::game_start_info().is_some() {
         return None;
     }
-    let device = monitor(pid)?;
+    let device = game_display()?;
     let config = Config::read()?;
     let i = config.find(&device)?;
     let Some(original) = config.size(i) else { return Some(UNSUPPORTED) };
@@ -711,8 +760,8 @@ fn guard(request: Size, pid: u32) -> Option<i32> {
             .is_some_and(|c| c.submit(SDC_VALIDATE))
     }) else { return Some(UNSUPPORTED) };
     let selected = config.stretch(i, request)?;
-    if rx.try_recv().is_ok() || monitor(pid) != Some(device) {
-        return None;
+    if rx.try_recv().is_ok() {
+        return Some(0);
     }
     if !selected.apply(&target, request) {
         return Some(UNSUPPORTED);
@@ -730,11 +779,11 @@ fn guard(request: Size, pid: u32) -> Option<i32> {
         },
         verified: false,
     };
-    let applied = Instant::now();
     let live = Config::read()?;
     let scaling = live.paths[restore.session.index(&live)?].targetInfo.scaling;
     restore.session.scaling = scaling;
-    let mut confirmed = Config::query(WINDOWS_SCALES).is_some_and(|c| fills_panel(&c, &target));
+    let confirmed = Config::query(WINDOWS_SCALES).is_some_and(|c| fills_panel(&c, &target));
+    say(&format!("{original:?} to {request:?} {}", describe(&device).unwrap_or_else(|| "on a display that could not be read".into())));
     if !confirmed && !may_fill(scaling) {
         return Some(BARS);
     }
@@ -742,45 +791,40 @@ fn guard(request: Size, pid: u32) -> Option<i32> {
         return Some(SIGNAL_CHANGED);
     }
     restore.verified = true;
-    // Borderless Rivals must follow the new desktop size before it is kept.
-    while monitor(pid) != Some(device) {
-        if applied.elapsed() >= Duration::from_secs(4) || rx.recv_timeout(Duration::from_millis(100)).is_ok() {
-            return Some(BORDERLESS);
-        }
-    }
-    let start = Instant::now();
     // The signal is unchanged by now, so a picture that fills the panel leaves nothing to ask.
     if !confirmed {
         thread::spawn(move || {
             let _ = tx.send(ask(request));
         });
+        if rx.recv_timeout(TIMEOUT) != Ok(true) { return Some(DECLINED); }
     }
+    say(READY);
+    let (start, mut play) = (Instant::now(), Play::default());
     loop {
-        if !keep(
-            confirmed,
-            start.elapsed(),
-            crate::game_start_info().is_some_and(|p| p.1 == pid) && game_window(pid).still_on(device),
-        ) {
-            break;
+        let window = crate::game_start_info().map(|(_, pid)| game_window(pid));
+        let (opened, filled) = (play.opened, play.filled);
+        let ended = play.ended(start.elapsed(), window.as_ref(), &device);
+        if play.opened && !opened { say(OPENED); }
+        if play.filled && !filled {
+            say(&format!("the game filled the stretched screen {} s after Launch", start.elapsed().as_secs()));
+            if !game_borderless() { return Some(FULLSCREEN); }
         }
-        match rx.recv_timeout(Duration::from_millis(if confirmed { 1500 } else { 250 })) {
-            Ok(true) if start.elapsed() < TIMEOUT => confirmed = true,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-            _ => break,
+        if ended.is_some() {
+            if let Some(window) = window { say(&format!("the game window ended at {:?}", window.size)); }
+            return ended;
         }
+        if rx.recv_timeout(Duration::from_millis(if play.filled { 1500 } else { 500 })).is_ok() { return Some(0); }
     }
-    let playing = crate::game_start_info().is_some_and(|p| p.1 == pid);
-    Some(if playing && !confirmed { DECLINED } else { 0 })
 }
 
 pub fn helper() -> bool {
     if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new(GUARD)) {
         return false;
     }
-    let mut bytes = [0; 12];
+    let mut bytes = [0; 8];
     if std::io::stdin().read_exact(&mut bytes).is_ok() {
         let number = |i| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
-        std::process::exit(guard([number(0), number(4)], number(8)).unwrap_or(2));
+        std::process::exit(guard([number(0), number(4)]).unwrap_or(2));
     }
     true
 }
@@ -801,41 +845,22 @@ pub fn prepare(request: Option<Size>) -> Option<(u64, Size)> {
         .map(|size| (id, size))
 }
 
-fn wait_for_pid(id: u64, mut poll: impl FnMut() -> (Duration, Option<u32>), mut pause: impl FnMut()) -> Option<u32> {
-    while LAUNCH.load(Ordering::Acquire) == id {
-        let (elapsed, pid) = poll();
-        if elapsed >= Duration::from_secs(90) { return None; }
-        if pid.is_some() { return pid; }
-        pause();
-    }
-    None
+fn note(line: &str) {
+    log::info!("[stretch] {line}");
+    // The log is buffered, and these few lines are what explains a stretch that never showed.
+    log::logger().flush();
 }
 
-pub fn launch(app: tauri::AppHandle, (id, request): (u64, Size), pid: Option<u32>) {
+/// Waits for the stretch to land or fail, because Rivals sizes its window to the desktop as it opens and can't follow while loading.
+pub fn before_launch(app: tauri::AppHandle, (id, request): (u64, Size)) {
+    let (ready, stretched) = std::sync::mpsc::channel();
     thread::spawn(move || {
         use tauri::Emitter;
-        crate::xtra_capture::per_monitor_dpi();
-        if LAUNCH.load(Ordering::Acquire) != id { return; }
-        let pid = pid.or_else(|| {
-            // The launch record has already been restored. Slow launchers get a separate, cancellable wait.
-            let start = Instant::now();
-            let _ = app.emit("stretch-wait", (id, true));
-            let found = wait_for_pid(id, || (start.elapsed(), crate::game_start_info().map(|p| p.1)),
-                || thread::park_timeout(Duration::from_millis(500)));
-            let _ = app.emit("stretch-wait", (id, false));
-            found
-        });
-        log::info!("[stretch] {request:?} requested, game process {pid:?}");
-        let Some(pid) = pid else {
-            if LAUNCH.load(Ordering::Acquire) == id {
-                let _ = app.emit("stretch-unavailable", "Rivals didn’t start within two minutes. Launch again to use stretch.");
-            }
-            return;
-        };
+        note(&format!("{request:?} requested"));
         // Let the previous helper finish restoring before the new one snapshots the display.
         let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
-        let result = watch(id, request, pid);
-        log::info!("[stretch] ended with {}", outcome(result));
+        let result = watch(id, request, ready, |waiting| { let _ = app.emit("stretch-wait", (id, waiting)); });
+        note(&format!("ended with {}", outcome(result)));
         BEFORE_STRETCH.lock().unwrap_or_else(|e| e.into_inner()).take();
         let reason = match result {
             Ok(0) => return,
@@ -847,6 +872,8 @@ pub fn launch(app: tauri::AppHandle, (id, request): (u64, Size), pid: Option<u32
             Ok(FULLSCREEN) => "Rivals didn’t switch to Borderless, and it can’t stretch without it. Set Display Mode to Borderless in the game, then launch again.",
             Ok(BORDERLESS) => "Rivals didn’t fill the game monitor. Set the game to Borderless and launch again.",
             Ok(SIGNAL_CHANGED) => "The display driver changed scaling, timing, or color settings. Turn on GPU scaling in your graphics software or try a different resolution.",
+            Ok(NO_GAME) => "Rivals didn’t start within two minutes, so your screen is back to normal. Launch again to use stretch.",
+            Ok(OTHER_MONITOR) => "Rivals opened on a monitor that wasn’t stretched. Choose your monitor in the game’s display settings, then launch again.",
             Ok(BARS) => "Your graphics software is set to keep black bars. Set its scaling to Full-screen or Full panel, then launch again. In NVIDIA Control Panel, that’s under Adjust desktop size and position.",
             _ => "Windows couldn’t verify the game display. Check your display settings before retrying.",
         };
@@ -854,6 +881,7 @@ pub fn launch(app: tauri::AppHandle, (id, request): (u64, Size), pid: Option<u32
             let _ = app.emit("stretch-unavailable", reason);
         }
     });
+    let _ = stretched.recv_timeout(TIMEOUT * 2);
 }
 
 /// A stretch that never showed leaves no other trace, so the log names how each one ended.
@@ -865,48 +893,50 @@ fn outcome(result: Result<i32, ()>) -> String {
         Ok(BORDERLESS) => "the game window not filling the monitor".into(),
         Ok(SIGNAL_CHANGED) => "the driver changing scaling, timing, or color".into(),
         Ok(BARS) => "the driver keeping black bars".into(),
+        Ok(NO_GAME) => "Rivals not starting in time".into(),
+        Ok(OTHER_MONITOR) => "Rivals on another monitor".into(),
         Ok(DECLINED) => "the Keep question answered No or not answered in time".into(),
         Ok(code) => format!("helper exit code {code}"),
         Err(()) => "a cancel, or the helper not running".into(),
     }
 }
 
-fn watch(id: u64, [w, h]: Size, pid: u32) -> Result<i32, ()> {
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(90) && LAUNCH.load(Ordering::Acquire) == id {
-        if crate::game_start_info().is_none_or(|p| p.1 != pid) {
-            return Ok(0);
-        }
-        if let Some(device) = monitor(pid) {
-            if !game_borderless() { return Ok(FULLSCREEN); }
-            *BEFORE_STRETCH.lock().unwrap_or_else(|e| e.into_inner()) = Config::read();
-            let mut child = crate::hidden_command(std::env::current_exe().map_err(|_| ())?)
-                .arg(GUARD)
-                .stdin(Stdio::piped())
-                .spawn()
-                .map_err(|_| ())?;
-            let mut pipe = child.stdin.take().ok_or(())?;
-            for value in [w, h, pid] {
-                pipe.write_all(&value.to_le_bytes()).map_err(|_| ())?;
-            }
-            let mut described = Some(Instant::now());
-            while LAUNCH.load(Ordering::Acquire) == id {
-                if described.is_some_and(|since| since.elapsed() > Duration::from_secs(3)) {
-                    described = None;
-                    log::info!("[stretch] {}", describe(&device).unwrap_or_else(|| "the display could not be read".into()));
-                }
-                if let Some(status) = child.try_wait().map_err(|_| ())? {
-                    return status.code().ok_or(());
-                }
-                thread::park_timeout(Duration::from_millis(250));
-            }
-            drop(pipe);
-            child.wait().map_err(|_| ())?;
-            return Ok(0);
-        }
-        thread::park_timeout(Duration::from_millis(500));
+fn watch(id: u64, [w, h]: Size, ready: std::sync::mpsc::Sender<()>, slow_start: impl Fn(bool)) -> Result<i32, ()> {
+    use std::sync::mpsc::RecvTimeoutError::Disconnected;
+    if LAUNCH.load(Ordering::Acquire) != id { return Err(()); }
+    *BEFORE_STRETCH.lock().unwrap_or_else(|e| e.into_inner()) = Config::read();
+    let mut child = crate::hidden_command(std::env::current_exe().map_err(|_| ())?)
+        .arg(GUARD)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|_| ())?;
+    let mut pipe = child.stdin.take().ok_or(())?;
+    for value in [w, h] {
+        pipe.write_all(&value.to_le_bytes()).map_err(|_| ())?;
     }
-    if LAUNCH.load(Ordering::Acquire) == id { Ok(BORDERLESS) } else { Err(()) }
+    let out = child.stdout.take().ok_or(())?;
+    let (tx, lines) = std::sync::mpsc::channel();
+    thread::spawn(move || std::io::BufReader::new(out).lines().map_while(Result::ok).try_for_each(|line| tx.send(line)));
+    let (start, mut opened, mut told) = (Instant::now(), false, false);
+    while LAUNCH.load(Ordering::Acquire) == id {
+        match lines.recv_timeout(Duration::from_millis(250)) {
+            Ok(line) if line == READY => { let _ = ready.send(()); }
+            Ok(line) if line == OPENED => opened = true,
+            Ok(line) => note(&line),
+            Err(Disconnected) => break,
+            Err(_) => {}
+        }
+        let slow = !opened && start.elapsed() > Duration::from_secs(30);
+        if slow != told {
+            told = slow;
+            slow_start(slow);
+        }
+    }
+    if told { slow_start(false); }
+    // The helper puts the screen back when this closes.
+    drop(pipe);
+    child.wait().map_err(|_| ())?.code().ok_or(())
 }
 
 #[cfg(test)]
@@ -931,17 +961,12 @@ mod tests {
         assert_ne!(prior, cancelled);
         assert_eq!(prepare(None), None);
         assert_ne!(LAUNCH.load(Ordering::Acquire), cancelled);
-        assert!(watch(prior, [16, 10], 0).is_err());
+        assert!(watch(prior, [16, 10], std::sync::mpsc::channel().0, |_| {}).is_err());
         let id = LAUNCH.load(Ordering::Acquire);
         cancel_stretch(Some(prior));
-        let mut seen = 0;
-        let slow = wait_for_pid(id, || {
-            seen += 1;
-            (Duration::from_secs(seen*20), (seen==3).then_some(123))
-        }, || {});
-        assert_eq!(slow, Some(123));
-        assert_eq!(wait_for_pid(id, || (Duration::from_secs(90),None), || panic!()),None);
-        assert_eq!(wait_for_pid(id, || (Duration::ZERO,None), || cancel_stretch(Some(id))),None);
+        assert_eq!(LAUNCH.load(Ordering::Acquire), id, "an old Skip button leaves the new launch alone");
+        cancel_stretch(Some(id));
+        assert_ne!(LAUNCH.load(Ordering::Acquire), id);
     }
 
     #[test]
@@ -949,7 +974,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("GameUserSettings.ini");
         let kept = dir.path().join("GameUserSettings.ini.before-stretch");
-        let saved = |a: u8, b: u8| format!("[/Script/Marvel.MarvelGameUserSettings]\r\nResolutionSizeX=1920\r\nFullscreenMode={a}\r\nLastConfirmedFullscreenMode={b}\r\nPreferredFullscreenMode={a}\r\nbUseVSync=False\r\n");
+        let saved = |a: u8, b: u8| format!("[/Script/Marvel.MarvelGameUserSettings]\r\nResolutionSizeX=1920\r\nResolutionSizeY=1200\r\nFullscreenMode={a}\r\nLastConfirmedFullscreenMode={b}\r\nPreferredFullscreenMode={a}\r\nbUseVSync=False\r\n");
         let read = || std::fs::read_to_string(&file).unwrap();
         for (a, b) in [(0, 0), (2, 0)] {
             std::fs::write(&file, saved(a, b)).unwrap();
@@ -958,6 +983,8 @@ mod tests {
             switch_mode(&file, true).unwrap();
             switch_mode(&file, true).unwrap();
             assert_eq!(read(), saved(1, 1));
+            // the game saves the size it ran at
+            std::fs::write(&file, saved(1, 1).replace("=1920", "=1600")).unwrap();
             switch_mode(&file, false).unwrap();
             assert_eq!(read(), saved(a, b));
             assert!(!kept.exists());
@@ -1254,21 +1281,33 @@ mod tests {
     }
 
     #[test]
-    fn windowed_play_ends_stretch_but_minimizing_does_not() {
-        let mut window = Window { pid: 1, area: 0, device: None };
-        assert!(window.still_on([1; 32]));
-        window.area = 1280 * 720;
-        assert!(!window.still_on([1; 32]));
-        window.device = Some([1; 32]);
-        assert!(window.still_on([1; 32]));
-        assert!(!window.still_on([2; 32]));
+    fn a_stretch_waits_for_a_loading_game_and_ends_with_it() {
+        const HERE: Device = [1; 32];
+        let window = |size, device| Window { pid: 1, size, device };
+        let (loading, full) = (window([1920, 1200], None), window([1600, 1200], Some(HERE)));
+        let (gone, small, other) = (window([0; 2], None), window([1280, 720], None), window([1920, 1080], Some([2; 32])));
+        let run = |steps: &[(u64, Option<&Window>)]| {
+            let mut play = Play::default();
+            steps.iter().find_map(|&(at, w)| play.ended(Duration::from_secs(at), w, &HERE).map(|code| (at, code)))
+        };
+        assert_eq!(run(&[(0, None), (60, None), (119, None)]), None, "a slow launcher");
+        assert_eq!(run(&[(0, None), (120, None)]), Some((120, NO_GAME)));
+        assert_eq!(run(&[(40, Some(&gone)), (50, Some(&loading)), (150, Some(&loading)), (155, Some(&full)), (4000, Some(&full))]), None, "a slow load");
+        assert_eq!(run(&[(40, Some(&loading)), (160, Some(&loading))]), Some((160, BORDERLESS)));
+        assert_eq!(run(&[(40, Some(&loading)), (50, None)]), Some((50, 0)), "closed while loading");
+        assert_eq!(run(&[(40, Some(&other)), (54, Some(&other)), (55, Some(&other))]), Some((55, OTHER_MONITOR)));
+        assert_eq!(run(&[(40, Some(&full)), (50, Some(&small)), (54, Some(&full)), (60, Some(&small)), (68, Some(&full))]), None, "a mode change in passing");
+        assert_eq!(run(&[(40, Some(&full)), (50, Some(&small)), (55, Some(&small))]), Some((55, 0)), "windowed play");
+        assert_eq!(run(&[(40, Some(&full)), (900, Some(&gone)), (901, Some(&full)), (902, None)]), Some((902, 0)), "minimized, then closed");
     }
 
     #[test]
-    fn confirmation_never_outlives_the_game() {
-        assert!(keep(false, Duration::from_secs(14), true));
-        assert!(!keep(false, TIMEOUT, true));
-        assert!(keep(true, TIMEOUT, true));
-        assert!(!keep(true, TIMEOUT, false));
+    fn the_monitor_rivals_saved_is_read_the_way_windows_names_it() {
+        let saved = r#"MonitorIndex=-1
+MonitorID="MONITOR\\GBT2709\\{4d36e96e-e325-11ce-bfc1-08002be10318}\\0002"
+ResolutionSizeX=2560"#;
+        assert_eq!(saved_monitor(saved).as_deref(), Some(r"MONITOR\GBT2709\{4d36e96e-e325-11ce-bfc1-08002be10318}\0002"));
+        assert_eq!(saved_monitor("ResolutionSizeX=2560"), None);
+        assert!(game_display().is_none_or(|device| device[0] == u16::from(b'\\')), "a display device name");
     }
 }

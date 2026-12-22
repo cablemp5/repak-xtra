@@ -6330,6 +6330,9 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
     }
     info!("Recreated launch_record with value 0 (skip launcher)");
 
+    #[cfg(windows)]
+    if let Some(request) = stretch { xtra_stretch::before_launch(app.clone(), request); }
+
     // Launch the game via selected launcher (running with parent admin rights)
     #[cfg(target_os = "windows")]
     let launch_result = {
@@ -6377,8 +6380,6 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
 
             // Spawn a background task to restore the launch_record after the game starts
             let launch_record_path_clone = launch_record_path.clone();
-            #[cfg(windows)]
-            let display_app = app.clone();
             std::thread::spawn(move || {
                 use sysinfo::{ProcessRefreshKind, RefreshKind, System};
 
@@ -6428,10 +6429,6 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
                         {
                             let process_name = process.name().to_string_lossy().to_lowercase();
                             if process_name == "marvel-win64-shipping.exe" {
-                                #[cfg(windows)]
-                                if let Some(request) = stretch {
-                                    xtra_stretch::launch(display_app.clone(), request, Some(_pid.as_u32()));
-                                }
                                 info!("Game process detected, waiting 2 more seconds before restoring launch_record");
                                 std::thread::sleep(std::time::Duration::from_secs(2));
                                 found = true;
@@ -6448,10 +6445,6 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
 
                 if !game_started {
                     warn!("Timeout waiting for game to start, restoring launch_record anyway");
-                    #[cfg(windows)]
-                    if let Some(request) = stretch {
-                        xtra_stretch::launch(display_app, request, None);
-                    }
                 }
 
                 // DELETE and RECREATE with original value
@@ -6482,6 +6475,8 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
         }
         Err(e) => {
             error!("Failed to launch game: {}", e);
+            #[cfg(windows)]
+            if let Some((id, _)) = stretch { xtra_stretch::cancel_stretch(Some(id)); }
             Err(format!(
                 "Failed to launch game. Please ensure Steam is installed. Error: {}",
                 e

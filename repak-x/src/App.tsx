@@ -642,7 +642,7 @@ function App() {
     const waiting = new Map<number, number>()
     const slow = listen<[number, boolean]>('stretch-wait', ({ payload: [id, pending] }) => {
       if (pending) {
-        const toast = alert.info('Waiting for Rivals', 'Stretch will start when the game opens.', {
+        const toast = alert.info('Waiting for Rivals', 'Your screen goes back to normal if the game doesn’t open.', {
           duration: 90000, action: { label: 'Skip stretch', onClick: () => { void invoke('cancel_stretch', { id }) } },
         })
         waiting.set(id, toast)

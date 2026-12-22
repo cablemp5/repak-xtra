@@ -29,7 +29,7 @@ export function stretchChoice(store?: Pick<Storage, 'getItem'>): Size | null {
   } catch { return null }
 }
 
-// Explicit sizes must be safe on every possible game monitor. Auto resolves after launch.
+// Explicit sizes must be safe on every possible game monitor. Auto resolves at Launch.
 export function choices(displays: Size[][]) {
   const ratios = auto.filter(ratio => displays.some(modes => modes.some(size => family(size) === family(ratio))))
   const common = (displays[0] ?? []).filter(size =>
@@ -104,7 +104,7 @@ export default function StretchSetting({ alert }: { alert: ReturnType<typeof use
   return <div className="setting-section">
     <h3>Stretched resolution{' '}<span className="exp-tag"><TriangleAlert size={12} aria-hidden="true" />Experimental</span></h3>
     <div className="setting-group">
-      <p className="setting-hint">Launching from here switches Rivals to Borderless. Your desktop stretches too while you play.</p>
+      <p className="setting-hint">Launching from here switches Rivals to Borderless. Your desktop stretches too, from Launch until you close the game.</p>
       <div className="segmented-control" role="group" aria-label="Stretched resolution on launch" style={{ maxWidth: '520px' }}>
         {['Off', '16:10', '4:3'].map(label => {
           const first = modes?.find(size => family(size) === label)
