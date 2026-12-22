@@ -4,3 +4,5 @@
 - Changed every warning in Mod setup to say what is wrong next to the button that fixes it
 - Moved Guided setup to First-time setup under Advanced
 - Removed the Project Galacta folder choice, so new installs go in the mods folder and updates stay where it already is
+- Removed the guide hints from Smart loadouts, the Mod Updater, KO Editor, and Sound Editor, and the Guides button from the header, with every guide still in Settings under Help
+- Fixed Advanced in the Mod Updater looking like another group of mods

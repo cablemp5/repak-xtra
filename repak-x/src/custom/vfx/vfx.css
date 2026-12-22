@@ -143,8 +143,7 @@ button.vf-assets-toggle:hover { color: var(--text-primary) !important; }
 .vf-body > .vf-warn { margin-top: -4px; }   /* the body gap is 20px: the search row, the notice, the divider and Advanced sit 16px apart box to box */
 .vf-adv { margin-top: -4px; }
 .vf-adv-title { margin: 0; font: inherit; }
-.vf-adv-title > .ia-toggle { gap: 8px; height: 32px !important; margin-left: -2px; font-size: var(--fs-group) !important; font-weight: 600 !important; color: var(--text-primary) !important; }   /* a heading like the groups' */
-.vf-adv-title > .ia-toggle .ia-caret { color: var(--text-secondary); }
+.vf-adv-title > .ia-toggle { height: 32px !important; margin-left: -2px; }   /* gray like the install card's, so it reads as a fold and not as one more group of mods */
 .vf-adv-body { display: flex; flex-direction: column; padding: 4px 0 0 0; }
 .vf-set { padding: 20px 0 20px; }
 .vf-set + .vf-set { border-top: 1px solid var(--panel-border); }
