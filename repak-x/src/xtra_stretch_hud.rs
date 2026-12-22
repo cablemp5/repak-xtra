@@ -4,7 +4,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::vfx_updater::progress::NoOpProgressSink;
-use crate::vfx_updater::uasset_tool::{convert_json_to_uassets, convert_uassets_to_json, extract_vanilla_assets, pack_to_iostore};
+use crate::vfx_updater::uasset_tool::{convert_json_to_uassets, convert_uassets_to_json, pack_to_iostore};
 
 pub(crate) const ID: &str = "stretched-hud";
 const RULE: &str = "MarvelDPIScalingRuleBP";
@@ -121,7 +121,8 @@ pub(crate) async fn make(tool: &Path, usmap: &str, paks: &Path, work: &Path, out
     let s = |p: &Path| p.to_string_lossy().to_string();
     let [legacy, json, edited, rebuilt, staged] = ["legacy", "json", "edited", "rt", "mod"].map(|d| work.join(d));
     let sink = NoOpProgressSink;
-    extract_vanilla_assets(tool, &s(paks), &s(&legacy), &inputs(), &sink).await?;
+    // Without their dependencies: every edited field is the engine's own, and those are 1,400 more files.
+    crate::xtra_ko::extract(paks, &legacy, inputs(), false).await?;
     convert_uassets_to_json(tool, usmap, &s(&legacy), &s(&json), &sink).await?;
 
     let mut made = Vec::new();
