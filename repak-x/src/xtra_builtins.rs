@@ -695,8 +695,9 @@ async fn build(app: &tauri::AppHandle, id: &str, dir: &Path, paks: &Path) -> Res
     *IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.to_string());
     let _flight = Flight;
     let build_at_start = game_build(paks);
-    // already made by a build it waited behind: not twice
-    if view(id, &load().get(id).cloned().unwrap_or_default(), dir, &build_at_start).current {
+    // made, failed, or turned off while it waited its turn
+    let now = view(id, &load().get(id).cloned().unwrap_or_default(), dir, &build_at_start);
+    if !now.on || now.current || now.gave_up {
         return Ok(());
     }
     let work = std::env::temp_dir().join("repak-x").join("xbuiltin").join(id);

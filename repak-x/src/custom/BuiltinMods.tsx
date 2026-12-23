@@ -46,10 +46,16 @@ export const stretchHudOn = () => Boolean(snap.hud?.on)
 export const stretchHudBusy = () => snap.busy.has(STRETCH_HUD)
 /** Resolves once the stretched resolution HUD matches its settings and is not building or moving files: Rivals reads its mods only as it starts. */
 export async function stretchHudSettled() {
+  await settleNow()
+  if (!stretchHudWanted()) return
+  await load() // the game may have updated since the list was read
+  await settleNow()
+}
+/** Started in the same step, so it counts as busy at once: a check still asking whether Rivals runs then finds nothing left to do. */
+function settleNow() {
   const { hud } = snap, on = stretchHudWanted()
-  // Started here, so it counts as busy at once: a check still asking whether Rivals runs then finds nothing left to do.
   if (hud && !stretchHudBusy() && (hud.on !== on || (on && !hud.current && !hud.error))) void change(STRETCH_HUD, { on })
-  await new Promise<void>(done => {
+  return new Promise<void>(done => {
     if (!stretchHudBusy()) { done(); return }
     const off = subscribe(() => { if (!stretchHudBusy()) { off(); done() } })
   })

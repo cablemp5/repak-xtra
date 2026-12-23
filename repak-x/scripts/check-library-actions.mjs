@@ -109,10 +109,13 @@ export default async function checkLibrary(server) {
     await builtins.stretchHudSettled()
     await builtins.stretchHudSettled()
     assert.deepEqual(sets, [{ id: 'stretched-hud', on: true }], 'Launch rebuilds an out of date HUD first, once')
+    hud.current = false
+    await builtins.stretchHudSettled()
+    assert.equal(sets.length, 2, 'Launch notices a game update that landed since the list was read')
     Object.assign(hud, { current: false, error: 'No space left' })
     await builtins.loadBuiltins()
     await builtins.stretchHudSettled()
-    assert.equal(sets.length, 1, 'a build that failed does not hold up every launch')
+    assert.equal(sets.length, 2, 'a build that failed does not hold up every launch')
     localStorage.removeItem(stretchKey())
     tauri.invoke = invoke
   }
