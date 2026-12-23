@@ -89,7 +89,7 @@ export function SnapshotCard({ alert }: { alert: Alert }) {
           <button type="button" className={setupBtn()} disabled={locked || !list} onClick={make}><Archive size={14} aria-hidden="true" />{busy === 'make' ? 'Copying…' : 'Make a backup'}</button>
         </>}
         more={<div className="su-row-text">
-          <p>Make one before you verify game files in Steam, reinstall, or move the game. Restore puts back only what went missing, so later changes stay.</p>
+          <p>Make one before you verify game files in Steam, reinstall, or move the game. Later changes stay, except that a setting at its default goes back to the one in the backup.</p>
           <p>Loadout pictures and videos are not saved, so keep a copy of any you added. To make the previews again, click Generate all previews in Loadouts.</p>
           <p>{estimate ? `${plural(estimate[0], 'file')}, about ${size(estimate[1])} each. ` : ''}The newest 3 are kept.</p>
         </div>} />
