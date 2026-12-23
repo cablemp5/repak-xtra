@@ -1,6 +1,7 @@
-//! repakxtra: snapshots copy ~mods and the Setup files; restore puts back only what is gone, never overwriting, so it cannot undo later changes
+//! repakxtra: snapshots copy ~mods, the Setup files, and the loadouts and settings (xtra_snapshot_app.rs); restore puts back only the files that are gone, never overwriting one
 //! A mod counts as there under another priority or switched off (.bak_repak), so restore never doubles one
 
+use crate::xtra_snapshot_app;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
@@ -46,7 +47,7 @@ fn sweep_staging_in(root: &Path, before: std::time::SystemTime) {
 }
 
 /// Every file under `dir` as (path relative to `dir`, size).
-fn files(dir: &Path) -> Vec<(PathBuf, u64)> {
+pub(crate) fn files(dir: &Path) -> Vec<(PathBuf, u64)> {
     WalkDir::new(dir).into_iter().filter_map(Result::ok).filter(|e| e.file_type().is_file())
         .filter_map(|e| Some((e.path().strip_prefix(dir).ok()?.to_path_buf(), e.metadata().ok()?.len())))
         .collect()
@@ -137,7 +138,7 @@ fn copy_all(list: &[(PathBuf, u64)], from: &Path, to: &Path, prev: Option<&Path>
     Ok(())
 }
 
-fn create_at(root: &Path, id: &str, mods: &Path, win64: &Path) -> Result<Snapshot, String> {
+fn create_at(root: &Path, id: &str, mods: &Path, win64: &Path, app: &[(&str, Vec<u8>)]) -> Result<Snapshot, String> {
     // a folder that cannot be read would leave a partial copy that looks whole: refuse before copying or pruning
     let unread = |e: String| format!("Could not read every file, so no backup was made: {e}");
     let (m, s) = (try_files(mods).map_err(unread)?, try_setup_files(win64).map_err(unread)?);
@@ -149,7 +150,9 @@ fn create_at(root: &Path, id: &str, mods: &Path, win64: &Path) -> Result<Snapsho
     let _ = fs::remove_dir_all(&staging);
     let prev = list_at(root).first().map(|x| root.join(&x.id));
     let made = copy_all(&m, mods, &staging.join("mods"), prev.as_ref().map(|p| p.join("mods")).as_deref())
-        .and_then(|_| copy_all(&s, win64, &staging.join("win64"), prev.as_ref().map(|p| p.join("win64")).as_deref()));
+        .and_then(|_| copy_all(&s, win64, &staging.join("win64"), prev.as_ref().map(|p| p.join("win64")).as_deref()))
+        .and_then(|_| fs::create_dir_all(staging.join(xtra_snapshot_app::DIR)))
+        .and_then(|_| app.iter().try_for_each(|(name, bytes)| fs::write(staging.join(xtra_snapshot_app::DIR).join(name), bytes)));
     let _ = fs::write(staging.join(OF), mods.to_string_lossy().as_bytes());
     if let Err(e) = made {
         let _ = fs::remove_dir_all(&staging);
@@ -239,7 +242,7 @@ fn list_at(root: &Path) -> Vec<Snapshot> {
         let id = e.file_name().to_string_lossy().to_string();
         let created = id.parse().ok()?;
         let mut all = files(&e.path());
-        all.retain(|(p, _)| p.as_path() != Path::new(OF));
+        all.retain(|(p, _)| p.as_path() != Path::new(OF) && !p.starts_with(xtra_snapshot_app::DIR));
         Some(Snapshot { id, created, files: all.len(), bytes: all.iter().map(|f| f.1).sum() })
     }).collect();
     out.sort_by(|a, b| b.created.cmp(&a.created));
@@ -379,7 +382,7 @@ fn restore_at(snap: &Path, mods: &Path, win64: &Path) -> Result<Restored, String
 }
 
 /// Snapshot ids are folder names: digits only, so an id never reaches outside the snapshots folder.
-fn snap_dir(id: &str) -> Result<PathBuf, String> {
+pub(crate) fn snap_dir(id: &str) -> Result<PathBuf, String> {
     if id.is_empty() || !id.bytes().all(|c| c.is_ascii_digit()) {
         return Err("Unknown backup".into());
     }
@@ -392,7 +395,7 @@ fn dirs_of(state: &State<'_, Arc<Mutex<crate::AppState>>>) -> Result<(PathBuf, P
     Ok((mods, win64))
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
@@ -434,12 +437,14 @@ pub async fn snapshot_import(path: String) -> Result<Snapshot, String> {
     blocking(move || { fs::create_dir_all(root()).map_err(|e| e.to_string())?; import_at(&root(), &id, &zip) }).await
 }
 
+/// `page`: the page's loadouts and settings (custom/backupApp.ts).
 #[tauri::command]
-pub async fn snapshot_create(state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Snapshot, String> {
+pub async fn snapshot_create(page: serde_json::Value, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Snapshot, String> {
     let _alone = crate::xtra_mutation::alone("a backup")?; // no mod change mixes file versions into the copy
     let (mods, win64) = dirs_of(&state)?;
     let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs().to_string();
-    blocking(move || create_at(&root(), &id, &mods, &win64)).await
+    let app = xtra_snapshot_app::collect(&page, &state.lock().unwrap())?;
+    blocking(move || create_at(&root(), &id, &mods, &win64, &app)).await
 }
 
 /// The snapshot is of another mods folder that is still there (another install of the game).
@@ -478,6 +483,10 @@ pub async fn snapshot_delete(id: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn create_at(root: &Path, id: &str, mods: &Path, win64: &Path) -> Result<Snapshot, String> {
+        super::create_at(root, id, mods, win64, &[])
+    }
 
     fn put(p: &Path, body: &str) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -907,5 +916,31 @@ mod tests {
         assert_eq!(restore_at(&root.join("1"), &mods, &win64).unwrap(), Restored { mods: 1, setup: 0 });
         assert_eq!(fs::read_to_string(mods.join("Sub/Cool_999_P.utoc")).unwrap(), "utoc", "under the surviving pak's name");
         assert!(!mods.join("Cool_9_P.utoc").exists());
+    }
+
+    #[test]
+    fn the_app_folder_is_kept_apart_from_the_files() {
+        let t = tempfile::tempdir().unwrap();
+        let (root, mods, win64) = (t.path().join("snaps"), t.path().join("mods"), t.path().join("win64"));
+        let app = [("page.json", br#"{"repakxtra.loadouts":"private"}"#.to_vec())];
+        assert!(super::create_at(&root, "1", &mods, &win64, &app).is_err(), "no mods: it could push out a backup that has them");
+        put(&mods.join("A_P.pak"), "a");
+        let s = super::create_at(&root, "1", &mods, &win64, &app).unwrap();
+        assert_eq!((s.files, s.bytes), (1, 1), "the start-up check compares missing mods with this count");
+        assert_eq!(fs::read(root.join("1/app/page.json")).unwrap(), app[0].1);
+        assert_eq!(restore_at(&root.join("1"), &mods, &win64).unwrap(), Restored { mods: 0, setup: 0 });
+
+        // an export holds only mods, and an app folder in a zip never comes in
+        let out = t.path().join("out.zip");
+        assert_eq!(export_at(&root.join("1"), &out).unwrap(), 1);
+        let mut z = zip::ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
+        assert_eq!((0..z.len()).map(|i| z.by_index(i).unwrap().name().to_string()).collect::<Vec<_>>(), ["mods/A_P.pak"]);
+        let mut z = zip::ZipWriter::new(fs::File::create(&out).unwrap());
+        for n in ["A_P.pak", "app/page.json"] {
+            z.start_file(n, zip::write::SimpleFileOptions::default()).unwrap();
+        }
+        z.finish().unwrap();
+        import_at(&root, "2", &out).unwrap();
+        assert!(!root.join("2/app").exists() && !root.join("2/mods/app").exists());
     }
 }

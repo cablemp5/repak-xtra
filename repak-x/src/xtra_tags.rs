@@ -9,7 +9,7 @@ pub async fn change_mod_tags(state: tauri::State<'_, std::sync::Arc<std::sync::M
     change(&mut s, changes, add, crate::save_state).map_err(|e| e.to_string())
 }
 
-fn change(s: &mut crate::AppState, changes: Vec<(std::path::PathBuf, Vec<String>)>, add: bool, save: impl FnOnce(&crate::AppState) -> std::io::Result<()>) -> std::io::Result<()> {
+pub(crate) fn change(s: &mut crate::AppState, changes: Vec<(std::path::PathBuf, Vec<String>)>, add: bool, save: impl FnOnce(&crate::AppState) -> std::io::Result<()>) -> std::io::Result<()> {
     if changes.is_empty() { return Ok(()); }
     let before = (s.custom_tag_catalog.clone(), s.mod_tags_by_key.clone(), s.mod_tags.clone(), s.mod_tags_migrated.clone());
     for (path, edits) in changes {

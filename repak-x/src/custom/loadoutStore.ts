@@ -57,6 +57,8 @@ const subscribe = (l: () => void) => {
   return () => listeners.delete(l)
 }
 const notify = () => listeners.forEach(l => l())
+/** For a write to storage made outside this file (backupApp.ts). */
+export const refreshLoadouts = notify
 
 /** A label that is not a string (a hand-edited or imported file) reads as no group, so grouping never sees an object. */
 const decode = (json: string): Loadout[] =>

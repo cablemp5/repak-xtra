@@ -1,8 +1,9 @@
-// repakxtra: Setup's snapshot card makes a full copy of ~mods and the bypass files before a Steam verify, reinstall or update
+// repakxtra: Setup's snapshot card makes a full copy of ~mods, the bypass files, and the loadouts and settings (backupApp.ts) before a Steam verify, reinstall or update
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { open as pickFile, save as pickSave } from '@tauri-apps/plugin-dialog'
 import ConfirmRow from './ConfirmRow'
+import { pageForBackup, restoreApp } from './backupApp'
 import { Archive, History, Import, RotateCw } from 'lucide-react'
 import { InstallTrack, useFinished } from './installTrack'
 import { SetupRow, setupBtn } from './SetupRow'
@@ -37,14 +38,14 @@ export function SnapshotCard({ alert }: { alert: Alert }) {
   const dropText = !drops.length ? '' : drops.length === 1 ? `the oldest one, from ${when(drops[0].created)}`
     : `the ${drops.length} oldest, from ${when(drops[drops.length - 1].created)} to ${when(drops[0].created)}`
   const make = () => run('make', async () => {
-    const s = await invoke<Snapshot>('snapshot_create')
+    const s = await invoke<Snapshot>('snapshot_create', { page: pageForBackup() })
     // repakxtra: "Removed" only for the old ones really gone (the backend's prune can fail on a file in use)
     const after = await invoke<Snapshot[]>('snapshot_list').catch(() => null)
     if (after) setList(after)
     finish('make')
     const kept = after ? drops.filter(d => after.some(x => x.id === d.id)).length : 0
     const pruned = !drops.length ? '' : !after ? ' Could not check that the older ones were removed.' : kept ? ` Could not remove ${plural(kept, 'older backup')}. Delete ${kept === 1 ? 'it' : 'them'} below.` : ` Removed ${dropText}.`
-    alert[kept || (drops.length && !after) ? 'warning' : 'success']('Backup saved', `${plural(s.files, 'file')}, ${size(s.bytes)}.${pruned} You can verify game files in Steam now.`)
+    alert[kept || (drops.length && !after) ? 'warning' : 'success']('Backup saved', `${plural(s.files, 'file')}, ${size(s.bytes)}, with your loadouts and settings.${pruned} You can verify game files in Steam now.`)
   })
   // a .zip of a snapshot or of mod files becomes the newest snapshot (snapshot_import keeps only mod files)
   const importZip = async () => {
@@ -68,8 +69,10 @@ export function SnapshotCard({ alert }: { alert: Alert }) {
   const restore = (id: string) => run(`restore:${id}`, async () => {
     const r = await invoke<{ mods: number; setup: number }>('snapshot_restore', { id })
     if (r.mods + r.setup) window.dispatchEvent(new Event('bypass-changed')) // Setup's rows and status line read it again
-    alert.success('Backup restored', r.mods + r.setup === 0 ? 'Nothing was missing.'
-      : [r.mods && `${plural(r.mods, 'mod file')} put back`, r.setup && `${plural(r.setup, 'bypass file')} put back`].filter(Boolean).join(', ') + '.')
+    const app = await restoreApp(id)
+    const back = [r.mods && plural(r.mods, 'mod file'), r.setup && plural(r.setup, 'bypass file'), ...app.back].filter(Boolean)
+    const what = back.length ? `Put back: ${back.join(', ')}.` : app.failed.length ? '' : 'Nothing was missing.'
+    alert[app.failed.length ? 'warning' : 'success'](app.failed.length ? 'Backup partly restored' : 'Backup restored', [what, ...app.failed, ...app.notes].filter(Boolean).join(' '))
   })
   const remove = (id: string) => run(`delete:${id}`, async () => { setAsking(null); await invoke('snapshot_delete', { id }) })
   const locked = Boolean(busy || asking)
@@ -78,7 +81,7 @@ export function SnapshotCard({ alert }: { alert: Alert }) {
     <section className="su-card is-row su-snapshots">
       <SetupRow name="Backups" warn={Boolean(failed)} note={failed}
         line={failed ? 'Could not read your backups.' : drops.length ? `You have ${list!.length} backups, and 3 are kept. A new one replaces ${dropText}.`
-          : 'Saves your mods and the bypass files. Restore puts back what goes missing.'}
+          : 'Saves your mods, bypass files, loadouts, and repakxtra settings. Restore puts back what goes missing.'}
         right={failed ? <button type="button" className={setupBtn()} disabled={locked} onClick={refresh}><RotateCw size={14} aria-hidden="true" />Try again</button> : <>
           <button type="button" className={setupBtn()} disabled={locked || !list} onClick={importZip} title="Reads a .zip of a backup or of mod files">
             <Import size={14} aria-hidden="true" />{busy === 'import' ? 'Importing…' : 'Import'}</button>
@@ -86,7 +89,8 @@ export function SnapshotCard({ alert }: { alert: Alert }) {
           <button type="button" className={setupBtn()} disabled={locked || !list} onClick={make}><Archive size={14} aria-hidden="true" />{busy === 'make' ? 'Copying…' : 'Make a backup'}</button>
         </>}
         more={<div className="su-row-text">
-          <p>Make one before you verify game files in Steam, reinstall, or move the game. Restore puts back only what went missing, so later changes stay.</p>
+          <p>Make one before you verify game files in Steam, reinstall, or move the game. Later changes stay, except that a setting at its default goes back to the one in the backup.</p>
+          <p>Loadout pictures and videos are not saved, so keep a copy of any you added. To make the previews again, click Generate all previews in Loadouts.</p>
           <p>{estimate ? `${plural(estimate[0], 'file')}, about ${size(estimate[1])} each. ` : ''}The newest 3 are kept.</p>
         </div>} />
       {finished === 'make' && !failed && <InstallTrack text="" share={null} done={`${list?.length ?? 1} saved, made just now`} />}
@@ -100,9 +104,9 @@ export function SnapshotCard({ alert }: { alert: Alert }) {
             </div>
             <span className="su-part-links">
               <button type="button" className="su-link" disabled={locked} onClick={() => restore(s.id)}
-                title="Puts back the files this backup has that are gone now. Never overwrites a file">{busy === `restore:${s.id}` ? 'Restoring…' : 'Restore'}</button>
+                title="Puts back files and loadouts that are gone, and settings that are at their defaults. Never overwrites a file or a loadout">{busy === `restore:${s.id}` ? 'Restoring…' : 'Restore'}</button>
               <button type="button" className="su-link" disabled={locked} onClick={() => void exportZip(s)}
-                title="Saves its mod files as a .zip, to keep elsewhere or import on another PC">{busy === `export:${s.id}` ? 'Exporting…' : 'Export'}</button>
+                title="Saves its mod files as a .zip, to keep elsewhere or import on another PC. Loadouts and settings stay out">{busy === `export:${s.id}` ? 'Exporting…' : 'Export'}</button>
               <button type="button" className="su-link" disabled={locked} onClick={() => setAsking(s.id)}>{busy === `delete:${s.id}` ? 'Deleting…' : 'Delete'}</button>
             </span>
             {/* asks in its own row, naming it, like Setup's other removes (Law of Proximity) */}

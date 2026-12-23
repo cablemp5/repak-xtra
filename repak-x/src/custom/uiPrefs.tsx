@@ -41,7 +41,7 @@ const PREFS: { key: string; label: string; on?: boolean; group?: 'header' | 'mod
 // 100% is the webview's 120%, the old 125% step made a little smaller; the key is new, so everyone starts at 100%
 const SCALES = [75, 90, 100, 110, 125]
 const BASE_ZOOM = 1.2
-const SCALE_KEY = 'repakxtra.uiScale2'
+export const SCALE_KEY = 'repakxtra.uiScale2'
 const HIDE_TAGS_KEY = 'repakxtra.hideTags' // tags show by default, so this one stores the hidden state
 const SOUND_KEY = 'repakxtra.sound'   // on by default: '0' = off
 const SOUND_PACK_KEY = 'repakxtra.soundPack' // unset = mech
@@ -59,6 +59,10 @@ const PACK_ICON: Record<ThemeName, typeof Bell> = { default: Bell, mech: Keyboar
 
 const storageKey = (key: string) => `repakxtra.show.${key}`
 const listeners = new Set<() => void>()
+
+/** What a setting here reads as while nothing is saved, spelled as its switch saves it; null for one with no fixed default. */
+const FIXED: Record<string, string> = { [SOUND_KEY]: '1', [SOUND_PACK_KEY]: 'mech', [MOTION_KEY]: 'system', [LITE_KEY]: 'system', [MINIMAL_TOASTS_KEY]: '0', [PLAIN_INSTALL_KEY]: '0', [TAGS_OFF_KEY]: '1', [HIDE_TAGS_KEY]: '0' }
+export const defaultPref = (key: string): string | null => key.startsWith(storageKey('')) ? (resolvePref(key.slice(storageKey('').length), null) ? '1' : '0') : FIXED[key] ?? null
 
 /** A show/hide pref from what is saved: nothing saved is its default, else the saved '1' or '0'. */
 const resolvePref = (key: string, saved: string | null) => saved === null ? Boolean(PREFS.find(p => p.key === key)?.on) : saved === '1'
@@ -481,13 +485,10 @@ const resetKeys = [
 export function resetUiPrefs() {
   for (const key of resetKeys) localStorage.removeItem(key)
   // Keep explicit defaults wherever an older profile would restore its previous value.
-  const defaults: Record<string, string> = { [SOUND_KEY]: '1', [MOTION_KEY]: 'system', [HIDE_TAGS_KEY]: '0' }
   for (const [key] of carryOver({ ...localStorage })) {
     if (!resetKeys.includes(key)) continue
-    const value = key.startsWith(storageKey(''))
-      ? resolvePref(key.slice(storageKey('').length), null) ? '1' : '0'
-      : defaults[key]
-    if (value !== undefined) localStorage.setItem(key, value)
+    const value = defaultPref(key)
+    if (value !== null) localStorage.setItem(key, value)
   }
   // An explicit choice also prevents the first-run renderer upgrade from taking over.
   localStorage.setItem(storageKey('blender-previews'), '0')

@@ -85,6 +85,7 @@ import { reportSource } from './custom/setupReport' // repakxtra: Copy setup rep
 import { oneAtATime } from './custom/oneAtATime' // repakxtra
 import { discardInstallPreview, finishInstallLoadout, sameRow, takeInstallLoadout, type InstallTicket, type SameMod } from './custom/installLoadout'
 import SetupButton from './custom/SetupPanel'
+import { LIBRARY_BACK, SETTINGS_BACK } from './custom/backupApp' // repakxtra
 import { openInstallSetup, type Install, type Launcher } from './custom/InstallPicker' // repakxtra
 import { REPAKXTRA_VERSION, latestRelease, versionTag } from './custom/version'
 import { stretchChoice, supportsStretch } from './custom/StretchSetting'
@@ -3893,6 +3894,14 @@ function App() {
     await saveAllSettings(settings);
     setStatus('Settings saved');
   }
+  const settingsBack = useStableCallback((s: Partial<AppSettings>) => { void saveAllSettings(s.accentColor ? { ...s, accentColor: ACCENT_COLORS_MAP[s.accentColor] ?? s.accentColor } : s) })
+  const libraryBack = useStableCallback(() => { void loadMods(); void loadTags() })
+  useEffect(() => { // repakxtra: a restored backup's settings, tags, and Nexus links
+    const on = (e: Event) => settingsBack((e as CustomEvent<Partial<AppSettings>>).detail)
+    window.addEventListener(SETTINGS_BACK, on)
+    window.addEventListener(LIBRARY_BACK, libraryBack)
+    return () => { window.removeEventListener(SETTINGS_BACK, on); window.removeEventListener(LIBRARY_BACK, libraryBack) }
+  }, [settingsBack, libraryBack])
   useOpacityKeys(windowOpacity, percent => saveAllSettings({ windowOpacity: percent })) // repakxtra
 
   /** Guards the startup update check against StrictMode's replay (see above). */
