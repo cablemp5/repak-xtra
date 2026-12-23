@@ -132,6 +132,7 @@ cd repak-x
 npm ci
 npx tsc --noEmit -p .
 npm run test:unit   # the interface's self-checks
+npm run test:release-notes
 npm run build
 cd ..
 $env:SKIP_UASSET_TOOL_BUILD = '1'

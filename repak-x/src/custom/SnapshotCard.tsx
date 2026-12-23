@@ -67,6 +67,7 @@ export function SnapshotCard({ alert }: { alert: Alert }) {
   }
   const restore = (id: string) => run(`restore:${id}`, async () => {
     const r = await invoke<{ mods: number; setup: number }>('snapshot_restore', { id })
+    if (r.mods + r.setup) window.dispatchEvent(new Event('bypass-changed')) // Setup's rows and status line read it again
     alert.success('Backup restored', r.mods + r.setup === 0 ? 'Nothing was missing.'
       : [r.mods && `${plural(r.mods, 'mod file')} put back`, r.setup && `${plural(r.setup, 'bypass file')} put back`].filter(Boolean).join(', ') + '.')
   })

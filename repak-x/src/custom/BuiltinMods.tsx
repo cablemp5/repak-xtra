@@ -14,6 +14,8 @@ import { stretchHudWanted } from './StretchSetting'
 export type Builtin = { id: string; on: boolean; current: boolean; active: boolean; builtAt?: number; summary?: string; error?: string; path: string; size: number
   ready?: boolean; gameChanged?: boolean; buildSeconds?: number | null
   gaveUp?: boolean
+  /** Off, but its file is still in this mods folder: it was turned off while another install was in use */
+  leftOn?: boolean
   /** In the game but partly built: these many game files the last patch changed wait for its USMAP (xtra_builtins.rs) */
   partial?: number }
 
@@ -54,7 +56,7 @@ export async function stretchHudSettled() {
 /** Started in the same step, so it counts as busy at once: a check still asking whether Rivals runs then finds nothing left to do. */
 function settleNow() {
   const { hud } = snap, on = stretchHudWanted()
-  if (hud && !stretchHudBusy() && (hud.on !== on || needsRebuild(hud))) void change(STRETCH_HUD, { on })
+  if (hud && !stretchHudBusy() && (hud.on !== on || needsRefresh(hud))) void change(STRETCH_HUD, { on })
   return new Promise<void>(done => {
     if (!stretchHudBusy()) { done(); return }
     const off = subscribe(() => { if (!stretchHudBusy()) { off(); done() } })
@@ -88,16 +90,16 @@ export async function settleHud() {
   await change(STRETCH_HUD, { on: stretchHudWanted() })
 }
 
-/** On but stale, and not given up for this run (its card's Try again has that one). */
-const needsRebuild = (b: Builtin) => b.on && !b.current && !b.gaveUp
-/** rebuilds the on-but-stale ones after a game update, skipped while the game runs since its files are locked */
+/** On but stale, and not given up for this run (its card's Try again has that one), or off with its file still in this install. */
+const needsRefresh = (b: Pick<Builtin, 'on' | 'current' | 'gaveUp' | 'leftOn'>) => Boolean(b.leftOn) || (b.on && !b.current && !b.gaveUp)
+/** rebuilds the on-but-stale ones after a game update or a switch to another install, skipped while the game runs since its files are locked */
 export async function refreshBuiltins() {
   await load()
   await settleHud()
-  const stale = list.filter(needsRebuild).map(b => b.id)
+  const due = list.filter(needsRefresh), stale = due.map(b => b.id)
   if (!stale.length || busy.size || await invoke<boolean>('check_game_running').catch(() => false)) return
   // with any switch made while the game was checked
-  busy = new Set([...busy, ...stale]); building = new Set([...building, ...stale]); emit()
+  busy = new Set([...busy, ...stale]); building = new Set([...building, ...due.filter(b => b.on).map(b => b.id)]); emit()
   try { list = (await invoke<Builtin[]>('xtra_builtins_refresh')).filter(b => Boolean(ABOUT[b.id])) } catch (e) { console.warn('[builtins] refresh', e) }
   // a switch made meanwhile is still going, and Launch waits on it
   busy = new Set([...busy].filter(id => changing.has(id))); building = new Set([...building].filter(id => changing.has(id))); emit()
@@ -267,4 +269,6 @@ if (import.meta.env.DEV) {
     'a ready, current built-in switched on or off says no Building line')
   console.assert(buildsOnSwitch({ ready: false, current: false }, true) && /Building/.test(status({ ...kept, ready: false, current: false }, true)) && !buildsOnSwitch(undefined, false),
     'a first turn on builds and says so, turning off never builds')
+  console.assert(needsRefresh({ on: false, current: false, leftOn: true }) && !needsRefresh({ on: false, current: false }) && needsRefresh({ on: true, current: false }) && !needsRefresh({ on: true, current: false, gaveUp: true }),
+    'one left on in another install is refreshed there too, a plain off one is not')
 }

@@ -169,7 +169,8 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         mockBypass = ({ install: 'installed', update: 'installed', enable: 'installed', disable: 'disabled', remove: 'missing' } as any)[args?.action] ?? mockBypass
         return setupBypass()
       })
-      case 'setup_galacta_status': return args?.online ? { ...mockGalacta, ...galactaRelease } : { ...mockGalacta, up_to_date: null } // offline: no release info, like the backend
+      case 'setup_galacta_status': mockGalacta.file = mockGalacta.installed && `${mockGalacta.installed}/!ProjectGalacta_9999999_P.${mockGalacta.disabled ? 'bak_repak' : 'pak'}`
+        return args?.online ? { ...mockGalacta, ...galactaRelease } : { ...mockGalacta, up_to_date: null } // offline: no release info, like the backend
       case 'setup_galacta_install': return wait(1.4).then(() => {
         mockGalacta = { installed: 'C:/Game/~mods', disabled: false, up_to_date: true }
         return { ...mockGalacta, ...galactaRelease }
@@ -305,6 +306,8 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         })
       }
       case 'delete_mod': {
+        if (mock.__mockGameRunning && /ProjectGalacta/.test(args?.path)) throw '[game_running] Marvel Rivals is running. Close it first.'
+        if (/ProjectGalacta/.test(args?.path)) { mockGalacta.installed = null; return null }
         if (trash.has(args?.trashId)) throw `Trash id ${args?.trashId} is already used`
         const i = data.mods.findIndex((m: any) => m.path === args?.path)
         if (i >= 0) trash.set(args?.trashId, data.mods.splice(i, 1)[0])
@@ -523,6 +526,8 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         return mod.path
       }
       case 'toggle_mod': {
+        if (mock.__mockGameRunning && /ProjectGalacta/.test(args?.modPath)) throw '[game_running] Marvel Rivals is running. Close it first.'
+        if (/ProjectGalacta/.test(args?.modPath)) { mockGalacta.disabled = !mockGalacta.disabled; return null }
         if (mock.__mockLocked && String(args?.modPath).includes(mock.__mockLocked)) throw '[locked] Another program is using this mod file. If the game just closed, wait a few seconds, then try again.'
         if (mock.__toggleFail && String(args?.modPath).includes(mock.__toggleFail)) throw 'The file is in use' // window.__toggleFail = part of a path
         if (mock.__repakXOpen) throw 'Repak X is open too. Close it to change mods in repakxtra: both apps change the same files.' // window.__repakXOpen = true

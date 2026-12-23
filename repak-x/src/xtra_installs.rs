@@ -44,6 +44,11 @@ pub fn loading_bay(roots: impl Iterator<Item = PathBuf>, found: &mut Vec<(PathBu
     }
 }
 
+/// Whether a folder in Paks holds a mod: the loader and the built-in mods, which Setup puts in, are not the player's.
+fn holds_mods(dir: &Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| e.file_name() != crate::xtra_builtins::FOLDER && !crate::xtra_setup::is_managed_loader(&e.path())))
+}
+
 /// which install is likely played, with the reason; None when the evidence does not single one out
 pub fn recommend_install(installs: &[PathBuf]) -> Option<(usize, &'static str)> {
     let signals: Vec<(bool, Option<SystemTime>)> = installs
@@ -51,7 +56,7 @@ pub fn recommend_install(installs: &[PathBuf]) -> Option<(usize, &'static str)> 
         .map(|paks| {
             let entries: Vec<_> = fs::read_dir(paks).map(|rd| rd.flatten().collect()).unwrap_or_default();
             // shortcut: assumes the game ships no subfolders in Paks, so any non-empty subfolder is a mods folder
-            let has_mods = entries.iter().any(|e| e.path().is_dir() && fs::read_dir(e.path()).is_ok_and(|mut rd| rd.next().is_some()));
+            let has_mods = entries.iter().any(|e| e.path().is_dir() && holds_mods(&e.path()));
             let newest_pak = entries
                 .iter()
                 .filter(|e| e.path().extension().is_some_and(|x| x == "pak"))
@@ -199,6 +204,12 @@ mod tests {
         let l = listed(found.clone(), &steam.join("~mods"));
         assert_eq!((l[0].launcher, l[0].reason, l[0].current), ("loadingbay", Some("has your mods"), false));
         assert_eq!((l[1].launcher, l[1].reason, l[1].current), ("steam", None, true));
+        // what Setup puts in an install is not a mod of the player's
+        for ending in ["bak_repak", "utoc", "ucas"] {
+            fs::write(steam.join("~mods").join(format!("{}.{ending}", crate::xtra_setup::GALACTA_STEM)), b"x").unwrap();
+        }
+        fs::create_dir_all(steam.join("~mods").join(crate::xtra_builtins::FOLDER)).unwrap();
+        assert_eq!(listed(found.clone(), Path::new(""))[0].reason, Some("has your mods"), "still only the other one has mods");
         // a mods folder anywhere else is in none of them, one deeper in an install is
         assert!(listed(found.clone(), &dir.path().join("My mods")).iter().all(|i| !i.current));
         assert!(listed(found, &bay.join("~mods").join("sub"))[0].current);
