@@ -154,7 +154,7 @@ if (import.meta.env.DEV) {
   { // one loadout lost, another edited since, its hotkey and a setting taken by newer choices
     const now = { ...saved, [LOADOUTS]: J([L('b', { name: 'edited', hotkey: 1 }), L('c'), L('new')]), [GROUPS]: '["Mine"]', 'repakxtra.sound': '1', 'repakxtra.uiScale2': '90', 'repakxtra.show.tools': '0', [NEXUS]: '{"m":{"id":9}}', 'repakxtra.aNewSetting': 'y' }
     const r = merge(now, saved, '100'), list = loadoutsIn(r.set[LOADOUTS])
-    console.assert(ids(r.set) === 'a,b,c,new' && list[1].name === 'edited' && list[1].hotkey === 1 && !list[0].hotkey, 'the lost one returns to its place, newer edits and hotkeys stay')
+    console.assert(ids(r.set) === 'a,b,c,new' && list[1]?.name === 'edited' && list[1].hotkey === 1 && !list[0]?.hotkey, 'the lost one returns to its place, newer edits and hotkeys stay')
     console.assert(r.set[GROUPS] === '["Mine","Gone"]', 'only the collection it was in returns')
     console.assert(r.set['repakxtra.sound'] === '0' && r.set['repakxtra.show.tools'] === '1', 'a setting back at its default is filled in')
     console.assert(!('repakxtra.uiScale2' in r.set) && !('repakxtra.aNewSetting' in r.set), 'a setting chosen since stays')
@@ -182,6 +182,6 @@ if (import.meta.env.DEV) {
   }
   withoutLostMedia(J([L('a', { mediaRev: 2, mediaType: 'video', captureRev: 3 }), L('b', { mediaRev: 1 })]), async k => k !== 'a').then(json => {
     const [a, b] = loadoutsIn(json)
-    console.assert(!a.mediaRev && !a.mediaType && a.captureRev === 3 && b.mediaRev === 1, 'only a picture that is gone is dropped')
+    console.assert(!a?.mediaRev && !a?.mediaType && a?.captureRev === 3 && b?.mediaRev === 1, 'only a picture that is gone is dropped')
   })
 }

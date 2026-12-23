@@ -1,5 +1,4 @@
-//! repakxtra: the loadouts and settings a backup keeps in its app folder, which an export never holds
-//! page.json is the page's repakxtra.* entries (custom/backupApp.ts puts them back), settings.json the settings and mod tags kept in Rust
+//! repakxtra: a backup's app folder, never exported: page.json is the page's entries (custom/backupApp.ts), settings.json the Rust settings and mod tags
 
 use crate::xtra_storage::{checked_data, MAX_BYTES};
 use crate::xtra_tags;
