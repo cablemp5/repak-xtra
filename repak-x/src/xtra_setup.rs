@@ -230,6 +230,8 @@ const OTHER_LOADER: &str = "!ProjectSigeon_9999999_P";
 pub struct GalactaStatus {
     /// Folder the installed copy sits in, if any
     installed: Option<String>,
+    /// Its main file there, by the name it has now: what a switch or a removal acts on
+    file: Option<String>,
     /// Whether the installed copy is switched off in the app (its .pak renamed)
     disabled: bool,
     latest: Option<String>,
@@ -410,7 +412,7 @@ fn tell(app: Option<&AppHandle>, stage: &'static str, done: u64, total: u64) {
 }
 
 /// The newest release and its mod zip (downloaded once per tag). With `app`, says how the download goes.
-async fn latest_release(app: Option<&AppHandle>) -> Result<(String, String, String, String, Vec<u8>), String> {
+async fn latest_release(app: Option<&AppHandle>) -> Result<Release, String> {
     tell(app, "check", 0, 0);
     let client = crate::xtra_update::download_client();
     let json: serde_json::Value = client
@@ -466,26 +468,39 @@ async fn latest_release(app: Option<&AppHandle>) -> Result<(String, String, Stri
         json["html_url"].as_str().unwrap_or("").to_string(), zip))
 }
 
-fn galacta_local(mods: &Path) -> (Option<PathBuf>, bool) {
-    let dir = find_galacta(mods);
-    let disabled = dir.as_ref().is_some_and(|d| !d.join(format!("{GALACTA_STEM}.pak")).exists());
-    (dir, disabled)
+/// Its folder and main file, on or under any off name. None when only the .utoc is left: the game mounts a mod by its main file.
+fn galacta_local(mods: &Path) -> Option<(PathBuf, PathBuf)> {
+    let dir = find_galacta(mods)?;
+    let main = crate::xtra_bundle::mains(&dir.join(format!("{GALACTA_STEM}.pak"))).into_iter().find(|p| p.is_file())?;
+    Some((dir, main))
+}
+
+/// (tag, published, notes, page, zip)
+type Release = (String, String, String, String, Vec<u8>);
+
+fn galacta_status(mods: &Path, release: Option<Release>) -> Result<GalactaStatus, String> {
+    let (dir, file) = galacta_local(mods).unzip();
+    let mut s = GalactaStatus {
+        installed: dir.as_ref().map(|d| d.display().to_string()),
+        disabled: file.as_ref().is_some_and(|f| f.extension().is_none_or(|x| x != "pak")),
+        file: file.map(|f| f.display().to_string()),
+        latest: None, published: None, notes: None, url: None, up_to_date: None,
+        other_loader: find_enabled_loader(mods, OTHER_LOADER).map(|_| "Another mod loader".to_string()),
+    };
+    if let Some((tag, published, notes, url, zip)) = release {
+        let files = zip_files(&zip)?;
+        s.up_to_date = dir.as_ref().map(|d| matches(d, &files));
+        (s.latest, s.published, s.notes, s.url) = (Some(tag), Some(published), Some(notes), Some(url));
+    }
+    Ok(s)
 }
 
 /// What is installed; with `online`, also the latest release, its notes and whether the installed copy matches it.
 #[tauri::command]
 pub async fn setup_galacta_status(online: bool, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<GalactaStatus, String> {
     let mods = state.lock().unwrap().game_path.clone();
-    let (dir, disabled) = galacta_local(&mods);
-    let other_loader = find_enabled_loader(&mods, OTHER_LOADER).map(|_| "Another mod loader".to_string());
-    let mut s = GalactaStatus { installed: dir.as_ref().map(|d| d.display().to_string()), disabled, latest: None, published: None, notes: None, url: None, up_to_date: None, other_loader };
-    if online {
-        let (tag, published, notes, url, zip) = latest_release(None).await?;
-        let files = zip_files(&zip)?;
-        s.up_to_date = dir.as_ref().map(|d| matches(d, &files));
-        (s.latest, s.published, s.notes, s.url) = (Some(tag), Some(published), Some(notes), Some(url));
-    }
-    Ok(s)
+    let release = if online { Some(latest_release(None).await?) } else { None };
+    galacta_status(&mods, release)
 }
 
 /// Installs the latest release into `folder` (a ~mods subfolder; empty = ~mods itself, or where it already is).
@@ -500,8 +515,8 @@ pub async fn setup_galacta_install(app: AppHandle, folder: Option<String>, state
     if !mods.is_dir() {
         return Err("Set the game mods path in Settings first".into());
     }
-    let (_, _, _, _, zip) = latest_release(Some(&app)).await?;
-    let files = zip_files(&zip)?;
+    let release = latest_release(Some(&app)).await?;
+    let files = zip_files(&release.4)?;
     tell(Some(&app), "install", 0, 0);
     if crate::xtra_lock::game_open() { // the download took a while
         return Err("Marvel Rivals is running. Close it first.".into());
@@ -513,7 +528,7 @@ pub async fn setup_galacta_install(app: AppHandle, folder: Option<String>, state
         None => find_galacta(&mods).unwrap_or_else(|| mods.clone()),
     };
     install_galacta(&mods, &target, &files, &setup_dir().join("backup"))?;
-    setup_galacta_status(true, state).await
+    galacta_status(&mods, Some(release)) // not asked for again: a dropped connection would call a finished install failed
 }
 
 #[cfg(test)]
@@ -761,13 +776,25 @@ mod tests {
         let files = zip_files(&release_zip(b"v2")).unwrap();
         assert_eq!(files.len(), 3, "only Galacta's own files");
         assert_eq!(find_galacta(&mods), Some(sub.clone()));
-        assert_eq!(galacta_local(&mods).1, true, "a renamed .pak reads as switched off");
+        // off under every name an app gives it: found by that name, so it can be turned on or removed
+        for off in ["bak_repak", "pak.bak_repak", "pak_disabled"] {
+            let main = sub.join(format!("{GALACTA_STEM}.{off}"));
+            fs::rename(galacta_local(&mods).unwrap().1, &main).unwrap();
+            let s = galacta_status(&mods, None).unwrap();
+            assert_eq!((s.installed, s.file, s.disabled), (Some(sub.display().to_string()), Some(main.display().to_string()), true), "{off}");
+        }
+        // its main file gone: not installed, so Setup offers Install
+        fs::rename(sub.join(format!("{GALACTA_STEM}.pak_disabled")), mods.join("aside")).unwrap();
+        assert!(galacta_status(&mods, None).unwrap().installed.is_none());
+        fs::rename(mods.join("aside"), sub.join(format!("{GALACTA_STEM}.bak_repak"))).unwrap();
         assert!(!matches(&sub, &files));
         install_galacta(&mods, &mods, &files, &mods.join("backups")).unwrap();
         assert!(fs::read_dir(mods.join("backups")).unwrap().next().is_some(), "the old copy is kept");
         assert_eq!(find_galacta(&mods), Some(mods.clone()), "moved to the folder asked for");
         assert!(!sub.join(format!("{GALACTA_STEM}.bak_repak")).exists(), "the old copy left its folder");
         assert!(matches(&mods, &files));
+        let s = galacta_status(&mods, Some(("v2".into(), String::new(), String::new(), String::new(), release_zip(b"v2")))).unwrap();
+        assert_eq!((s.disabled, s.up_to_date, s.latest.as_deref()), (false, Some(true), Some("v2")));
         assert!(install_galacta(&mods, &std::env::temp_dir(), &files, &mods.join("backups")).is_err(), "never outside the mods folder");
         assert!(zip_files(b"not a zip").is_err());
         let _ = fs::remove_dir_all(&mods);

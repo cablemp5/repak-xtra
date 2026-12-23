@@ -26,11 +26,12 @@ import { SafetyCard, checkBannedPlugins } from './safetyScan'
 import { HAS_MODS, type Install, InstallCard, installName, useInstalls } from './InstallPicker'
 import { SetupOk, SetupRow, setupBtn } from './SetupRow'
 import { type BypassState, setupStatus } from './setupStatus'
+import { opText, runOp, silentRefusal } from './opDialogs'
 
 type Alert = ReturnType<typeof useAlert>
 type FileCheck = { name: string; place: string; size: number; sha256: string; found: 'missing' | 'same' | 'old' | 'other' | 'blocked' }
 type Bypass = { state: BypassState; files: FileCheck[] }
-type Galacta = { installed: string | null; disabled: boolean; latest: string | null; published: string | null; notes: string | null; url: string | null; up_to_date: boolean | null; other_loader: string | null }
+type Galacta = { installed: string | null; file: string | null; disabled: boolean; latest: string | null; published: string | null; notes: string | null; url: string | null; up_to_date: boolean | null; other_loader: string | null }
 /** What is wrong with the loader, for Setup's warning and the header dot: missing, off, or another loader on too. Another one on instead is a choice. */
 const loaderProblem = (g: Galacta) => g.other_loader ? (g.installed && !g.disabled ? `${g.other_loader} is on too. Two loaders load the same mods twice, so turn one off in the Library.` : null)
   : !g.installed ? `${LOADER_NAME} is not installed. Galacta versions of mods and in-game skin swapping need it.`
@@ -228,8 +229,14 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
       setGalacta(known)
       if (!known.latest) invoke<Galacta>('setup_galacta_status', { online: true }).then(o => { if (!live || acted.current !== at) return; remember(o); setGalacta(cur => cur ? withLastCheck(cur) : o) }).catch(() => {})
     }).catch(e => { if (live) setGalactaError(String(e)) }) // repakxtra: never Checking… for ever
-    return () => { live = false; setBypass(null); setBypassError(false); setGalacta(null); setGalactaError(null) }
+    return () => { live = false; setBypassError(false); setGalactaError(null) }
   }, [gamePath, again])
+  useEffect(() => () => { setBypass(null); setGalacta(null) }, [gamePath]) // the other install's never stay on screen
+  useEffect(() => { // a restored backup or a removed plugin, both cards below
+    const reread = () => { acted.current++; setAgain(n => n + 1) }
+    window.addEventListener('bypass-changed', reread)
+    return () => window.removeEventListener('bypass-changed', reread)
+  }, [])
   const pick = async (i: Install) => {
     setPicking(i.paks); setBusy('pick') // every card's buttons wait: they act on the install in use
     setAskBypass(false); setAskGalacta(false) // a question asked about the other one
@@ -239,7 +246,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
 
   const run = async <T,>(what: string, f: () => Promise<T>) => {
     setBusy(what)
-    try { return await f() } catch (e) { alert.warning('Setup', String(e)) } finally { setBusy(null) }
+    try { return await f() } catch (e) { alert.warning('Setup', opText(e)) } finally { setBusy(null) }
   }
   const act = (action: 'install' | 'update' | 'enable' | 'disable' | 'remove') => run(action, async () => {
     setAskBypass(false)
@@ -253,37 +260,40 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   const install = () => run('install-galacta', async () => {
     acted.current++
     const wasInstalled = Boolean(galacta?.installed)
-    const g = remember(await invoke<Galacta>('setup_galacta_install', { folder: null }))
+    // a failed one still shows where the files stand
+    const g = remember(await invoke<Galacta>('setup_galacta_install', { folder: null }).catch(e => { setAgain(n => n + 1); throw e }))
     setGalacta(g)
     finish('install-galacta')
     setNotes(wasInstalled ? `Updated to ${g.latest}` : `Installed ${g.latest}`)
   })
-  // repakxtra: Galacta on and off here (.pak to .bak_repak and back), shown at once, the status read after has the truth
+  // repakxtra: Galacta on and off here, shown at once, the status read after has the truth
   const flippingGalacta = useRef(false)
   const toggleGalacta = async (on: boolean) => {
-    if (flippingGalacta.current || !galacta?.installed) return
+    const file = galacta?.file
+    if (flippingGalacta.current || !file) return
     flippingGalacta.current = true
     setBusy('toggle-galacta')
-    const pak = `${galacta.installed}\\${GALACTA_PAK}`
-    setGalacta(g => g && { ...g, disabled: !on })
+    const show = (disabled: boolean) => setGalacta(g => g && { ...g, disabled })
+    show(!on)
     try {
-      await invoke('toggle_mod', { modPath: on ? pak.replace(/\.pak$/i, '.bak_repak') : pak })
-      alert.success(LOADER_NAME, on ? 'On again. Mods that need it load from the next game launch.' : 'Off. Mods that need it will not load.')
+      const done = await runOp(`turn ${LOADER_NAME} ${on ? 'on' : 'off'}`, () => invoke('toggle_mod', { modPath: file }), { modes: false })
+      if (done) alert.success(LOADER_NAME, on ? 'On again. Mods that need it load from the next game launch.' : 'Off. Mods that need it will not load.')
+      else show(on)
     } catch (e) {
-      setGalacta(g => g && { ...g, disabled: on })
-      alert.warning('Setup', String(e))
+      show(on)
+      if (silentRefusal(e)) alert.warning('Setup', opText(e)) // the backend toasts every other failure
     } finally {
       await invoke<Galacta>('setup_galacta_status', { online: false }).then(s => setGalacta(withLastCheck(s))).catch(() => {})
       flippingGalacta.current = false
       setBusy(null)
     }
   }
-  // The Library's undoable delete: the .pak with its .ucas and .utoc (or the switched-off .bak_repak) go to the trash
+  // The Library's undoable delete: its main file, on or off, goes to the trash with the .ucas and .utoc
   const removeGalacta = () => run('remove-galacta', async () => {
     setAskGalacta(false)
     acted.current++
-    const path = `${galacta!.installed}\\${GALACTA_PAK}`, trashId = crypto.randomUUID()
-    await invoke('delete_mod', { path, trashId })
+    const path = galacta!.file!, trashId = crypto.randomUUID()
+    if (!(await runOp(`remove ${LOADER_NAME}`, () => invoke('delete_mod', { path, trashId }), { modes: false }))) return
     const refresh = () => invoke<Galacta>('setup_galacta_status', { online: false }).then(s => setGalacta(withLastCheck(s)))
     await refresh()
     // Setup does not track the game; restore_trashed_mods refuses on its own while it runs
@@ -360,7 +370,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
                 </span>}
               </>} />
             {askBypass && <ConfirmRow yes="Remove" onYes={() => act('remove')} onNo={() => setAskBypass(false)}
-              text="Remove the loader and bypass? Mods stop loading." />}
+              text="Remove Signature bypass? Mods stop loading." />}
             <BypassTrack on={busy === 'install' || busy === 'update' || busy === 'enable'}
               done={finished === 'install' ? 'Installed. Mods load from the next game launch.' : finished === 'update' ? updated(b?.state) : finished === 'enable' ? 'On again. Mods load from the next game launch.' : undefined} />
           </section>
@@ -452,8 +462,9 @@ export default function SetupButton({ alert, gamePath, onPickInstall }: { alert:
 
   const recheck = () => { checkLoader(); invoke<Bypass>('setup_bypass_status').then(b => setAttention(b.state !== 'installed')).catch(() => {}) }
   useEffect(() => {
-    window.addEventListener('bypass-changed', recheck)
-    return () => window.removeEventListener('bypass-changed', recheck)
+    const changed = () => { lastCheck = null; recheck() } // Galacta can be another version now
+    window.addEventListener('bypass-changed', changed)
+    return () => window.removeEventListener('bypass-changed', changed)
   }, [])
   useEffect(() => {
     invoke<Bypass>('setup_bypass_status').then(b => {

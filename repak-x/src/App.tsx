@@ -165,7 +165,7 @@ import { stageOffFiles } from './custom/offFiles' // repakxtra: .pak.off files
 import CrashSuspects, { crashSummary, previousCrashes, withSuspects } from './custom/CrashSuspects' // repakxtra: crash suspects
 import { fitHeader } from './custom/fit' // repakxtra: header buttons fall back to icons when their names do not fit
 import { crashOfTest } from './custom/crashBisect' // repakxtra: a crash test shows its own crash note
-import { revealBuiltin, stretchHudBusy, stretchHudSettled, toggleBuiltin, useBuiltins, watchBuiltins } from './custom/BuiltinMods' // repakxtra: built-in mods
+import { refreshBuiltins, revealBuiltin, stretchHudBusy, stretchHudSettled, toggleBuiltin, useBuiltins, watchBuiltins } from './custom/BuiltinMods' // repakxtra: built-in mods
 import { isBuiltin, useBuiltinRows } from './custom/builtinRows'
 
 type ModRecord = {
@@ -2240,6 +2240,7 @@ function App() {
       setSelectedFolderId('all') // the other install's folders are gone from the list
       setModsRoot(path) // now, not after the next render: the list asked for below is that folder's
       setGamePath(path)
+      void refreshBuiltins() // repakxtra: each install has its own built-in files
       if (launcherType !== i.launcher) void saveAllSettings({ launcherType: i.launcher })
       setStatus('Game path set: ' + path)
       // nothing of the other install stays on screen to act on: a folder's name would mean this install's
@@ -2262,6 +2263,7 @@ function App() {
       const { path, found, several, launcher } = await invoke<{ path: string; found?: string; several?: boolean; launcher?: Launcher }>('auto_detect_game_path', { replace })
       setModsRoot(path)
       setGamePath(path)
+      void refreshBuiltins() // repakxtra: each install has its own built-in files
       setFoundGamePath(found && !quiet ? found : null)
       if (several && !quiet) alert.info('Marvel Rivals is installed more than once', 'Pick the install mods go in on the Game install card in Setup.', {
         action: { label: 'Open Setup', onClick: () => { setPanel('settings', false); openInstallSetup() } },
@@ -2287,6 +2289,7 @@ function App() {
       const stored = await invoke<string>('set_game_path', { path: selected }) // repakxtra: the game folder means its ~mods
       setModsRoot(stored) // repakxtra: now, not after the next render
       setGamePath(stored)
+      void refreshBuiltins() // repakxtra: each install has its own built-in files
       launcherFor(stored)
       uiLog.info('GamePath', `Mods folder set to ${stored}`)
       setStatus('Game path set: ' + stored)
