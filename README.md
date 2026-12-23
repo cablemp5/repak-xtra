@@ -61,7 +61,7 @@ before you install, switch, or delete mods.
 - **[Mod setup](https://cablemp5.github.io/repak-xtra/how-to.html#mod-setup):** says whether your mods will load and
   which part to fix when they will not.
 - **Library:** filter by hero and type, search with typos or words in any order, and get deleted mods back for 7 days.
-  **Backups** in Mod setup bring back mods, loadouts, tags, and settings that go missing.
+  **Backups** in Mod setup bring back mods, loadouts, tags, and most settings that go missing.
 
 Press `F1` in the app for every keyboard shortcut.
 

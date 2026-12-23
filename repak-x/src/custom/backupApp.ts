@@ -18,8 +18,9 @@ const LOADOUTS = 'repakxtra.loadouts', GROUPS = 'repakxtra.groups', DELETED = 'r
 const SKIP = new Set(['bisect', 'deletedLoadouts', 'defaults.v2', 'discordClaim', 'eta.v1', 'filters.shapes', 'fps', 'galacta.welcomeSeen', 'hotkeysPinned',
   'koPreviewVersion', 'koPreviews', 'loadouts.backupV1', 'loadouts.keptBoth', 'mediaCarriedOver', 'nexusScanned', 'onboarded2', 'previewNone', 'previewNoneByRenderer',
   'previewQueue', 'previewRan', 'profile', 'releaseLook', 'scannedVersion', 'setup.galactaFolder', 'updateNotice.dismissed', 'vfx.times', 'vfx.times.v2', 'vfxNotice', 'view'].map(k => `repakxtra.${k}`))
-// safety settings: one at its default may be set so on purpose, so Restore never changes it
-SKIP.add(KEEP_ENCRYPTED).add(SAFE_OFF)
+// safety settings and warnings: one at its default may be set so on purpose, so Restore never changes it
+const STAY = [KEEP_ENCRYPTED, SAFE_OFF, 'repakxtra.show.ban-risk', 'repakxtra.show.broken', 'repakxtra.show.conflicts']
+STAY.forEach(k => SKIP.add(k))
 /** The entries a backup holds. Pure. */
 export const forBackup = (all: Entries): Entries => Object.fromEntries(Object.entries(all).filter(([k]) => !SKIP.has(k) && !k.startsWith('repakxtra.hint.')))
 
@@ -191,7 +192,7 @@ if (import.meta.env.DEV) {
     console.assert(merge(first, chosen).settings === 2 && merge({ ...first, 'repakxtra.filters.closed': '[]' }, chosen).settings === 1, 'what a first start saves counts as a default')
   }
   console.assert(Object.keys(merge(saved, {}).set).length === 0, 'a backup with no entries changes nothing')
-  console.assert(Object.keys(merge({ [SAFE_OFF]: '1' }, { [SAFE_OFF]: '0', [KEEP_ENCRYPTED]: '1' }).set).length === 0, 'safety settings stay as they are')
+  console.assert(Object.keys(merge({ [SAFE_OFF]: '1', 'repakxtra.show.ban-risk': '1' }, Object.fromEntries(STAY.map(k => [k, k === KEEP_ENCRYPTED ? '1' : '0']))).set).length === 0, 'safety settings and warnings stay as they are')
   { // room for less than the restore needs
     const m = new Map([['a', '1'], ['b', '2']])
     const full = { getItem: (k: string) => m.get(k) ?? null, removeItem: (k: string) => void m.delete(k), setItem: (k: string, v: string) => { if (v.length > 5) throw new Error('full'); m.set(k, v) } }
