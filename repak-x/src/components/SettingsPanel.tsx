@@ -92,11 +92,12 @@ type SettingsPanelProps = {
   isCheckingUpdates: boolean;
   onGuides: () => void;
   onOpenShortcuts: () => void;
+  gameRunning: boolean;
   page?: CategoryId | null; // repakxtra: the page it opens at (custom/showInLibrary.ts openSettings)
 };
 
 
-export default function SettingsPanel({ page, settings, onSave, onClose, theme, setTheme, accentColor, setAccentColor, gamePath, foundGamePath, onUseFoundGamePath, onKeepGamePath, onAutoDetectGamePath, onBrowseGamePath, onSetGamePath, isGamePathLoading, setParallelProcessing, onCheckForUpdates, onViewChangelog, isCheckingUpdates, onGuides, onOpenShortcuts }: SettingsPanelProps) {
+export default function SettingsPanel({ page, settings, onSave, onClose, theme, setTheme, accentColor, setAccentColor, gamePath, foundGamePath, onUseFoundGamePath, onKeepGamePath, onAutoDetectGamePath, onBrowseGamePath, onSetGamePath, isGamePathLoading, setParallelProcessing, onCheckForUpdates, onViewChangelog, isCheckingUpdates, onGuides, onOpenShortcuts, gameRunning }: SettingsPanelProps) {
   const alert = useAlert();
   const [activeCategory, setActiveCategory] = useState<CategoryId>(page ?? 'general');
   const focus = useDialogFocus(); // repakxtra
@@ -330,7 +331,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                   </div>
                 </div>
 
-                {supportsStretch() && <StretchSetting />}
+                {supportsStretch() && <StretchSetting gameRunning={gameRunning} alert={alert} />}
 
                 <div className="setting-section" data-search="faster processing speed">
                   <h3>Performance</h3>

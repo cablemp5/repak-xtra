@@ -127,6 +127,9 @@
 }
 
 .log-drawer-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   background: transparent;
   border: 1px solid var(--border-light);
   color: var(--text-secondary);

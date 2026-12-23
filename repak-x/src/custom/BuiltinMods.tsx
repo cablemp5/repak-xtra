@@ -9,6 +9,7 @@ import { savedItem } from './storageCarryOver'
 import { setView } from './loadoutStore'
 import { ClapperboardIcon, type BuiltinIconComponent } from './PixelIcon'
 import { cue } from './sounds'
+import { stretchHudWanted } from './StretchSetting'
 
 export type Builtin = { id: string; on: boolean; current: boolean; active: boolean; builtAt?: number; summary?: string; error?: string; path: string; size: number
   ready?: boolean; gameChanged?: boolean; buildSeconds?: number | null
@@ -19,7 +20,10 @@ export type Builtin = { id: string; on: boolean; current: boolean; active: boole
 // icon: a pixel-grid drawing (PixelIcon.tsx), sharp at any display scale. A new built-in adds its drawing there
 const ABOUT: Record<string, { name: string; what: string; icon: BuiltinIconComponent }> = {
   'skip-intro-movies': { name: 'Skip startup logos', what: 'The game opens faster, without the Marvel, NetEase, and Unreal Engine logo videos that play each time it starts', icon: ClapperboardIcon },
+  'stretched-hud': { name: 'Stretched resolution HUD', what: 'Fits the HUD and menus to stretched resolution', icon: ClapperboardIcon },
 }
+/** Its switch sits under Stretched resolution in Settings, so neither Home nor the Library lists it. */
+export const STRETCH_HUD = 'stretched-hud'
 const FOLD_KEY = 'repakxtra.builtins.folded'
 const BLOCKED = 'Close Marvel Rivals to change built-in mods'
 
@@ -28,14 +32,34 @@ let list: Builtin[] = []
 let busy = new Set<string>()
 let building = new Set<string>() // the busy ones that really build: the rest only move files
 const wanted = new Map<string, boolean>()
+const changing = new Map<string, number>() // how many switches of each still run
 const listeners = new Set<() => void>()
-let snap = { list, busy, building }
-const emit = () => { snap = { list, busy, building }; listeners.forEach(l => l()) }
+const shown = () => ({ list: list.filter(b => b.id !== STRETCH_HUD), hud: list.find(b => b.id === STRETCH_HUD) })
+let snap = { ...shown(), busy, building }
+const emit = () => { snap = { ...shown(), busy, building }; listeners.forEach(l => l()) }
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
 const useStore = () => useSyncExternalStore(subscribe, () => snap)
 /** The built-ins and which are building, for the Library's rows. */
 export const useBuiltins = useStore
 export const loadBuiltins = () => load()
+export const stretchHudOn = () => Boolean(snap.hud?.on)
+export const stretchHudBusy = () => snap.busy.has(STRETCH_HUD)
+/** Resolves once the stretched resolution HUD matches its settings and is not building or moving files: Rivals reads its mods only as it starts. */
+export async function stretchHudSettled() {
+  await settleNow()
+  if (!stretchHudWanted()) return
+  await load() // the game may have updated since the list was read
+  await settleNow()
+}
+/** Started in the same step, so it counts as busy at once: a check still asking whether Rivals runs then finds nothing left to do. */
+function settleNow() {
+  const { hud } = snap, on = stretchHudWanted()
+  if (hud && !stretchHudBusy() && (hud.on !== on || needsRebuild(hud))) void change(STRETCH_HUD, { on })
+  return new Promise<void>(done => {
+    if (!stretchHudBusy()) { done(); return }
+    const off = subscribe(() => { if (!stretchHudBusy()) { off(); done() } })
+  })
+}
 export const builtinAbout = (id: string) => ABOUT[id]
 /** Its icon where a mod row shows its hero (the Library's rows). */
 export function BuiltinIcon({ id }: { id: string }) {
@@ -57,14 +81,26 @@ export function revealBuiltin(id: string) {
 }
 const load = () => invoke<Builtin[]>('xtra_builtins_list').then(v => { list = v.filter(b => Boolean(ABOUT[b.id])); emit() }).catch(e => console.warn('[builtins]', e))
 
+/** Puts the stretched resolution HUD in step with its settings when a switch could not (Rivals or Repak X held its files). */
+export async function settleHud() {
+  const due = () => snap.hud && !stretchHudBusy() && snap.hud.on !== stretchHudWanted()
+  if (!due() || await invoke<boolean>('check_game_running').catch(() => false) || !due()) return
+  await change(STRETCH_HUD, { on: stretchHudWanted() })
+}
+
+/** On but stale, and not given up for this run (its card's Try again has that one). */
+const needsRebuild = (b: Builtin) => b.on && !b.current && !b.gaveUp
 /** rebuilds the on-but-stale ones after a game update, skipped while the game runs since its files are locked */
 export async function refreshBuiltins() {
   await load()
-  const stale = list.filter(b => b.on && !b.current && !b.gaveUp).map(b => b.id)
+  await settleHud()
+  const stale = list.filter(needsRebuild).map(b => b.id)
   if (!stale.length || busy.size || await invoke<boolean>('check_game_running').catch(() => false)) return
-  busy = new Set(stale); building = new Set(stale); emit()
+  // with any switch made while the game was checked
+  busy = new Set([...busy, ...stale]); building = new Set([...building, ...stale]); emit()
   try { list = (await invoke<Builtin[]>('xtra_builtins_refresh')).filter(b => Boolean(ABOUT[b.id])) } catch (e) { console.warn('[builtins] refresh', e) }
-  busy = new Set(); building = new Set(); emit()
+  // a switch made meanwhile is still going, and Launch waits on it
+  busy = new Set([...busy].filter(id => changing.has(id))); building = new Set([...building].filter(id => changing.has(id))); emit()
 }
 
 let watching = false
@@ -79,8 +115,9 @@ export function watchBuiltins() {
 /** Turning it on builds only when no build for this game is kept: otherwise the switch just moves files. Pure. */
 export const buildsOnSwitch = (b: Pick<Builtin, 'ready' | 'current'> | undefined, on?: boolean) => on === true && !b?.ready && !b?.current
 
-async function change(id: string, args: { on?: boolean }, alert: LoadoutProps['alert']) {
+async function change(id: string, args: { on?: boolean }, alert?: LoadoutProps['alert']) {
   if (args.on !== undefined) wanted.set(id, args.on)
+  changing.set(id, (changing.get(id) ?? 0) + 1)
   busy = new Set(busy).add(id)
   if (buildsOnSwitch(list.find(b => b.id === id), args.on)) building = new Set(building).add(id)
   emit()
@@ -93,8 +130,11 @@ async function change(id: string, args: { on?: boolean }, alert: LoadoutProps['a
     if (after?.current && after.on && after.builtAt !== before) cue('success')
   } catch (e) {
     await load() // a build error is saved on the built-in and shown on its row, anything else (Repak X open) is a toast
-    if (list.find(b => b.id === id)?.error !== String(e)) alert.error(`${name} not changed`, String(e))
+    if (list.find(b => b.id === id)?.error !== String(e)) alert?.error(`${name} not changed`, String(e))
   }
+  const left = (changing.get(id) ?? 1) - 1
+  if (left > 0) { changing.set(id, left); return } // a newer switch of it still runs, and frees it
+  changing.delete(id)
   wanted.delete(id)
   busy = new Set([...busy].filter(x => x !== id)); building = new Set([...building].filter(x => x !== id)); emit()
 }
