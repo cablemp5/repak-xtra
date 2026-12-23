@@ -919,7 +919,12 @@ pub async fn xtra_builtins_set(app: tauri::AppHandle, id: String, on: Option<boo
     if !now_on {
         // after its own build in flight: it sees the saved Off and places nothing, then its files (if any) go
         wait_for_build(&id).await;
-        let parked = crate::xtra_mutation::edit().and_then(|_gate| { let _moving = INSTALL.lock().unwrap_or_else(|e| e.into_inner()); park(&dir, &id) });
+        let parked = crate::xtra_mutation::edit().and_then(|_gate| {
+            let _moving = INSTALL.lock().unwrap_or_else(|e| e.into_inner());
+            // switched on again while this waited: its files stay
+            if load().get(&id).is_some_and(|s| s.on) { return Ok(()); }
+            park(&dir, &id)
+        });
         if let Err(e) = parked {
             // still in the game: say it is still on rather than off with its files in place
             update(|all| {

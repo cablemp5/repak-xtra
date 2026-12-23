@@ -6265,8 +6265,6 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
     let _ = stretch;
     #[cfg(windows)]
     let stretch = xtra_stretch::prepare(stretch);
-    #[cfg(windows)]
-    xtra_stretch::set_game_mode(stretch.is_some());
 
     // Get game path (this is the ~mods folder inside Paks)
     let (mods_path, launcher_type) = {
@@ -6300,6 +6298,18 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
     // Path to launch_record file (in the game root, next to MarvelRivals_Launcher.exe)
     let launch_record_path = game_root.join("launch_record");
 
+    // repakxtra: the screen can take a while to change, so nothing waits on launch_record meanwhile
+    #[cfg(windows)]
+    if let Some(request) = stretch {
+        let app = app.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || xtra_stretch::before_launch(app, request)).await;
+    }
+    let failed = |error: String| {
+        #[cfg(windows)]
+        if let Some((id, _)) = stretch { xtra_stretch::cancel_stretch(Some(id)); }
+        error
+    };
+
     // Backup original value
     let _launch_record = xtra_launch::file_lock(); // repakxtra
     let original_value = match std::fs::read_to_string(&launch_record_path) {
@@ -6318,7 +6328,7 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
     if launch_record_path.exists() {
         if let Err(e) = std::fs::remove_file(&launch_record_path) {
             error!("Failed to delete launch_record: {}", e);
-            return Err(format!("Failed to delete launch_record: {}", e));
+            return Err(failed(format!("Failed to delete launch_record: {}", e)));
         }
         info!("Deleted launch_record file");
     }
@@ -6326,12 +6336,9 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
     // RECREATE it with "0" to skip launcher
     if let Err(e) = std::fs::write(&launch_record_path, "0") {
         error!("Failed to recreate launch_record: {}", e);
-        return Err(format!("Failed to recreate launch_record: {}", e));
+        return Err(failed(format!("Failed to recreate launch_record: {}", e)));
     }
     info!("Recreated launch_record with value 0 (skip launcher)");
-
-    #[cfg(windows)]
-    if let Some(request) = stretch { xtra_stretch::before_launch(app.clone(), request); }
 
     // Launch the game via selected launcher (running with parent admin rights)
     #[cfg(target_os = "windows")]
@@ -6475,12 +6482,10 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
         }
         Err(e) => {
             error!("Failed to launch game: {}", e);
-            #[cfg(windows)]
-            if let Some((id, _)) = stretch { xtra_stretch::cancel_stretch(Some(id)); }
-            Err(format!(
+            Err(failed(format!(
                 "Failed to launch game. Please ensure Steam is installed. Error: {}",
                 e
-            ))
+            )))
         }
     }
 }

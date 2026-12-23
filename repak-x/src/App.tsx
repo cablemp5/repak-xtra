@@ -4243,13 +4243,12 @@ function App() {
             }}
             onClick={async () => {
               if (gameRunning || launchSuccess || launchWaiting) return
+              const stretch = supportsStretch() ? stretchChoice() : null
               try {
-                if (stretchHudBusy()) {
-                  setLaunchWaiting(true)
-                  await stretchHudSettled()
-                  setLaunchWaiting(false)
-                }
-                await invoke('launch_game', { stretch: supportsStretch() ? stretchChoice() : null })
+                // the HUD or the screen may still be on its way: a second click now would start both over
+                if (stretch || stretchHudBusy()) setLaunchWaiting(true)
+                await stretchHudSettled()
+                await invoke('launch_game', { stretch })
                 poll.launched() // repakxtra
                 setStatus('Game launched')
                 setLaunchSuccess(true)
@@ -4257,6 +4256,8 @@ function App() {
               } catch (error) {
                 setStatus('Error launching game: ' + error)
                 alert.error('Game did not launch', String(error)) // repakxtra: a toast, not only the log bar's status line
+              } finally {
+                setLaunchWaiting(false)
               }
             }}
           >

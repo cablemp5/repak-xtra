@@ -1,7 +1,8 @@
 // repakxtra: the stretched resolution HUD rebuilds by itself after a game update, so the header says so beside Launch, and says when it failed
 import { LoaderCircle, RotateCcw, TriangleAlert } from 'lucide-react'
+import { useEffect } from 'react'
 import type { useAlert } from '../components/AlertHandler'
-import { STRETCH_HUD, retryable, toggleBuiltin, useBuiltins, type Builtin } from './BuiltinMods'
+import { STRETCH_HUD, retryable, settleHud, toggleBuiltin, useBuiltins, type Builtin } from './BuiltinMods'
 import { stretchHudWanted } from './StretchSetting'
 
 /** What the header shows for the stretched resolution HUD. While no setting needs it, an error only means its files are still to be taken out. Pure. */
@@ -13,6 +14,8 @@ const FULL_NAME = <span className="stretch-full">ed resolution</span>
 
 export default function StretchStatus({ launchWaiting, gameRunning, alert }: { launchWaiting: boolean; gameRunning: boolean; alert: ReturnType<typeof useAlert> }) {
   const { hud, building } = useBuiltins()
+  // Off picked while Rivals ran
+  useEffect(() => { if (!gameRunning) void settleHud() }, [gameRunning])
   const state = stretchSetup(hud, building.has(STRETCH_HUD), stretchHudWanted())
   // the Launch button says it while it waits
   if (!state || (state === 'building' && launchWaiting)) return null

@@ -32,6 +32,7 @@ let list: Builtin[] = []
 let busy = new Set<string>()
 let building = new Set<string>() // the busy ones that really build: the rest only move files
 const wanted = new Map<string, boolean>()
+const changing = new Map<string, number>() // how many switches of each still run
 const listeners = new Set<() => void>()
 const shown = () => ({ list: list.filter(b => b.id !== STRETCH_HUD), hud: list.find(b => b.id === STRETCH_HUD) })
 let snap = { ...shown(), busy, building }
@@ -43,11 +44,14 @@ export const useBuiltins = useStore
 export const loadBuiltins = () => load()
 export const stretchHudOn = () => Boolean(snap.hud?.on)
 export const stretchHudBusy = () => snap.busy.has(STRETCH_HUD)
-/** Resolves once the stretched resolution HUD is not building or moving files: Rivals reads its mods only as it starts. */
-export const stretchHudSettled = () => new Promise<void>(done => {
-  if (!stretchHudBusy()) { done(); return }
-  const off = subscribe(() => { if (!stretchHudBusy()) { off(); done() } })
-})
+/** Resolves once the stretched resolution HUD matches its settings and is not building or moving files: Rivals reads its mods only as it starts. */
+export async function stretchHudSettled() {
+  await new Promise<void>(done => {
+    if (!stretchHudBusy()) { done(); return }
+    const off = subscribe(() => { if (!stretchHudBusy()) { off(); done() } })
+  })
+  await settleHud()
+}
 export const builtinAbout = (id: string) => ABOUT[id]
 /** Its icon where a mod row shows its hero (the Library's rows). */
 export function BuiltinIcon({ id }: { id: string }) {
@@ -70,8 +74,8 @@ export function revealBuiltin(id: string) {
 const load = () => invoke<Builtin[]>('xtra_builtins_list').then(v => { list = v.filter(b => Boolean(ABOUT[b.id])); emit() }).catch(e => console.warn('[builtins]', e))
 
 /** Puts the stretched resolution HUD in step with its settings when a switch could not (Rivals or Repak X held its files). */
-async function settleHud() {
-  const due = () => snap.hud && !busy.size && snap.hud.on !== stretchHudWanted()
+export async function settleHud() {
+  const due = () => snap.hud && !stretchHudBusy() && snap.hud.on !== stretchHudWanted()
   if (!due() || await invoke<boolean>('check_game_running').catch(() => false) || !due()) return
   await change(STRETCH_HUD, { on: stretchHudWanted() })
 }
@@ -84,7 +88,8 @@ export async function refreshBuiltins() {
   if (!stale.length || busy.size || await invoke<boolean>('check_game_running').catch(() => false)) return
   busy = new Set(stale); building = new Set(stale); emit()
   try { list = (await invoke<Builtin[]>('xtra_builtins_refresh')).filter(b => Boolean(ABOUT[b.id])) } catch (e) { console.warn('[builtins] refresh', e) }
-  busy = new Set(); building = new Set(); emit()
+  // a switch made meanwhile is still going, and Launch waits on it
+  busy = new Set([...busy].filter(id => changing.has(id))); building = new Set([...building].filter(id => changing.has(id))); emit()
 }
 
 let watching = false
@@ -101,6 +106,7 @@ export const buildsOnSwitch = (b: Pick<Builtin, 'ready' | 'current'> | undefined
 
 async function change(id: string, args: { on?: boolean }, alert?: LoadoutProps['alert']) {
   if (args.on !== undefined) wanted.set(id, args.on)
+  changing.set(id, (changing.get(id) ?? 0) + 1)
   busy = new Set(busy).add(id)
   if (buildsOnSwitch(list.find(b => b.id === id), args.on)) building = new Set(building).add(id)
   emit()
@@ -115,6 +121,9 @@ async function change(id: string, args: { on?: boolean }, alert?: LoadoutProps['
     await load() // a build error is saved on the built-in and shown on its row, anything else (Repak X open) is a toast
     if (list.find(b => b.id === id)?.error !== String(e)) alert?.error(`${name} not changed`, String(e))
   }
+  const left = (changing.get(id) ?? 1) - 1
+  if (left > 0) { changing.set(id, left); return } // a newer switch of it still runs, and frees it
+  changing.delete(id)
   wanted.delete(id)
   busy = new Set([...busy].filter(x => x !== id)); building = new Set([...building].filter(x => x !== id)); emit()
 }

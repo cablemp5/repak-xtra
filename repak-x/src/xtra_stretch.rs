@@ -25,6 +25,8 @@ const GUARD: &str = "--repakxtra-display-guard";
 static LAUNCH: AtomicU64 = AtomicU64::new(0);
 static DISPLAY: Mutex<()> = Mutex::new(());
 static BEFORE_STRETCH: Mutex<Option<Config>> = Mutex::new(None);
+/// The stretch waiting for Rivals to open.
+static WAITING: Mutex<Option<(u64, Size)>> = Mutex::new(None);
 const WINDOWS_SCALES: QUERY_DISPLAY_CONFIG_FLAGS = QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE;
 const TIMEOUT: Duration = Duration::from_secs(15);
 const GAME_START: Duration = Duration::from_secs(120);
@@ -361,9 +363,13 @@ fn display_line(line: &str) -> Option<(&str, &str)> {
     (MODE_KEYS.contains(&key) || SIZE_KEYS.contains(&key)).then_some((key, value))
 }
 
+fn saved_value<'a>(settings: &'a str, key: &str) -> Option<&'a str> {
+    settings.lines().filter_map(display_line).find(|(k, _)| *k == key).map(|(_, value)| value)
+}
+
 /// Exclusive fullscreen (0) fills the monitor like Borderless (1) does, but draws at its own size whatever the desktop is.
 fn borderless(settings: &str) -> bool {
-    settings.lines().filter_map(display_line).find(|(key, _)| *key == MODE_KEYS[0]).is_none_or(|(_, mode)| mode == "1")
+    saved_value(settings, MODE_KEYS[0]).is_none_or(|mode| mode == "1")
 }
 
 fn with_display(settings: &str, value: impl Fn(&str) -> Option<String>) -> String {
@@ -383,9 +389,7 @@ fn game_borderless() -> bool {
 }
 
 /// Rivals reads its mode when it starts, so a stretched launch sets Borderless and the next one without stretch gives the old mode back.
-pub fn set_game_mode(stretch: bool) {
-    // A running game would write its own copy over this.
-    if crate::game_start_info().is_some() { return; }
+fn set_game_mode(stretch: bool) {
     let Some(file) = game_settings() else { return };
     if let Err(e) = switch_mode(&file, stretch) {
         log::warn!("[stretch] could not change Rivals' display mode: {e}");
@@ -398,23 +402,29 @@ fn switch_mode(file: &std::path::Path, stretch: bool) -> std::io::Result<()> {
     let settings = std::fs::read_to_string(file)?;
     if stretch {
         if borderless(&settings) { return Ok(()); }
-        let before: String = settings.lines().filter_map(display_line).map(|(key, value)| format!("{key}={value}\n")).collect();
+        // Kept from an earlier stretched launch: the game has saved the stretched size since, so only the mode is news.
+        let earlier = std::fs::read_to_string(&kept).unwrap_or_default();
+        let before: String = settings.lines().filter_map(display_line).map(|(key, value)| {
+            let value = saved_value(&earlier, key).filter(|_| SIZE_KEYS.contains(&key)).unwrap_or(value);
+            format!("{key}={value}\n")
+        }).collect();
         crate::xtra_datadir::write_atomic(&kept, &before)?;
-        return crate::xtra_datadir::write_atomic(file, &with_display(&settings, |key| MODE_KEYS.contains(&key).then(|| "1".into())));
+        let changed = crate::xtra_datadir::write_atomic(file, &with_display(&settings, |key| MODE_KEYS.contains(&key).then(|| "1".into())));
+        // Nothing to give back then, and a copy left behind would undo a mode picked much later.
+        if changed.is_err() && earlier.is_empty() { let _ = std::fs::remove_file(kept); }
+        return changed;
     }
     // A mode picked in the game since then wins.
     if borderless(&settings) {
         let before = std::fs::read_to_string(&kept)?;
-        crate::xtra_datadir::write_atomic(file, &with_display(&settings, |key| {
-            before.lines().filter_map(display_line).find(|(k, _)| *k == key).map(|(_, value)| value.to_owned())
-        }))?;
+        crate::xtra_datadir::write_atomic(file, &with_display(&settings, |key| saved_value(&before, key).map(str::to_owned)))?;
     }
     std::fs::remove_file(kept)
 }
 
 fn saved_monitor(settings: &str) -> Option<String> {
     let value = settings.lines().find_map(|line| line.trim().strip_prefix("MonitorID="))?;
-    Some(value.trim_matches('"').replace(r"\\", r"\"))
+    Some(value.trim_matches('"').replace(r"\\", r"\")).filter(|id| !id.is_empty())
 }
 
 fn display_device(card: *const u16, n: u32) -> Option<DISPLAY_DEVICEW> {
@@ -570,8 +580,6 @@ fn describe(device: &Device) -> Option<String> {
 }
 
 struct Session {
-    /// What the driver reports while stretched, which is how a restore knows the change is still ours.
-    scaling: DISPLAYCONFIG_SCALING,
     before: Layout,
     during: Layout,
     target: DISPLAYCONFIG_PATH_TARGET_INFO,
@@ -589,16 +597,15 @@ impl Session {
         })
     }
 
-    fn matches(&self, size: Size, scaling: DISPLAYCONFIG_SCALING, check_signal: bool, layout: &Layout) -> Option<bool> {
+    fn matches(&self, size: Size, scaling: DISPLAYCONFIG_SCALING, layout: &Layout) -> Option<bool> {
         let config = Config::read()?;
         let i = self.index(&config)?;
         let t = config.paths[i].targetInfo;
         Some(
             config.layout() == *layout && config.size(i)? == size
                 && t.scaling == scaling
-                && (!check_signal
-                    || (same_timing(&self.timing, &config.modes[config.target_index(i)?])
-                        && signal(t)? == self.signal)),
+                && same_timing(&self.timing, &config.modes[config.target_index(i)?])
+                && signal(t)? == self.signal,
         )
     }
 
@@ -627,9 +634,9 @@ impl Session {
         Some(next)
     }
 
+    /// Size alone decides: the player may change the driver's scaling while stretched, and the desktop is still ours to put back.
     fn owns(&self, config: &Config) -> Option<bool> {
-        let i = self.index(config)?;
-        Some(config.size(i)? == self.request && config.paths[i].targetInfo.scaling == self.scaling)
+        Some(config.size(self.index(config)?)? == self.request)
     }
 
     fn restore(&self, verified: bool) -> Option<bool> {
@@ -658,7 +665,8 @@ impl Session {
                 }
             }
         }
-        self.matches(self.original, self.target.scaling, !verified, &next.layout())
+        let now = Config::read()?;
+        Some(now.layout() == next.layout() && self.settled(&now, verified, signal))
     }
 
     // Stretch is never saved, so Windows still holds the display settings from before it.
@@ -672,9 +680,9 @@ impl Session {
         let Some(i) = self.index(config) else { return true };
         let target = config.paths[i].targetInfo;
         config.size(i) == Some(self.original)
-            && target.scaling == self.target.scaling
             && (verified
-                || (config.target_index(i).is_some_and(|t| same_timing(&self.timing, &config.modes[t]))
+                || (target.scaling == self.target.scaling
+                    && config.target_index(i).is_some_and(|t| same_timing(&self.timing, &config.modes[t]))
                     && signal(target).as_ref() == Some(&self.signal)))
     }
 }
@@ -729,7 +737,8 @@ const OTHER_MONITOR: i32 = 10;
 struct Play {
     opened: bool,
     filled: bool,
-    /// When the window last sat right, or the process appeared.
+    elsewhere: bool,
+    /// When the window last sat right, moved to another monitor, or the process appeared.
     since: Duration,
 }
 
@@ -745,6 +754,9 @@ impl Play {
             return None;
         }
         let elsewhere = window.device.is_some();
+        // The long wait for a loading game must not count against a window that only just moved.
+        if elsewhere && !self.elsewhere { self.since = now; }
+        self.elsewhere = elsewhere;
         let limit = if self.filled || elsewhere { TIMEOUT } else { GAME_LOAD };
         (now.saturating_sub(self.since) >= limit).then_some(if self.filled { 0 } else if elsewhere { OTHER_MONITOR } else { BORDERLESS })
     }
@@ -784,7 +796,6 @@ fn guard(request: Size) -> Option<i32> {
     }
     let mut restore = Restore {
         session: Session {
-            scaling: DISPLAYCONFIG_SCALING_STRETCHED,
             before: config.layout(),
             during: selected.layout(),
             target,
@@ -797,19 +808,18 @@ fn guard(request: Size) -> Option<i32> {
     };
     if !selected.apply(&target, request) {
         // A refusal leaves the screen alone, and setting it again would only flicker.
-        if restore.session.matches(original, target.scaling, true, &restore.session.before) == Some(true) { std::mem::forget(restore); }
+        if restore.session.matches(original, target.scaling, &restore.session.before) == Some(true) { std::mem::forget(restore); }
         return Some(UNSUPPORTED);
     }
     say(CHANGED);
     let live = Config::read()?;
     let scaling = live.paths[restore.session.index(&live)?].targetInfo.scaling;
-    restore.session.scaling = scaling;
     let confirmed = Config::query(WINDOWS_SCALES).is_some_and(|c| fills_panel(&c, &target));
     say(&format!("{original:?} to {request:?} {}", describe(&device).unwrap_or_else(|| "on a display that could not be read".into())));
     if !confirmed && !may_fill(scaling) {
         return Some(BARS);
     }
-    if !restore.session.matches(request, scaling, true, &restore.session.during)? {
+    if !restore.session.matches(request, scaling, &restore.session.during)? {
         return Some(SIGNAL_CHANGED);
     }
     restore.verified = true;
@@ -862,10 +872,22 @@ pub fn cancel_stretch(id: Option<u64>) {
 }
 
 pub fn prepare(request: Option<Size>) -> Option<(u64, Size)> {
+    let running = crate::game_start_info().is_some();
+    // A running game would write its own copy over this.
+    if !running { set_game_mode(request.is_some()); }
+    next_launch(request, running)
+}
+
+/// None keeps the stretch there is: Rivals takes a while to show, and a second click on Launch must not end what it is about to open in.
+fn next_launch(request: Option<Size>, running: bool) -> Option<(u64, Size)> {
+    let waiting = *WAITING.lock().unwrap_or_else(|e| e.into_inner());
+    if running || request.is_some_and(|size| waiting == Some((LAUNCH.load(Ordering::Acquire), size))) { return None; }
     let id = LAUNCH.fetch_add(1, Ordering::AcqRel) + 1;
-    request
-        .filter(|_| crate::game_start_info().is_none())
-        .map(|size| (id, size))
+    request.map(|size| (id, size))
+}
+
+fn stop_waiting(id: u64) {
+    WAITING.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(waiting, _)| *waiting == id);
 }
 
 fn note(line: &str) {
@@ -877,6 +899,7 @@ fn note(line: &str) {
 /// Waits for the stretch to land or fail, because Rivals sizes its window to the desktop as it opens and can't follow while loading.
 pub fn before_launch(app: tauri::AppHandle, (id, request): (u64, Size)) {
     let (ready, stretched) = std::sync::mpsc::channel();
+    *WAITING.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, request));
     thread::spawn(move || {
         use tauri::Emitter;
         note(&format!("{request:?} requested"));
@@ -890,9 +913,10 @@ pub fn before_launch(app: tauri::AppHandle, (id, request): (u64, Size)) {
                 Step::Waiting(waiting) => app.emit("stretch-wait", (id, waiting)),
             };
         });
+        stop_waiting(id);
         note(&format!("ended with {}", outcome(result)));
         let before = BEFORE_STRETCH.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if seen.changed && !seen.back {
+        if left_stretched(seen, before.as_ref(), Config::read) {
             seen.back = before.is_some_and(|before| before.put_back());
             note(if seen.back { "the app put the screen back, because the helper couldn't" } else { "the screen could not be put back" });
         }
@@ -906,6 +930,11 @@ pub fn before_launch(app: tauri::AppHandle, (id, request): (u64, Size)) {
         }
     });
     let _ = stretched.recv_timeout(TIMEOUT * 2);
+}
+
+/// The helper ended without putting the screen back. One killed right after the change never got to say it made one, so the screen is asked too.
+fn left_stretched(seen: Seen, before: Option<&Config>, now: impl FnOnce() -> Option<Config>) -> bool {
+    !seen.back && (seen.changed || before.is_some_and(|before| now().is_some_and(|now| !before.same_sizes(&now))))
 }
 
 /// Why a stretch failed, at most 120 characters: a problem toast cuts longer text to its first sentence, which drops the fix.
@@ -997,7 +1026,10 @@ fn follow(id: u64, lines: &std::sync::mpsc::Receiver<String>, seen: &mut Seen, t
     let (start, mut opened, mut told) = (Instant::now(), false, false);
     while LAUNCH.load(Ordering::Acquire) == id {
         match lines.recv_timeout(Duration::from_millis(250)) {
-            Ok(line) => { opened |= line == OPENED; hear(&line, seen, tell); }
+            Ok(line) => {
+                if line == OPENED { opened = true; stop_waiting(id); }
+                hear(&line, seen, tell);
+            }
             Err(Disconnected) => break,
             Err(_) => {}
         }
@@ -1030,7 +1062,7 @@ mod tests {
         cancel_stretch(None);
         let cancelled = LAUNCH.load(Ordering::Acquire);
         assert_ne!(prior, cancelled);
-        assert_eq!(prepare(None), None);
+        assert_eq!(next_launch(None, false), None);
         assert_ne!(LAUNCH.load(Ordering::Acquire), cancelled);
         assert!(watch(prior, [16, 10], &mut Seen::default(), |_| {}).is_err());
         let id = LAUNCH.load(Ordering::Acquire);
@@ -1038,6 +1070,24 @@ mod tests {
         assert_eq!(LAUNCH.load(Ordering::Acquire), id, "an old Skip button leaves the new launch alone");
         cancel_stretch(Some(id));
         assert_ne!(LAUNCH.load(Ordering::Acquire), id);
+
+        // Launch clicked again before Rivals shows
+        let (id, size) = next_launch(Some([4, 3]), false).unwrap();
+        *WAITING.lock().unwrap() = Some((id, size));
+        assert_eq!(next_launch(Some([4, 3]), false), None);
+        assert_eq!(next_launch(Some([4, 3]), true), None, "Rivals is loading");
+        assert_eq!(LAUNCH.load(Ordering::Acquire), id, "the first stretch goes on");
+        let (other, _) = next_launch(Some([16, 10]), false).unwrap();
+        assert_ne!(other, id, "another shape replaces it");
+        *WAITING.lock().unwrap() = Some((other, [16, 10]));
+        cancel_stretch(Some(other));
+        assert!(next_launch(Some([16, 10]), false).is_some(), "a skipped stretch starts again");
+        let (last, _) = next_launch(Some([4, 3]), false).unwrap();
+        *WAITING.lock().unwrap() = Some((last, [4, 3]));
+        stop_waiting(id);
+        assert_eq!(next_launch(Some([4, 3]), false), None, "an older one ending says nothing about this one");
+        stop_waiting(last);
+        assert!(next_launch(Some([4, 3]), false).is_some(), "Rivals opened and closed again");
     }
 
     #[test]
@@ -1071,6 +1121,21 @@ mod tests {
         switch_mode(&file, false).unwrap();
         assert_eq!(read(), saved(2, 2));
         assert!(!kept.exists());
+        // Fullscreen picked again after a stretched launch: the saved size is the stretched one, the kept one is still the player's
+        std::fs::write(&file, saved(0, 0)).unwrap();
+        switch_mode(&file, true).unwrap();
+        std::fs::write(&file, saved(2, 0).replace("=1920", "=1600")).unwrap();
+        switch_mode(&file, true).unwrap();
+        switch_mode(&file, false).unwrap();
+        assert_eq!(read(), saved(2, 0));
+        // settings the player made read-only
+        let lock = |on| { let mut p = std::fs::metadata(&file).unwrap().permissions(); p.set_readonly(on); std::fs::set_permissions(&file, p).unwrap(); };
+        std::fs::write(&file, saved(0, 0)).unwrap();
+        lock(true);
+        assert!(switch_mode(&file, true).is_err());
+        lock(false);
+        assert_eq!(read(), saved(0, 0));
+        assert!(!kept.exists(), "nothing was changed, so nothing is given back later");
         assert!(borderless(""), "settings without a mode never block a stretch");
     }
 
@@ -1175,7 +1240,6 @@ mod tests {
         let mut changed = next.resized(1, [2560, 1440], DISPLAYCONFIG_SCALING_IDENTITY).unwrap();
         changed.modes[1].Anonymous.sourceMode.position.x = 2560;
         let mut session = Session {
-            scaling: DISPLAYCONFIG_SCALING_STRETCHED,
             before: c.layout(),
             during: next.layout(),
             target: c.paths[1].targetInfo,
@@ -1190,15 +1254,12 @@ mod tests {
         };
         assert_eq!(session.owns(&changed), Some(true));
         changed.paths[0].targetInfo.scaling = DISPLAYCONFIG_SCALING_CENTERED;
-        assert_eq!(session.owns(&changed), Some(false));
-        // a driver that stretches but reports identity: accepted, and still ours to restore
+        assert_eq!(session.owns(&changed), Some(true), "the player changed the driver's scaling: still stretched, so still ours to undo");
+        let picked = changed.resized(0, [1280, 720], DISPLAYCONFIG_SCALING_STRETCHED).unwrap();
+        assert_eq!(session.owns(&picked), Some(false), "a size the player picked stays");
+        // a driver that stretches but reports identity: accepted
         assert!(may_fill(DISPLAYCONFIG_SCALING_IDENTITY) && may_fill(DISPLAYCONFIG_SCALING_STRETCHED));
         assert!(!may_fill(DISPLAYCONFIG_SCALING_CENTERED) && !may_fill(DISPLAYCONFIG_SCALING_ASPECTRATIOCENTEREDMAX));
-        changed.paths[0].targetInfo.scaling = DISPLAYCONFIG_SCALING_IDENTITY;
-        assert_eq!(session.owns(&changed), Some(false));
-        session.scaling = DISPLAYCONFIG_SCALING_IDENTITY;
-        assert_eq!(session.owns(&changed), Some(true));
-        session.scaling = DISPLAYCONFIG_SCALING_STRETCHED;
         let same = |_: DISPLAYCONFIG_PATH_TARGET_INFO| Some(Signal { hdr: 0, depth: 8, rate: (144, 1) });
         assert!(session.settled(&c, true, same));
         assert!(!session.settled(&next, true, same), "still stretched");
@@ -1210,6 +1271,9 @@ mod tests {
         timed.paths[1].targetInfo.Anonymous.modeInfoIdx = 2;
         assert!(session.settled(&timed, false, same));
         assert!(!session.settled(&timed, false, |_| Some(Signal { hdr: 2, depth: 8, rate: (144, 1) })), "HDR changed");
+        timed.paths[1].targetInfo.scaling = DISPLAYCONFIG_SCALING_STRETCHED;
+        assert!(session.settled(&timed, true, same), "scaling the player changed meanwhile: the desktop is back all the same");
+        assert!(!session.settled(&timed, false, same), "scaling nobody confirmed");
         let mut unplugged = c.clone();
         unplugged.paths.pop();
         assert!(session.settled(&unplugged, true, same));
@@ -1257,7 +1321,6 @@ mod tests {
             assert_eq!(next.layout()[&(0, 0, 1)], expected);
             assert_eq!(next.size(1), config.size(1));
             let session = Session {
-                scaling: DISPLAYCONFIG_SCALING_STRETCHED,
                 before: config.layout(), during: next.layout(), target: config.paths[0].targetInfo,
                 timing: unsafe { zeroed() }, original: [1920, 1080], request: [1440, 900],
                 signal: Signal { hdr: 0, depth: 8, rate: (144, 1) },
@@ -1289,7 +1352,6 @@ mod tests {
         solo.paths.truncate(1);
         solo.modes.truncate(1);
         let mut session = Session {
-            scaling: DISPLAYCONFIG_SCALING_STRETCHED,
             before: solo.layout(), during: solo.stretch(0, [1440, 900]).unwrap().layout(),
             target: solo.paths[0].targetInfo, timing: unsafe { zeroed() },
             original: [1920, 1080], request: [1440, 900],
@@ -1388,6 +1450,12 @@ mod tests {
         let mut unplugged = displays();
         unplugged.paths.remove(0);
         assert!(before.same_sizes(&unplugged), "a display that is gone has nothing to put back");
+        // killed between the change and the word about it
+        let small = || displays().resized(0, [1728, 1080], DISPLAYCONFIG_SCALING_STRETCHED);
+        let (silent, told) = (Seen::default(), Seen { changed: true, ..Seen::default() });
+        assert!(left_stretched(silent, Some(&before), small));
+        assert!(!left_stretched(silent, Some(&before), || Some(displays())), "refused before anything changed");
+        assert!(left_stretched(told, None, || None) && !left_stretched(Seen { back: true, ..told }, Some(&before), small));
     }
 
     #[test]
@@ -1406,6 +1474,8 @@ mod tests {
         assert_eq!(run(&[(40, Some(&loading)), (160, Some(&loading))]), Some((160, BORDERLESS)));
         assert_eq!(run(&[(40, Some(&loading)), (50, None)]), Some((50, 0)), "closed while loading");
         assert_eq!(run(&[(40, Some(&other)), (54, Some(&other)), (55, Some(&other))]), Some((55, OTHER_MONITOR)));
+        assert_eq!(run(&[(40, Some(&loading)), (100, Some(&other)), (101, Some(&full)), (900, Some(&full))]), None, "passing over another monitor late in a load");
+        assert_eq!(run(&[(40, Some(&loading)), (100, Some(&other)), (114, Some(&other)), (115, Some(&other))]), Some((115, OTHER_MONITOR)));
         assert_eq!(run(&[(40, Some(&full)), (50, Some(&small)), (54, Some(&full)), (60, Some(&small)), (68, Some(&full))]), None, "a mode change in passing");
         assert_eq!(run(&[(40, Some(&full)), (50, Some(&small)), (55, Some(&small))]), Some((55, 0)), "windowed play");
         assert_eq!(run(&[(40, Some(&full)), (900, Some(&gone)), (901, Some(&full)), (902, None)]), Some((902, 0)), "minimized, then closed");
@@ -1418,6 +1488,7 @@ MonitorID="MONITOR\\GBT2709\\{4d36e96e-e325-11ce-bfc1-08002be10318}\\0002"
 ResolutionSizeX=2560"#;
         assert_eq!(saved_monitor(saved).as_deref(), Some(r"MONITOR\GBT2709\{4d36e96e-e325-11ce-bfc1-08002be10318}\0002"));
         assert_eq!(saved_monitor("ResolutionSizeX=2560"), None);
+        assert_eq!(saved_monitor("MonitorID=\"\""), None, "a monitor without a name is no match");
         assert!(game_display().is_none_or(|device| device[0] == u16::from(b'\\')), "a display device name");
     }
 }

@@ -36,6 +36,41 @@ export default async function checkLibrary(server) {
     await ctx.read()
     assert.equal(filter, '', 'only the last failed save can clear the pending filter')
   }
+  {
+    const builtins = await server.ssrLoadModule('/src/custom/BuiltinMods.tsx')
+    const tauri = globalThis.__TAURI_INTERNALS__, { invoke } = tauri
+    const intro = { id: 'skip-intro-movies', on: true, current: false, ready: false }, hud = { id: 'stretched-hud', on: false, current: false, ready: false }
+    const ends = {}
+    tauri.invoke = async name => name === 'xtra_builtins_list' ? [intro, hud]
+      : name === 'check_game_running' ? false
+      : new Promise(resolve => { ends[name] = () => resolve([intro, hud]) })
+    const settle = () => new Promise(resolve => setTimeout(resolve, 0))
+    const refresh = builtins.refreshBuiltins()
+    await settle()
+    const change = builtins.toggleBuiltin('stretched-hud', true)
+    ends.xtra_builtins_refresh()
+    await refresh
+    assert.equal(builtins.stretchHudBusy(), true, 'a refresh that ends leaves a HUD build started meanwhile, so Launch still waits for it')
+    const first = ends.xtra_builtins_set, again = builtins.toggleBuiltin('stretched-hud', true)
+    first()
+    await change
+    assert.equal(builtins.stretchHudBusy(), true, 'the last of several switches frees it, not the first to end')
+    ends.xtra_builtins_set()
+    await again
+    assert.equal(builtins.stretchHudBusy(), false)
+
+    const sets = []
+    tauri.invoke = async (name, args) => {
+      if (name === 'check_game_running') return false
+      if (name === 'xtra_builtins_set') { sets.push(args); hud.on = args.on }
+      return [intro, { ...hud }]
+    }
+    hud.on = true
+    await builtins.loadBuiltins()
+    await builtins.stretchHudSettled()
+    assert.deepEqual(sets, [{ id: 'stretched-hud', on: false }], 'Off picked while Rivals ran takes the bigger HUD out before the next launch')
+    tauri.invoke = invoke
+  }
   const hotkeys = await server.ssrLoadModule('/src/custom/hotkeys.ts')
   const dialogs = await server.ssrLoadModule('/src/custom/dialogFocus.ts')
   const rows = await server.ssrLoadModule('/src/custom/optimisticRows.ts')

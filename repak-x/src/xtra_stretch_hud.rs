@@ -101,17 +101,20 @@ fn edit(doc: &mut Value, edits: &[Edit]) -> Result<(), String> {
 /// Only the edited numbers may differ: proof on bytes, so mappings older than the game cannot spoil a build unnoticed.
 #[allow(clippy::cast_possible_truncation)] // the file stores some of these numbers as f32
 fn only_edits(old: &[u8], new: &[u8], edits: &[Edit]) -> bool {
-    let holds = |data: &[u8], value: f64| data.starts_with(&value.to_le_bytes()) || data.starts_with(&(value as f32).to_le_bytes());
+    let width = |old: &[u8], new: &[u8], (from, to): (f64, f64)| {
+        if old.starts_with(&from.to_le_bytes()) && new.starts_with(&to.to_le_bytes()) { return Some(8); }
+        (old.starts_with(&(from as f32).to_le_bytes()) && new.starts_with(&(to as f32).to_le_bytes())).then_some(4)
+    };
     let mut left: Vec<(f64, f64)> = edits.iter().flat_map(|e| std::iter::repeat_n((e.2, e.3), e.4)).collect();
     let mut at = 0;
     while let Some(step) = old.get(at..).and_then(|rest| rest.iter().zip(&new[at.min(new.len())..]).position(|(a, b)| a != b)) {
         let differs = at + step;
         let found = (at.max(differs.saturating_sub(7))..=differs).find_map(|start| {
-            left.iter().position(|&(from, to)| holds(&old[start..], from) && holds(&new[start..], to)).map(|i| (start, i))
+            left.iter().enumerate().find_map(|(i, &edit)| Some((i, start + width(&old[start..], &new[start..], edit)?)))
         });
-        let Some((start, i)) = found else { return false };
-        let (from, _) = left.swap_remove(i);
-        at = start + if old[start..].starts_with(&from.to_le_bytes()) { 8 } else { 4 };
+        let Some((i, end)) = found else { return false };
+        left.swap_remove(i);
+        at = end;
     }
     old.len() == new.len() && left.is_empty()
 }
@@ -148,6 +151,7 @@ pub(crate) async fn make(tool: &Path, usmap: &str, paks: &Path, work: &Path, out
         let from = |dir: &Path, ext: &str| dir.join(format!("{rel}.{ext}"));
         let read = |dir: &Path| std::fs::read(from(dir, "uexp")).map_err(|e| format!("{rel}: {e}"));
         if !only_edits(&read(&legacy)?, &read(&rebuilt)?, edits) {
+            crate::xtra_builtins::usmap_ready(paks, usmap, &inputs())?;
             return Err(format!("{} did not rebuild cleanly, so nothing was installed", rel.rsplit('/').next().unwrap_or(rel)));
         }
         // The values keep their size, so the game's own header still fits.
@@ -196,6 +200,8 @@ mod tests {
         assert!(!only_edits(&old, &file(690.0, 0.55, 2), edits), "another byte changed");
         assert!(!only_edits(&old, &file(690.0, 0.5, 1), edits), "an edit is missing");
         assert!(!only_edits(&old, &file(691.0, 0.55, 1), edits), "a wrong value");
+        let narrow = [&file(690.0, 0.0, 1)[..6], &0.55f32.to_le_bytes(), &0f32.to_le_bytes(), &[1]].concat();
+        assert!(!only_edits(&old, &narrow, edits), "a number that changed width");
         assert!(!only_edits(&old, &[file(690.0, 0.55, 1), vec![0]].concat(), edits), "a longer file");
     }
 
