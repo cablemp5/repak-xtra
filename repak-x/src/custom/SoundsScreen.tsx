@@ -1,4 +1,3 @@
-import { ToolHint } from './Guides'
 // repakxtra: the Sounds tab: drop audio on a slot or a folder, then Install builds one pak from the filled slots
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
@@ -722,7 +721,6 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
       </aside>
 
       <div className="snd-main">
-        {shown && <ToolHint topic="sounds" />}
         <ul className="snd-slots" key={q ? 'search' : group} aria-label={q ? `Sounds matching ${query.trim()}` : GROUPS.find(g => g.id === group)?.name}>
           {!inGroup.length && <li className="snd-none">No sound matches “{query.trim()}”. Try a group name, like Announcer.</li>}
           {inGroup.map(s => {

@@ -1,5 +1,4 @@
 import { useUiPref } from './uiPrefs'
-import { ToolHint } from './Guides'
 // repakxtra: Smart loadouts groups the mods no loadout holds by the words in their names, and rules bend the grouping
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -305,7 +304,6 @@ export default function SmartLoadouts({ p, onBack }: { p: LoadoutProps; onBack: 
         )}
       </header>
 
-      <ToolHint topic="smart" />
       {/* the rules bend every loadout, so they sit above both panes, always in sight, and are saved for next time */}
       {g && advanced && (
         <div className="sl-rules" role="group" aria-label="Rules, saved for next time">

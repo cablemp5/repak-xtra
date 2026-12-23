@@ -28,7 +28,7 @@ async function saveTxt(text: string, alert: Alert) {
   }
 }
 
-export default function CopySetupReport({ alert, className = 'action-btn' }: { alert: Alert; className?: string }) {
+export default function CopySetupReport({ alert, className = 'action-btn', label = 'Review setup report' }: { alert: Alert; className?: string; label?: string }) {
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
   const [stage, setStage] = useState<ReportStage>('setup')
@@ -80,7 +80,7 @@ export default function CopySetupReport({ alert, className = 'action-btn' }: { a
       {spin
         ? <span key={stage} className="scan-status-in t-shimmer-all" role="status"><ClipboardCopy size={14} aria-hidden="true" />{stage === 'setup' ? 'Reading setup' : 'Scanning mods'}</span>
         : <>{copied ? <Check size={14} /> : <ClipboardCopy size={14} />}{' '}
-          <span key={copied ? 'copied' : 'idle'} className={copied ? 't-text-in' : undefined}>{copied ? 'Copied' : 'Review setup report'}</span></>}
+          <span key={copied ? 'copied' : 'idle'} className={copied ? 't-text-in' : undefined}>{copied ? 'Copied' : label}</span></>}
     </button>
     {createPortal(<AnimatePresence>{report && <motion.div ref={overlay} className="modal-overlay" exit={{ opacity: 0 }} transition={{ duration: 0.12 }} onClick={e => { e.stopPropagation(); close() }}>
       <motion.div className="modal-content settings-report" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }} role="dialog" aria-modal="true" aria-label="Setup report"

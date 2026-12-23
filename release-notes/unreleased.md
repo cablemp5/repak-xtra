@@ -1,0 +1,8 @@
+- Added a line at the top of Mod setup that says whether your mods will load and what to fix when they will not
+- Changed the choice of game install in Mod setup to buttons with each launcher's logo
+- Changed Mod setup to one short row per part, with its switch or button beside it and the details folded under its name
+- Reworded the warnings in Mod setup to say what is wrong and what to do about it
+- Moved Guided setup to First-time setup under Advanced
+- Removed the Project Galacta folder choice, so new installs go in the mods folder and updates stay where it already is
+- Removed the guide hints from Smart loadouts, the Mod Updater, KO Editor, and Sound Editor, and the Guides button from the header, with every guide still in Settings under Help
+- Fixed Advanced in the Mod Updater looking like another group of mods
