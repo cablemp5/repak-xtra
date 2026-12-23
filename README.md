@@ -12,7 +12,7 @@
 
 <p align="center">
   <b>A Marvel Rivals mod manager with loadouts, rendered previews, and a mod updater for game patches.</b><br>
-  <a href="https://github.com/cablemp5/repak-xtra/releases/latest">Download</a> ·
+  <a href="https://cablemp5.github.io/repak-xtra/download.html">Download</a> ·
   <a href="https://cablemp5.github.io/repak-xtra/">Website</a> ·
   <a href="https://cablemp5.github.io/repak-xtra/how-to.html">How-to guides</a> ·
   <a href="https://cablemp5.github.io/repak-xtra/#faq">FAQ</a> ·
@@ -33,7 +33,8 @@ the original project.
 
 You need Windows 10 or 11 and Marvel Rivals.
 
-1. Download the file ending in `-windows-setup.exe` from the [newest release](https://github.com/cablemp5/repak-xtra/releases/latest).
+1. [Download repakxtra](https://cablemp5.github.io/repak-xtra/download.html). The download starts by itself. You can also get the
+   file ending in `-windows-setup.exe` from the [newest release](https://github.com/cablemp5/repak-xtra/releases/latest).
 2. Close Marvel Rivals and run the setup. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
 3. In repakxtra, click **Continue**, then **Set up mods**. It finds the game and installs what mods need.
 
