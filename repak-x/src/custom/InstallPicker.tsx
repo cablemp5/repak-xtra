@@ -5,6 +5,7 @@ import { Check } from 'lucide-react'
 import { FaSteam } from 'react-icons/fa'
 import { SiEpicgames } from 'react-icons/si'
 import { LoadingBayIcon } from './icons/loadingBay'
+import { SetupRow } from './SetupRow'
 import './installPicker.css'
 
 export type Launcher = 'steam' | 'epic' | 'loadingbay'
@@ -15,6 +16,13 @@ export const LAUNCHERS: Record<Launcher, [string, React.ReactNode]> = {
 }
 /** The install's folder: its Paks folder without the part every install has. Pure. */
 export const installFolder = (paks: string) => paks.replace(/[\\/]MarvelGame[\\/]Marvel[\\/]Content[\\/]Paks[\\/]?$/i, '')
+/** The reason xtra_installs.rs gives the only install with mods in it. */
+export const HAS_MODS = 'has your mods'
+/** Its launcher's name, with the drive when another install has the same launcher. Pure. */
+export const installName = (i: Install, all: Install[]) => {
+  const name = LAUNCHERS[i.launcher]?.[0] ?? i.launcher
+  return all.filter(x => x.launcher === i.launcher).length > 1 ? `${name} (${i.paks.slice(0, 2)})` : name
+}
 /** The install mods go to when nobody picked: the recommended one, or none when the evidence names none. Pure. */
 export const recommended = (installs: Install[]) => installs.find(i => i.reason)
 
@@ -32,6 +40,30 @@ export function useInstalls(gamePath: string, on = true): [Install[], () => void
     return () => { live = false }
   }, [gamePath, on, again])
   return [installs.length > 1 ? installs : [], () => setAgain(n => n + 1)]
+}
+
+/** Setup's Game install: one segment per install, their folders folded under the name. `inUse`: undefined when the mods folder is in none of them. */
+export function InstallCard({ installs, inUse, picking, disabled, onPick }: { installs: Install[]; inUse?: Install; picking: string | null; disabled: boolean; onPick: (i: Install) => void }) {
+  const home = installs.find(i => i.reason === HAS_MODS)
+  const shown = installs.find(i => i.paks === picking) ?? inUse
+  const twice = `You have the game installed ${installs.length === 2 ? 'twice' : `${installs.length} times`}. Each one has its own mods`
+  const line = picking && shown ? `Switching to ${installName(shown, installs)}…`
+    : !home || !shown ? `${twice}.`
+    : shown === home ? `${twice}, and yours are in ${installName(home, installs)}. They stay there if you switch.`
+    : `Mods you add now go in ${installName(shown, installs)}. Your other mods are still in ${installName(home, installs)}.`
+  return (
+    <section className="su-card is-row su-installs">
+      <SetupRow name="Game install" line={line}
+        right={<div className="segmented-control" role="group" aria-label="Game install">
+          {installs.map(i => <button key={i.paks} type="button" className={`segment-btn${i === shown ? ' active' : ''}`} aria-pressed={i === shown} disabled={disabled}
+            title={installFolder(i.paks)} onClick={() => { if (i !== shown) onPick(i) }}>{LAUNCHERS[i.launcher]?.[1]} {installName(i, installs)}</button>)}
+        </div>}
+        more={<div className="su-row-text">
+          {installs.map(i => <p key={i.paks} className="ins-where"><b>{installName(i, installs)}</b><span>{installFolder(i.paks)}{i.reason && ` · ${i.reason}`}</span></p>)}
+          <p>Switching keeps your tags and loadouts.</p>
+        </div>} />
+    </section>
+  )
 }
 
 /** One row per install, the whole row picks it. */
@@ -65,5 +97,7 @@ export default function InstallRows({ installs, busy, disabled, onPick }: { inst
 if (import.meta.env?.DEV) {
   const of = (launcher: Launcher, reason: string | null): Install => ({ paks: 'D:\\x', launcher, reason, current: false })
   console.assert(installFolder('D:\\Games\\MarvelRivals\\MarvelGame\\Marvel\\Content\\Paks') === 'D:\\Games\\MarvelRivals' && installFolder('D:/G/MarvelGame/Marvel/Content/Paks/') === 'D:/G', 'the install folder')
+  const one = of('steam', null), other = { ...one, paks: 'C:\\y' }
+  console.assert(installName(other, [one, other]) === 'Steam (C:)' && installName(one, [one]) === 'Steam', 'the drive only when two share a launcher')
   console.assert(recommended([of('steam', null), of('epic', 'has your mods')])?.launcher === 'epic' && !recommended([of('steam', null), of('epic', null)]), 'the recommended one, or none')
 }

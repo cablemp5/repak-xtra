@@ -117,7 +117,7 @@ import ModularLogo from './components/ui/ModularLogo'
 import HeroFilterDropdown from './components/HeroFilterDropdown'
 import CustomDropdown from './components/CustomDropdown'
 import ShortcutsHelpModal from './components/ShortcutsHelpModal'
-import { Guides, GuidesButton } from './custom/Guides'
+import { Guides } from './custom/Guides'
 
 // Utility functions
 import { toTagArray } from './utils/tags'
@@ -4332,7 +4332,6 @@ function App() {
           >
             <Toolbox size={16} /> <span className="hdr-label">Tools</span>{/* repakxtra: hdr-label, Icons only hides it */}
           </button>
-          <GuidesButton />
           <button
             onClick={() => setPanel('settings', true)}
             className="btn-settings"
