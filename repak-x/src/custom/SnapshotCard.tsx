@@ -89,7 +89,7 @@ export function SnapshotCard({ alert }: { alert: Alert }) {
           <button type="button" className={setupBtn()} disabled={locked || !list} onClick={make}><Archive size={14} aria-hidden="true" />{busy === 'make' ? 'Copying…' : 'Make a backup'}</button>
         </>}
         more={<div className="su-row-text">
-          <p>Make one before you verify game files in Steam, reinstall, or move the game. Later changes stay, except that a setting at its default goes back to the one in the backup.</p>
+          <p>Make one before you verify game files in Steam, reinstall, or move the game. Later changes stay, except that a setting at its default goes back to the one in the backup. Restore never changes the launcher, the safety settings, or which warnings show.</p>
           <p>Loadout pictures and videos are not saved, so keep a copy of any you added. To make the previews again, click Generate all previews in Loadouts.</p>
           <p>{estimate ? `${plural(estimate[0], 'file')}, about ${size(estimate[1])} each. ` : ''}The newest 3 are kept.</p>
         </div>} />
@@ -104,7 +104,7 @@ export function SnapshotCard({ alert }: { alert: Alert }) {
             </div>
             <span className="su-part-links">
               <button type="button" className="su-link" disabled={locked} onClick={() => restore(s.id)}
-                title="Puts back files and loadouts that are gone, and settings that are at their defaults. Never overwrites a file or a loadout">{busy === `restore:${s.id}` ? 'Restoring…' : 'Restore'}</button>
+                title="Puts back files and loadouts that are gone, and settings that are at their defaults. Never overwrites a file or a loadout, and never changes the launcher, a safety setting, or a warning">{busy === `restore:${s.id}` ? 'Restoring…' : 'Restore'}</button>
               <button type="button" className="su-link" disabled={locked} onClick={() => void exportZip(s)}
                 title="Saves its mod files as a .zip, to keep elsewhere or import on another PC. Loadouts and settings stay out">{busy === `export:${s.id}` ? 'Exporting…' : 'Export'}</button>
               <button type="button" className="su-link" disabled={locked} onClick={() => setAsking(s.id)}>{busy === `delete:${s.id}` ? 'Deleting…' : 'Delete'}</button>
