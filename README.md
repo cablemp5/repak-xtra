@@ -46,8 +46,8 @@ before you install, switch, or delete mods.
   behind one switch, sort loadouts into collections, and pin one to `Ctrl+1` to `Ctrl+9`.
 - **[Smart loadouts](https://cablemp5.github.io/repak-xtra/how-to.html#smart-loadouts):** sorts the mods you already
   have into loadouts by look.
-- **[Previews](https://cablemp5.github.io/repak-xtra/how-to.html#previews):** renders each skin on its hero, plays emotes
-  as short clips with sound, and turns the hero around in [3D](https://cablemp5.github.io/repak-xtra/how-to.html#rotate-3d).
+- **[Previews](https://cablemp5.github.io/repak-xtra/how-to.html#previews):** preview every mod before you play, watch
+  emotes as short clips with sound, and turn the hero around in [3D](https://cablemp5.github.io/repak-xtra/how-to.html#rotate-3d).
 - **[Mod Updater](https://cablemp5.github.io/repak-xtra/how-to.html#mod-updater):** rebuilds VFX, material, UI, emote,
   and KO prompt mods on the new game files after a patch, and keeps their names and loadouts.
 - **[Conflicts and crashes](https://cablemp5.github.io/repak-xtra/how-to.html#conflicts):** finds mods that change the
@@ -56,6 +56,10 @@ before you install, switch, or delete mods.
   ult voice sounds with your own files and installs them as one mod.
 - **[KO Editor](https://cablemp5.github.io/repak-xtra/how-to.html#ko-editor):** recolors a hero's KO prompt and installs
   it as a mod.
+- **[Stretched resolution](https://cablemp5.github.io/repak-xtra/how-to.html#stretched-resolution) (experimental):**
+  plays Rivals at 16:10 or 4:3, stretched to fill your screen, and puts your desktop back when you close the game.
+- **[Mod setup](https://cablemp5.github.io/repak-xtra/how-to.html#mod-setup):** says whether your mods will load and
+  which part to fix when they will not.
 - **Library:** filter by hero and type, search with typos or words in any order, and get deleted mods back for 7 days.
   **Backups** put your mods back after a Steam verify.
 
@@ -64,7 +68,7 @@ Press `F1` in the app for every keyboard shortcut.
 ## Help
 
 The [FAQ](https://cablemp5.github.io/repak-xtra/#faq) answers the common questions. For a bug, update first, then
-click **Copy setup report** in **Setup** and paste it on [Discord](https://discord.gg/C7geHdWBP5) with what happened.
+click **Copy troubleshooting report** in **Setup** and paste it on [Discord](https://discord.gg/C7geHdWBP5) with what happened.
 The report leaves out your folder paths and user name.
 
 ## Building from source
@@ -128,6 +132,7 @@ cd repak-x
 npm ci
 npx tsc --noEmit -p .
 npm run test:unit   # the interface's self-checks
+npm run test:release-notes
 npm run build
 cd ..
 $env:SKIP_UASSET_TOOL_BUILD = '1'

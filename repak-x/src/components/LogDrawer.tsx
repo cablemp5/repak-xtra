@@ -6,6 +6,7 @@ import { BiCopyAlt } from 'react-icons/bi'
 import { FiDownload, FiSearch, FiX } from 'react-icons/fi'
 import { invoke } from '@tauri-apps/api/core'
 import { formatLogLine, formatLogTime, type LogEntry, type LogLevel } from '../utils/uiLog'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import './LogDrawer.css'
 import { scrub } from '../custom/scrub' // repakxtra: copies and the saved file leave the app without paths or ids
 import { SHOW_LOG } from '../custom/toastLog' // repakxtra: a toast's Details opens the drawer on its line
@@ -266,7 +267,7 @@ export default function LogDrawer({
             className="log-drawer-btn"
             onClick={onToggle}
           >
-            {isOpen ? 'Hide ▼' : 'Show ▲'}
+            {isOpen ? 'Hide' : 'Show'}{isOpen ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronUp size={14} aria-hidden="true" />}
           </button>
         </div>
       </div>

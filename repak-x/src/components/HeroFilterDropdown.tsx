@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import './HeroFilterDropdown.css';
 
 type ModDetailsRecord = {
@@ -159,7 +160,7 @@ const HeroFilterItem = ({ hero, selectedCharacters, onToggle }: HeroFilterItemPr
                     onClick={handleExpandClick}
                     style={{ visibility: hasSkins || hero.baseModCount > 0 ? 'visible' : 'hidden' }}
                 >
-                    {isExpanded ? '▼' : '▶'}
+                    {isExpanded ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
                 </button>
                 <button
                     className={parentClass}

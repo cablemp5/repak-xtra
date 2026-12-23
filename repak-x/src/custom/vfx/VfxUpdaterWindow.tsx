@@ -1,4 +1,3 @@
-import { Guides, ToolHint } from '../Guides'
 import { APP_NAME } from '../edition'
 // repakxtra: the VFX Updater window; mods that need an update come first, ticked, so a game update is one press of Update
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
@@ -1118,9 +1117,6 @@ export function VfxUpdaterPanel() {
   const emptyHelp = library.current.length
     ? 'Add a mod under Advanced or check its download page for an update.'
     : 'Install a mod in Library first. Mods with effects or materials appear here automatically.'
-  const guideHelp = filteredOut ? 'Click Clear filters to see the mods you can update.'
-    : loadError || scanProblems.length ? 'Read the warning in Mod Updater and retry the scan before selecting a mod.'
-    : mods && !list.length ? emptyHelp : undefined
   // groups: chosen files, Needs an update, all others, the run now, and those updated this session
   const updatedNow = (m: Mod) => runs[norm(m.path)]?.status === 'fixed'
   const updatingNow = (m: Mod) => { const s = runs[norm(m.path)]?.status; return (busy && s === 'waiting') || s === 'running' }
@@ -1197,8 +1193,6 @@ export function VfxUpdaterPanel() {
 
   return (
     <div className="vf-panel">
-      <Guides updaterHelp={guideHelp} />
-      <ToolHint topic="updater" />
       <div className="vf-body">
         <div className="lp-filters vf-filters">
           {/* always there, while the folder is read and while mods update too, so the bar never appears or goes under the pointer */}

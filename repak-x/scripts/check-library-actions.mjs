@@ -36,6 +36,91 @@ export default async function checkLibrary(server) {
     await ctx.read()
     assert.equal(filter, '', 'only the last failed save can clear the pending filter')
   }
+  {
+    const builtins = await server.ssrLoadModule('/src/custom/BuiltinMods.tsx')
+    const { stretchKey } = await server.ssrLoadModule('/src/custom/StretchSetting.tsx')
+    const tauri = globalThis.__TAURI_INTERNALS__, { invoke } = tauri
+    const intro = { id: 'skip-intro-movies', on: true, current: false, ready: false }, hud = { id: 'stretched-hud', on: false, current: false, ready: false }
+    const ends = {}
+    tauri.invoke = async name => name === 'xtra_builtins_list' ? [intro, hud]
+      : name === 'check_game_running' ? false
+      : new Promise(resolve => { ends[name] = () => resolve([intro, hud]) })
+    const settle = () => new Promise(resolve => setTimeout(resolve, 0))
+    const refresh = builtins.refreshBuiltins()
+    await settle()
+    const change = builtins.toggleBuiltin('stretched-hud', true)
+    ends.xtra_builtins_refresh()
+    await refresh
+    assert.equal(builtins.stretchHudBusy(), true, 'a refresh that ends leaves a HUD build started meanwhile, so Launch still waits for it')
+    const first = ends.xtra_builtins_set, again = builtins.toggleBuiltin('stretched-hud', true)
+    first()
+    await change
+    assert.equal(builtins.stretchHudBusy(), true, 'the last of several switches frees it, not the first to end')
+    ends.xtra_builtins_set()
+    await again
+    assert.equal(builtins.stretchHudBusy(), false)
+
+    // the same switch while the refresh still asks whether Rivals runs
+    let answer
+    const held = tauri.invoke = async name => name === 'xtra_builtins_list' ? [intro, hud]
+      : name === 'check_game_running' ? new Promise(resolve => { answer = () => resolve(false) })
+      : new Promise(resolve => { ends[name] = () => resolve([intro, hud]) })
+    const asking = builtins.refreshBuiltins()
+    await settle()
+    const during = builtins.toggleBuiltin('stretched-hud', true)
+    answer()
+    await settle()
+    assert.equal(builtins.stretchHudBusy(), true, 'a refresh that starts its builds leaves a HUD build started just before')
+    ends.xtra_builtins_refresh()
+    ends.xtra_builtins_set()
+    await Promise.all([asking, during])
+
+    const sets = []
+    tauri.invoke = async (name, args) => {
+      if (name === 'check_game_running') return false
+      if (name === 'xtra_builtins_set') { sets.push(args); hud.on = args.on }
+      return [intro, { ...hud }]
+    }
+    hud.on = true
+    await builtins.loadBuiltins()
+    await builtins.stretchHudSettled()
+    assert.deepEqual(sets, [{ id: 'stretched-hud', on: false }], 'Off picked while Rivals ran takes the bigger HUD out before the next launch')
+
+    // Launch right after the header began to take the HUD out
+    hud.on = true
+    await builtins.loadBuiltins()
+    tauri.invoke = held
+    let launched = false
+    const header = builtins.settleHud(), launch = builtins.stretchHudSettled().then(() => { launched = true })
+    assert.equal(builtins.stretchHudBusy(), true, 'Launch counts as waiting from its click on')
+    answer()
+    await settle()
+    assert.equal(launched, false, 'Launch waits while the HUD is taken out, whoever began it')
+    hud.on = false
+    ends.xtra_builtins_set()
+    await Promise.all([header, launch])
+
+    // a game update nothing rebuilt it for yet
+    localStorage.setItem(stretchKey(), '4x3')
+    sets.length = 0
+    tauri.invoke = async (name, args) => { if (name === 'xtra_builtins_set') { sets.push(args); Object.assign(hud, { on: true, current: true }) } return [intro, { ...hud }] }
+    Object.assign(hud, { on: true, current: false, ready: false })
+    await builtins.loadBuiltins()
+    await builtins.stretchHudSettled()
+    await builtins.stretchHudSettled()
+    assert.deepEqual(sets, [{ id: 'stretched-hud', on: true }], 'Launch rebuilds an out of date HUD first, once')
+    hud.current = false
+    await builtins.stretchHudSettled()
+    assert.equal(sets.length, 2, 'Launch notices a game update that landed since the list was read')
+    Object.assign(hud, { current: false, error: 'No space left' })
+    await builtins.stretchHudSettled()
+    assert.equal(sets.length, 3, 'an error from an earlier game version does not stop the rebuild')
+    Object.assign(hud, { current: false, gaveUp: true })
+    await builtins.stretchHudSettled()
+    assert.equal(sets.length, 3, 'a build that failed for this version does not hold up every launch')
+    localStorage.removeItem(stretchKey())
+    tauri.invoke = invoke
+  }
   const hotkeys = await server.ssrLoadModule('/src/custom/hotkeys.ts')
   const dialogs = await server.ssrLoadModule('/src/custom/dialogFocus.ts')
   const rows = await server.ssrLoadModule('/src/custom/optimisticRows.ts')

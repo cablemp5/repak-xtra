@@ -7,7 +7,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { listen } from '@tauri-apps/api/event'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useDebouncedCallback } from 'use-debounce'
-import { ArrowUpDown, Atom, Check, FolderInput, FolderPlus, Grid3x3, Layers, LayoutGrid, List, ListTree, PanelRight, Play, RefreshCw, Search, Settings, Tag, ToggleLeft, ToggleRight, Toolbox, Trash2, TriangleAlert, X } from 'lucide-react' // repakxtra: one icon set
+import { ArrowUpDown, Atom, Check, FolderInput, FolderPlus, Grid3x3, Layers, LayoutGrid, List, ListTree, LoaderCircle, PanelRight, Play, RefreshCw, Search, Settings, Tag, ToggleLeft, ToggleRight, Toolbox, Trash2, TriangleAlert, X } from 'lucide-react' // repakxtra: one icon set
 import Checkbox from './components/ui/Checkbox'
 import ModDetailsPanel from './components/ModDetailsPanel'
 import ModsList from './components/ModsList'
@@ -70,6 +70,7 @@ import { scanGame, useScanProgress } from './custom/scanProgress' // repakxtra
 import { useGamePoll } from './custom/gamePoll' // repakxtra
 import { useSavedList } from './custom/savedList' // repakxtra
 import ScanStatus from './custom/ScanStatus' // repakxtra
+import StretchStatus from './custom/StretchStatus' // repakxtra
 import { useGameUpdateWatch } from './custom/gameUpdate' // repakxtra
 import { useUsmapWatch } from './custom/usmapWatch' // repakxtra
 import { raiseWindow } from './custom/raiseWindow' // repakxtra: a minimized window comes back too
@@ -88,6 +89,7 @@ import { SETTINGS_BACK } from './custom/backupApp' // repakxtra
 import { openInstallSetup, type Install, type Launcher } from './custom/InstallPicker' // repakxtra
 import { REPAKXTRA_VERSION, latestRelease, versionTag } from './custom/version'
 import { stretchChoice, supportsStretch } from './custom/StretchSetting'
+import { useStretchToasts } from './custom/stretchToasts'
 import { installedReleaseNotes } from './custom/releaseNotes'
 import { APP_NAME } from './custom/edition'
 import FirstRun, { firstLaunch, waitForSetup } from './custom/FirstRun' // repakxtra: first-launch setup
@@ -116,7 +118,7 @@ import ModularLogo from './components/ui/ModularLogo'
 import HeroFilterDropdown from './components/HeroFilterDropdown'
 import CustomDropdown from './components/CustomDropdown'
 import ShortcutsHelpModal from './components/ShortcutsHelpModal'
-import { Guides, GuidesButton } from './custom/Guides'
+import { Guides } from './custom/Guides'
 
 // Utility functions
 import { toTagArray } from './utils/tags'
@@ -164,7 +166,7 @@ import { stageOffFiles } from './custom/offFiles' // repakxtra: .pak.off files
 import CrashSuspects, { crashSummary, previousCrashes, withSuspects } from './custom/CrashSuspects' // repakxtra: crash suspects
 import { fitHeader } from './custom/fit' // repakxtra: header buttons fall back to icons when their names do not fit
 import { crashOfTest } from './custom/crashBisect' // repakxtra: a crash test shows its own crash note
-import { revealBuiltin, toggleBuiltin, useBuiltins, watchBuiltins } from './custom/BuiltinMods' // repakxtra: built-in mods
+import { refreshBuiltins, revealBuiltin, stretchHudBusy, stretchHudSettled, toggleBuiltin, useBuiltins, watchBuiltins } from './custom/BuiltinMods' // repakxtra: built-in mods
 import { isBuiltin, useBuiltinRows } from './custom/builtinRows'
 
 type ModRecord = {
@@ -508,6 +510,7 @@ function App() {
 
   const [clashes, setClashes] = useState<ClashRecord[]>([])
   const [launchSuccess, setLaunchSuccess] = useState(false)
+  const [launchWaiting, setLaunchWaiting] = useState(false)
   const [characterData, setCharacterData] = useState<CharacterDataEntry[]>(characterDataStatic as CharacterDataEntry[])
   useEffect(() => discordLibrary(mods, modDetails, characterData), [mods, modDetails, characterData]) // repakxtra: count the enabled rows on screen
   const { list: builtinList, busy: builtinBusy } = useBuiltins() // repakxtra: built-in mods, listed in the Library
@@ -632,24 +635,7 @@ function App() {
 
   const alert = useAlert();
   useSoundBankToast(mods, gamePath, alert) // repakxtra: a sound mod came on whose bank another one uses
-  useEffect(() => {
-    if (!supportsStretch()) return
-    const off = listen<string>('stretch-unavailable', ({ payload }) => alert.warning('Resolution unavailable', payload))
-    const waiting = new Map<number, number>()
-    const slow = listen<[number, boolean]>('stretch-wait', ({ payload: [id, pending] }) => {
-      if (pending) {
-        const toast = alert.info('Waiting for Rivals', 'Stretch will start when the game opens.', {
-          duration: 90000, action: { label: 'Skip stretch', onClick: () => { void invoke('cancel_stretch', { id }) } },
-        })
-        waiting.set(id, toast)
-      } else {
-        const toast = waiting.get(id)
-        if (toast !== undefined) alert.dismissAlert(toast)
-        waiting.delete(id)
-      }
-    })
-    return () => { for (const subscription of [off, slow]) void subscription.then(stop => stop()) }
-  }, [alert])
+  useStretchToasts(alert)
   useScanProgress() // repakxtra: the background mod checks' progress line
   useGameUpdateWatch(alert, isModsLoading, mods.length, () => { showAll(); setModState('broken') }) // repakxtra: game update notice
   useUsmapWatch() // repakxtra: checks and built-ins again once this game build's USMAP is out
@@ -2255,6 +2241,7 @@ function App() {
       setSelectedFolderId('all') // the other install's folders are gone from the list
       setModsRoot(path) // now, not after the next render: the list asked for below is that folder's
       setGamePath(path)
+      void refreshBuiltins() // repakxtra: each install has its own built-in files
       if (launcherType !== i.launcher) void saveAllSettings({ launcherType: i.launcher })
       setStatus('Game path set: ' + path)
       // nothing of the other install stays on screen to act on: a folder's name would mean this install's
@@ -2277,6 +2264,7 @@ function App() {
       const { path, found, several, launcher } = await invoke<{ path: string; found?: string; several?: boolean; launcher?: Launcher }>('auto_detect_game_path', { replace })
       setModsRoot(path)
       setGamePath(path)
+      void refreshBuiltins() // repakxtra: each install has its own built-in files
       setFoundGamePath(found && !quiet ? found : null)
       if (several && !quiet) alert.info('Marvel Rivals is installed more than once', 'Pick the install mods go in on the Game install card in Setup.', {
         action: { label: 'Open Setup', onClick: () => { setPanel('settings', false); openInstallSetup() } },
@@ -2302,6 +2290,7 @@ function App() {
       const stored = await invoke<string>('set_game_path', { path: selected }) // repakxtra: the game folder means its ~mods
       setModsRoot(stored) // repakxtra: now, not after the next render
       setGamePath(stored)
+      void refreshBuiltins() // repakxtra: each install has its own built-in files
       launcherFor(stored)
       uiLog.info('GamePath', `Mods folder set to ${stored}`)
       setStatus('Game path set: ' + stored)
@@ -4075,6 +4064,7 @@ function App() {
           isCheckingUpdates={isCheckingUpdates}
           onGuides={handleGuides}
           onOpenShortcuts={() => setPanel('shortcuts', true)}
+          gameRunning={gameRunning}
         /></Suspense>
       )}
 
@@ -4236,12 +4226,13 @@ function App() {
         <ViewTabs />{/* repakxtra: Home | Library */}
         <div className="header-actions-right">
           <ScanStatus />{/* repakxtra: the mod checks' progress, also once their toast is gone */}
+          <StretchStatus launchWaiting={launchWaiting} gameRunning={gameRunning} alert={alert} />{/* repakxtra: the stretched resolution HUD being made, or why it was not */}
           <button
             className="btn-settings"
             data-tour="launch-btn"
             data-hotkey="Ctrl+G"
-            data-launch={gameRunning ? 'running' : launchSuccess ? 'done' : 'idle'}
-            title={gameRunning ? "The game is running" : "Launch Rivals"}
+            data-launch={gameRunning ? 'running' : launchSuccess ? 'done' : launchWaiting ? 'waiting' : 'idle'}
+            title={gameRunning ? "The game is running" : launchWaiting ? "Rivals starts once stretched resolution is set up" : "Launch Rivals"}
             style={{
               background: gameRunning
                 ? 'rgba(255, 152, 0, 0.15)'
@@ -4261,9 +4252,14 @@ function App() {
               cursor: gameRunning ? 'default' : 'pointer'
             }}
             onClick={async () => {
-              if (gameRunning || launchSuccess) return
+              if (gameRunning || launchSuccess || launchWaiting) return
+              const stretch = () => supportsStretch() ? stretchChoice() : null
               try {
-                await invoke('launch_game', { stretch: supportsStretch() ? stretchChoice() : null })
+                // the HUD or the screen may still be on its way: a second click now would start both over
+                const settled = stretchHudSettled()
+                if (stretch() || stretchHudBusy()) setLaunchWaiting(true)
+                await settled
+                await invoke('launch_game', { stretch: stretch() }) // read again: the choice may change while this waits
                 poll.launched() // repakxtra
                 setStatus('Game launched')
                 setLaunchSuccess(true)
@@ -4271,6 +4267,8 @@ function App() {
               } catch (error) {
                 setStatus('Error launching game: ' + error)
                 alert.error('Game did not launch', String(error)) // repakxtra: a toast, not only the log bar's status line
+              } finally {
+                setLaunchWaiting(false)
               }
             }}
           >
@@ -4294,6 +4292,16 @@ function App() {
                   exit={{ opacity: 0, scale: 0.5 }}
                 >
                   <Check size={20} /> <span className="hdr-label">Launched</span>
+                </motion.span>
+              ) : launchWaiting ? (
+                <motion.span
+                  key="waiting"
+                  className="launch-button-content"
+                  initial={{ opacity: 0, scale: 0.5 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.5 }}
+                >
+                  <LoaderCircle size={20} className="scan-status-spin" /> <span className="hdr-label">Launching after setup</span>
                 </motion.span>
               ) : (
                 <motion.span
@@ -4336,7 +4344,6 @@ function App() {
           >
             <Toolbox size={16} /> <span className="hdr-label">Tools</span>{/* repakxtra: hdr-label, Icons only hides it */}
           </button>
-          <GuidesButton />
           <button
             onClick={() => setPanel('settings', true)}
             className="btn-settings"

@@ -1,7 +1,7 @@
 // repakxtra: the ban risk check; flagged mods get a badge and a Turn off, and nothing is turned off by itself
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ChevronRight, ExternalLink, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { ExternalLink, PowerOff, RotateCw, ShieldAlert } from 'lucide-react'
 import type { useAlert } from '../components/AlertHandler'
 import { openWhy } from './WhyNotWorking'
 import { modsBlocked, turnOffWithUndo } from './keepOne'
@@ -9,6 +9,7 @@ import { modBase, nameKey } from './loadoutIdentity'
 import { useUiPref } from './uiPrefs'
 import { APP_NAME } from './edition'
 import ConfirmRow from './ConfirmRow'
+import { SetupOk, SetupRow, setupBtn } from './SetupRow'
 
 type Alert = ReturnType<typeof useAlert>
 export type Risk = { path: string; short: string; reason: string }
@@ -117,71 +118,63 @@ export function SafetyCard({ alert }: { alert: Alert }) {
   }
   const flagged = (plugins ?? []).filter(p => p.kind !== 'bundled')
   const banned = flagged.some(p => p.kind === 'banned')
-  // the chip sums up the whole card, mods too: "No flagged plugins" read as all clear while flagged mods were on
-  const chip = failed ? 'Could not check' : !plugins ? 'Checking…' : banned ? 'Remove flagged files'
-    : on.length ? `${on.length} mod${on.length === 1 ? '' : 's'} on` : flagged.length ? 'Unknown plugins'
-    : state === null ? 'Checking…' : state === 'failed' ? 'Could not check' : unread.length ? 'Not all checked'
-    : all.size ? 'Flagged mods off' : 'Nothing flagged'
-  const found = all.size === 0 ? 'None match what the notice describes.' : `${all.size} marked, ${on.length ? `${on.length} of them on` : 'all off'}.`
-  const mods = state === null ? 'Checking your mods…'
-    : state === 'failed' ? `Could not be checked${all.size ? `. The last results: ${found}` : '.'}`
-    : `${found}${unread.length ? ` ${unread.length} could not be read, so ${unread.length === 1 ? 'it is' : 'they are'} not checked.` : ''}`
+  const n = all.size, some = (count: number, one: string, more: string) => (count === 1 ? one : `${count} ${more}`)
+  // every problem there is, worst first: the first is the row's warning, the rest follow it
+  const problems = [
+    banned && "Marvel Rivals' anti-cheat detects a plugin in your game folder.",
+    on.length > 0 && (n === 1 ? '1 mod could get your account banned, and it is on.' : `${n} mods could get your account banned, and ${on.length === n ? 'all of them are' : on.length === 1 ? '1 of them is' : `${on.length} of them are`} on.`),
+    flagged.some(p => p.kind === 'unknown') && 'An unknown plugin is in your game folder.',
+    failed && `Could not read the game folder. ${failed}`,
+    state === 'failed' && 'Your mods could not be checked for ban risk.',
+    unread.length > 0 && `${some(unread.length, '1 mod', 'mods')} could not be read, so ${unread.length === 1 ? 'it was' : 'they were'} not checked.`,
+  ].filter(Boolean) as string[]
+  const checking = !problems.length && (!plugins || state === null)
+  const line = problems[0] ?? (checking ? 'Checking your mods…'
+    : n ? `${some(n, '1 mod', 'mods')} could get your account banned. ${n === 1 ? 'It is off.' : 'All of them are off.'}`
+    : 'Checks your mods for changes that can get your account banned, such as no recoil or altered maps.')
+  const retry = Boolean(failed) || state === 'failed' || unread.length > 0
   return (
-    <section className="su-card su-safety-card">
-      <div className="su-card-head">
-        <div>
-          <h3>Ban risk</h3>
-          <p>{NOTICE} It also names two plugins that trip its anti-cheat. This check reads each mod's file name and the names of the files inside it, so it can miss a mod or flag a plain recolor. <a className="su-link ob-out" href={NOTICE_URL}
+    <section className="su-card is-row su-safety-card">
+      <SetupRow name="Ban risk" line={line} warn={problems.length > 0} note={problems.slice(1).join(' ')}
+        right={<>
+          {listed.length > 0 && <button type="button" className="su-link" aria-expanded={showList} aria-controls="su-risk-list" onClick={() => setShowList(v => !v)}>{showList ? 'Hide mods' : 'Show mods'}</button>}
+          {on.length > 0 && <button type="button" className={setupBtn()} disabled={Boolean(busy || asking)} onClick={() => void turnOff(on, 'mods')}
+            title="Switches them off like the Library does. The toast's Undo turns them back on">
+            <PowerOff size={14} aria-hidden="true" />{busy === 'mods' ? 'Turning off…' : on.length === 1 ? 'Turn it off' : `Turn off all ${on.length}`}</button>}
+          {retry && <button type="button" className={setupBtn()} disabled={Boolean(busy || asking)} onClick={() => { void load(); recheckRisks() }}><RotateCw size={14} aria-hidden="true" />Try again</button>}
+          {banned && <span className="su-chip is-danger">Remove flagged files</span>}
+          {!problems.length && !checking && !n && <SetupOk>Nothing flagged</SetupOk>}
+        </>}
+        more={<div className="su-row-text">
+          <p>{NOTICE} It also names two plugins that trip its anti-cheat.</p>
+          <p>This check reads each mod's file name and the names of the files inside it, so it can miss a mod or flag a plain recolor. <a className="su-link ob-out" href={NOTICE_URL}
             onClick={e => { e.preventDefault(); void openUrl(NOTICE_URL) }}>Read the notice<ExternalLink size={13} aria-hidden="true" /></a></p>
-        </div>
-        <span className={`su-chip ${banned ? 'is-danger' : on.length ? 'is-risk' : flagged.length || state === 'failed' || unread.length ? 'is-warn' : state === 'done' && !all.size ? 'is-installed' : ''}`}>{chip}</span>
-      </div>
-      {failed && <p className="su-note">Could not read the game folder. {failed} <button type="button" className="su-link" onClick={() => void load()}>Try again</button></p>}
-      {/* mods first, as a part row like the plugins below it: the finding a player acts on leads (Serial Position) */}
-      <ul className="su-parts">
-        <li className={`su-part su-risk-summary${on.length ? ' is-risk' : state === 'done' && !all.size && !unread.length ? ' is-clean' : ''}`}>
-          {/* nothing flagged: a green shield with a check, like the bundled plugins' rows */}
-          {state === 'done' && !all.size && !unread.length ? <ShieldCheck size={16} className="su-risk-icon" aria-hidden="true" /> : <ShieldAlert size={16} className="su-risk-icon" aria-hidden="true" />}
-          <div className="su-part-text">
-            <b>Your mods</b>
-            <span>{mods}{(state === 'failed' || unread.length > 0) && <> <button type="button" className="su-link" onClick={recheckRisks}>Try again</button></>}</span>
-          </div>
-          {/* on the row it acts on, like the plugins' Remove (Law of Proximity) */}
-          {listed.length > 0 && <span className="su-part-links">
-            {/* the list starts folded: the summary and Turn off all are enough most of the time (Progressive Disclosure) */}
-            <button type="button" className="su-risk-more" aria-expanded={showList} aria-controls="su-risk-list" onClick={() => setShowList(v => !v)}>
-              Show mods <ChevronRight size={14} className="su-caret" aria-hidden="true" />
-            </button>
-            {on.length > 0 && <button type="button" className="su-link" disabled={Boolean(busy || asking)} onClick={() => void turnOff(on, 'mods')}
-              title="Switches them off like the Library does. The toast's Undo turns them back on">
-              {busy === 'mods' ? 'Turning off…' : `Turn off all ${on.length}`}</button>}
-          </span>}
-          {/* the flagged mods nest under their summary, lighter and tighter than a part row, so they read as its items
-              and not as more summaries (Common Region, Law of Proximity) */}
-          {listed.length > 0 && <div id="su-risk-list" className="t-acc-panel su-risk-fold" data-open={showList} ref={el => el?.toggleAttribute('inert', !showList)}>
-          <div className="t-acc-panel-inner"><ul className="su-risk-list" aria-label="Mods marked Ban risk">
-            {listed.map(r => {
-              const name = shownName(r.path), live = isOnPath(r.path)
-              // an off mod needs no "turn it off" advice
-              const why = live ? r.reason : r.reason.replace(/ Turn it off before you play online\.$/, '')
-              return (
-                <li key={r.path} className={`su-risk-mod${live ? ' is-on' : ' is-off'}`}>
-                  <div className="su-risk-line">
-                    {/* a green dot after the name marks the mods that are on, like the Library's on state */}
-                    <span className="su-risk-name" title={name}>{name}{live && <i className="su-risk-on" role="img" aria-label="on" />}</span>
-                    {/* the few words, the full reason on hover */}
-                    <span className="su-risk-why" title={why}>{r.short}</span>
-                    {live && <button type="button" className="su-link su-risk-off" disabled={Boolean(busy || asking)}
-                      onClick={() => void turnOff([{ path: r.path, enabled: true }], r.path)} aria-label={`Turn off ${name}`}>
-                      {busy === r.path ? 'Turning off…' : 'Turn off'}</button>}
-                    {/* an empty cell when off, so the grid's rows stay in step */}
-                    {!live && <span className="su-link su-risk-off" aria-hidden="true" style={{ visibility: 'hidden' }}>Turn off</span>}
-                  </div>
-                </li>
-              )
-            })}
-          </ul></div></div>}
-        </li>
+        </div>} />
+      {listed.length > 0 && <div id="su-risk-list" className="t-acc-panel" data-open={showList} ref={el => el?.toggleAttribute('inert', !showList)}>
+        <div className="t-acc-panel-inner"><ul className="su-risk-list" aria-label="Mods marked Ban risk">
+          {listed.map(r => {
+            const name = shownName(r.path), live = isOnPath(r.path)
+            // an off mod needs no "turn it off" advice
+            const why = live ? r.reason : r.reason.replace(/ Turn it off before you play online\.$/, '')
+            return (
+              <li key={r.path} className={`su-risk-mod${live ? ' is-on' : ' is-off'}`}>
+                <div className="su-risk-line">
+                  {/* a green dot after the name marks the mods that are on, like the Library's on state */}
+                  <span className="su-risk-name" title={name}>{name}{live && <i className="su-risk-on" role="img" aria-label="on" />}</span>
+                  {/* the few words, the full reason on hover */}
+                  <span className="su-risk-why" title={why}>{r.short}</span>
+                  {live && <button type="button" className="su-link su-risk-off" disabled={Boolean(busy || asking)}
+                    onClick={() => void turnOff([{ path: r.path, enabled: true }], r.path)} aria-label={`Turn off ${name}`}>
+                    {busy === r.path ? 'Turning off…' : 'Turn off'}</button>}
+                  {/* an empty cell when off, so the grid's rows stay in step */}
+                  {!live && <span className="su-link su-risk-off" aria-hidden="true" style={{ visibility: 'hidden' }}>Turn off</span>}
+                </div>
+              </li>
+            )
+          })}
+        </ul></div>
+      </div>}
+      {flagged.length > 0 && <ul className="su-parts">
         {flagged.map(p => (
           <li key={`${p.place}/${p.name}`} className={`su-part is-${p.kind}`}>
             <ShieldAlert size={16} className="su-risk-icon" aria-hidden="true" />
@@ -197,7 +190,7 @@ export function SafetyCard({ alert }: { alert: Alert }) {
               text={`Remove ${p.name}? It moves to %APPDATA%\\repakxtra\\removed-plugins${p.kind === 'unknown' ? ', and whatever tool it belongs to stops working' : ''}.`} />}
           </li>
         ))}
-      </ul>
+      </ul>}
     </section>
   )
 }

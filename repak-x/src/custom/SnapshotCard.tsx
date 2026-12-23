@@ -4,7 +4,9 @@ import { invoke } from '@tauri-apps/api/core'
 import { open as pickFile, save as pickSave } from '@tauri-apps/plugin-dialog'
 import ConfirmRow from './ConfirmRow'
 import { pageForBackup, restoreApp } from './backupApp'
-import { Archive, History, Import } from 'lucide-react'
+import { Archive, History, Import, RotateCw } from 'lucide-react'
+import { InstallTrack, useFinished } from './installTrack'
+import { SetupRow, setupBtn } from './SetupRow'
 import type { useAlert } from '../components/AlertHandler'
 
 type Alert = ReturnType<typeof useAlert>
@@ -14,12 +16,13 @@ export const size = (b: number) => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >
 const when = (s: number) => new Date(s * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
 
-export function SnapshotCard({ alert, primary = true }: { alert: Alert; primary?: boolean }) {
+export function SnapshotCard({ alert }: { alert: Alert }) {
   const [list, setList] = useState<Snapshot[] | null>(null)
   const [estimate, setEstimate] = useState<[number, number] | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [asking, setAsking] = useState<string | null>(null) // the snapshot whose Delete asks first, in its own row
   const [failed, setFailed] = useState<string | null>(null)
+  const { finished, finish } = useFinished()
   const refresh = () => {
     // a failed read says so, it never reads as None yet
     invoke<Snapshot[]>('snapshot_list').then(l => { setList(l); setFailed(null) }).catch(e => setFailed(String(e)))
@@ -37,7 +40,9 @@ export function SnapshotCard({ alert, primary = true }: { alert: Alert; primary?
   const make = () => run('make', async () => {
     const s = await invoke<Snapshot>('snapshot_create', { page: pageForBackup() })
     // repakxtra: "Removed" only for the old ones really gone (the backend's prune can fail on a file in use)
-    const after = drops.length ? await invoke<Snapshot[]>('snapshot_list').catch(() => null) : []
+    const after = await invoke<Snapshot[]>('snapshot_list').catch(() => null)
+    if (after) setList(after)
+    finish('make')
     const kept = after ? drops.filter(d => after.some(x => x.id === d.id)).length : 0
     const pruned = !drops.length ? '' : !after ? ' Could not check that the older ones were removed.' : kept ? ` Could not remove ${plural(kept, 'older backup')}. Delete ${kept === 1 ? 'it' : 'them'} below.` : ` Removed ${dropText}.`
     alert[kept || (drops.length && !after) ? 'warning' : 'success']('Backup saved', `${plural(s.files, 'file')}, ${size(s.bytes)}, with your loadouts and settings.${pruned} You can verify game files in Steam now.`)
@@ -58,11 +63,12 @@ export function SnapshotCard({ alert, primary = true }: { alert: Alert; primary?
     if (!to) return
     await run(`export:${s.id}`, async () => {
       const n = await invoke<number>('snapshot_export', { id: s.id, path: to })
-      alert.success('Backup exported', `${plural(n, 'mod file')} saved. Import a backup reads it back.`)
+      alert.success('Backup exported', `${plural(n, 'mod file')} saved. Import reads it back.`)
     })
   }
   const restore = (id: string) => run(`restore:${id}`, async () => {
     const r = await invoke<{ mods: number; setup: number }>('snapshot_restore', { id })
+    if (r.mods + r.setup) window.dispatchEvent(new Event('bypass-changed')) // Setup's rows and status line read it again
     const app = await restoreApp(id)
     const back = [r.mods && plural(r.mods, 'mod file'), r.setup && plural(r.setup, 'bypass file'), ...app.back].filter(Boolean)
     const what = back.length ? `Put back: ${back.join(', ')}.` : app.failed.length ? '' : 'Nothing was missing.'
@@ -72,18 +78,22 @@ export function SnapshotCard({ alert, primary = true }: { alert: Alert; primary?
   const locked = Boolean(busy || asking)
 
   return (
-    <section className="su-card su-snapshots">
-      <div className="su-card-head">
-        <div>
-          <h3>Backups</h3>
-          {/* one lede: what it is, when to make one, and what Restore does */}
-          <p>Saves your mods, bypass files, loadouts, and repakxtra settings. Restore puts back what goes missing. Make one before you verify game files in Steam, reinstall, or move the game.</p>
+    <section className="su-card is-row su-snapshots">
+      <SetupRow name="Backups" warn={Boolean(failed)} note={failed}
+        line={failed ? 'Could not read your backups.' : drops.length ? `You have ${list!.length} backups, and 3 are kept. A new one replaces ${dropText}.`
+          : 'Saves your mods, bypass files, loadouts, and repakxtra settings. Restore puts back what goes missing.'}
+        right={failed ? <button type="button" className={setupBtn()} disabled={locked} onClick={refresh}><RotateCw size={14} aria-hidden="true" />Try again</button> : <>
+          <button type="button" className={setupBtn()} disabled={locked || !list} onClick={importZip} title="Reads a .zip of a backup or of mod files">
+            <Import size={14} aria-hidden="true" />{busy === 'import' ? 'Importing…' : 'Import'}</button>
+          {/* only once the list is read: the line about the oldest one has to be right before a new one can drop it */}
+          <button type="button" className={setupBtn()} disabled={locked || !list} onClick={make}><Archive size={14} aria-hidden="true" />{busy === 'make' ? 'Copying…' : 'Make a backup'}</button>
+        </>}
+        more={<div className="su-row-text">
+          <p>Make one before you verify game files in Steam, reinstall, or move the game. Restore puts back only what went missing, so later changes stay.</p>
           <p>Loadout pictures and videos are not saved, so keep a copy of any you added. To make the previews again, click Generate all previews in Loadouts.</p>
-        </div>
-        {/* optional, so None yet is the plain gray chip, not the blue one that means an install is needed */}
-        <span className={`su-chip${list?.length ? ' is-installed' : ''}`}>{failed ? 'Unknown' : !list ? 'Checking…' : list.length ? `${list.length} saved` : 'None yet'}</span>
-      </div>
-      {failed && <p className="su-note">Could not read your backups. {failed} <button type="button" className="su-link" onClick={refresh}>Try again</button></p>}
+          <p>{estimate ? `${plural(estimate[0], 'file')}, about ${size(estimate[1])} each. ` : ''}The newest 3 are kept.</p>
+        </div>} />
+      {finished === 'make' && !failed && <InstallTrack text="" share={null} done={`${list?.length ?? 1} saved, made just now`} />}
       {list && list.length > 0 && <ul className="su-parts">
         {list.map(s => (
           <li key={s.id} className="su-part">
@@ -105,12 +115,6 @@ export function SnapshotCard({ alert, primary = true }: { alert: Alert; primary?
           </li>
         ))}
       </ul>}
-      <div className="su-actions">
-        {/* only once the list is read: its warning about the oldest one has to be right before a snapshot can drop it */}
-        <button type="button" className={primary ? 'btn-primary su-main' : 'lo-text-btn su-main'} disabled={locked || !list || Boolean(failed)} onClick={make}><Archive size={14} aria-hidden="true" />{busy === 'make' ? 'Copying…' : 'Make a backup'}</button>
-        <button type="button" className="lo-text-btn" disabled={locked || !list} onClick={importZip}><Import size={14} aria-hidden="true" />{busy === 'import' ? 'Importing…' : 'Import a backup'}</button>
-        {list && <span className="su-meta">{estimate ? `${plural(estimate[0], 'file')}, about ${size(estimate[1])} each. ` : ''}{drops.length ? `Making one removes ${dropText}.` : 'The newest 3 are kept.'}</span>}
-      </div>
     </section>
   )
 }

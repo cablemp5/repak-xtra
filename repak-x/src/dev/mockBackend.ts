@@ -46,7 +46,7 @@ const baseName = (p: string) => (p.split(/[\\/]/).pop() || p).replace(/(_\d+_P)?
 const unset = fresh || localStorage.getItem('mock.unset') === '1'
 let mockBypass = unset ? 'missing' : localStorage.getItem('mock.oldBypass') === '1' ? 'outdated' : localStorage.getItem('mock.bypassBlocked') === '1' ? 'partial' : 'installed'   // a fresh PC has neither, 'mock.oldBypass' = '1': the older release
 let mockSnapshots: any[] = []
-let mockGalacta: any = { installed: unset ? null : 'C:/Game/~mods', disabled: false, up_to_date: false }
+let mockGalacta: any = { installed: unset ? null : 'C:/Game/~mods', disabled: false, up_to_date: false, other_loader: localStorage.getItem('mock.otherLoader') ? 'Another mod loader' : null }
 const galactaRelease = { latest: 'v1.4.1', published: '2026-10-14T14:29:44Z', url: 'https://github.com/0xSaturno/ProjectGalacta/releases/tag/v1.4.1',
   notes: "## What's new:\n\n### Mod Loader:\n- Mods that add custom VFX to abilities are no longer blocked." }
 const setupBypass = () => ({ state: mockBypass, license: 'MIT License\n\nCopyright (c) 2023 ThirteenAG',
@@ -74,7 +74,7 @@ const setCovers = new Map<string, { covers: string[]; members: string[] | null }
 const previewMode = (): string => (Array.isArray(mock.__previewMock) ? mock.__previewMock.shift() : mock.__previewMock) ?? 'ok'
 
 // repakxtra: the built-in mods' saved state (xtra_builtins.rs BuiltinView)
-const builtins: any[] = ['skip-intro-movies'].map(id => ({ id, on: false, current: false, active: false,
+const builtins: any[] = ['skip-intro-movies', 'stretched-hud'].map(id => ({ id, on: false, current: false, active: false,
   path: `C:/Mock/Paks/~mods/.repakxtra-builtin/repakxtra-${id}_9999999_P.pak`, size: 150000 }))
 
 if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
@@ -154,8 +154,9 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       // the second Why pass and Check Conflicts' hidden mods: set mock.whyOverrides / mock.hidden in localStorage to show them
       case 'xtra_why_overrides': return wait(1.2).then(() => JSON.parse(localStorage.getItem('mock.whyOverrides') || '[]'))
       case 'xtra_load_order': return wait(0.6).then(() => { const get = (k: string, d: string) => JSON.parse(localStorage.getItem(k) || d); return { hidden: get('mock.hidden', '[]'), tied: get('mock.tied', '[]'), unsure: get('mock.unsure', '[]'), unread: get('mock.unread', '[]') } })
-      case 'xtra_safety_plugins': return [{ name: 'dsound.dll', place: '', kind: 'bundled' }, { name: 'MarvelRivalsUTOCSignatureBypass.asi', place: 'plugins', kind: 'bundled' }]
-      case 'xtra_safety_mods': return { risks: [], unread: [] } // the mock's file lists are guessed: no risk badges
+      // 'mock.safety' = {"risks": Risk[], "unread": string[], "plugins": Plugin[]} shows Setup's Ban risk findings
+      case 'xtra_safety_plugins': return [...(JSON.parse(localStorage.getItem('mock.safety') || '{}').plugins ?? []), { name: 'dsound.dll', place: '', kind: 'bundled' }, { name: 'MarvelRivalsUTOCSignatureBypass.asi', place: 'plugins', kind: 'bundled' }]
+      case 'xtra_safety_mods': return { risks: [], unread: [], ...JSON.parse(localStorage.getItem('mock.safety') || '{}') } // the mock's file lists are guessed: no risk badges
       case 'snapshot_estimate': return [data.mods.length * 3, data.mods.length * 3 * 4e7]
       case 'snapshot_create': return wait(1).then(() => { const s = { id: String(Math.floor(Date.now() / 1000)), created: Math.floor(Date.now() / 1000), files: data.mods.length * 3, bytes: data.mods.length * 3 * 4e7 }; mockSnapshots = [s, ...mockSnapshots].slice(0, 3); return s })
       case 'snapshot_import': return wait(0.8).then(() => { const s = { id: String(Math.floor(Date.now() / 1000)), created: Math.floor(Date.now() / 1000), files: 9, bytes: 3.6e8 }; mockSnapshots = [s, ...mockSnapshots]; return s })
@@ -169,7 +170,8 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         mockBypass = ({ install: 'installed', update: 'installed', enable: 'installed', disable: 'disabled', remove: 'missing' } as any)[args?.action] ?? mockBypass
         return setupBypass()
       })
-      case 'setup_galacta_status': return args?.online ? { ...mockGalacta, ...galactaRelease } : { ...mockGalacta, up_to_date: null } // offline: no release info, like the backend
+      case 'setup_galacta_status': mockGalacta.file = mockGalacta.installed && `${mockGalacta.installed}/!ProjectGalacta_9999999_P.${mockGalacta.disabled ? 'bak_repak' : 'pak'}`
+        return args?.online ? { ...mockGalacta, ...galactaRelease } : { ...mockGalacta, up_to_date: null } // offline: no release info, like the backend
       case 'setup_galacta_install': return wait(1.4).then(() => {
         mockGalacta = { installed: 'C:/Game/~mods', disabled: false, up_to_date: true }
         return { ...mockGalacta, ...galactaRelease }
@@ -305,6 +307,8 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         })
       }
       case 'delete_mod': {
+        if (mock.__mockGameRunning && /ProjectGalacta/.test(args?.path)) throw '[game_running] Marvel Rivals is running. Close it first.'
+        if (/ProjectGalacta/.test(args?.path)) { mockGalacta.installed = null; return null }
         if (trash.has(args?.trashId)) throw `Trash id ${args?.trashId} is already used`
         const i = data.mods.findIndex((m: any) => m.path === args?.path)
         if (i >= 0) trash.set(args?.trashId, data.mods.splice(i, 1)[0])
@@ -523,6 +527,8 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         return mod.path
       }
       case 'toggle_mod': {
+        if (mock.__mockGameRunning && /ProjectGalacta/.test(args?.modPath)) throw '[game_running] Marvel Rivals is running. Close it first.'
+        if (/ProjectGalacta/.test(args?.modPath)) { mockGalacta.disabled = !mockGalacta.disabled; return null }
         if (mock.__mockLocked && String(args?.modPath).includes(mock.__mockLocked)) throw '[locked] Another program is using this mod file. If the game just closed, wait a few seconds, then try again.'
         if (mock.__toggleFail && String(args?.modPath).includes(mock.__toggleFail)) throw 'The file is in use' // window.__toggleFail = part of a path
         if (mock.__repakXOpen) throw 'Repak X is open too. Close it to change mods in repakxtra: both apps change the same files.' // window.__repakXOpen = true

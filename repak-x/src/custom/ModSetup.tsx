@@ -169,7 +169,7 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
           <strong>Your game folder</strong>
           <p>The bypass lets Marvel Rivals read custom mod files. Setup installs or updates it as needed and keeps your mods and loadouts.</p>
           <strong>When you start the game</strong>
-          <p>The game loads the mods you turn on in Library. You can switch them off individually or turn off Loader and bypass in Setup to stop them all.</p>
+          <p>The game loads the mods you turn on in Library. You can switch them off individually or turn off Signature bypass in Setup to stop them all.</p>
           <strong>Skin previews</strong>
           <p>Setup checks whether this PC can make pictures for Loadouts. You can install mods even if previews aren’t available.</p>
           <details><summary>Setup files</summary><code>{files === 'other' ? 'Existing modding files kept' : <>dsound.dll<br />MarvelRivalsUTOCSignatureBypass.asi</>}<br />{LOADER_PAK}</code></details>

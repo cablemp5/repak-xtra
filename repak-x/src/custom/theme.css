@@ -1878,26 +1878,16 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .su-overlay { z-index: 990 !important; }
 .su-dot { background: var(--accent-primary); --dot-ring: var(--bg-darkest); }   /* the header behind it */
 .su-dot.is-warn { background: #f5d342; }   /* Project Galacta off, missing, or another loader on too (Setup says which) */
-.su-warn { margin: 0 20px 12px; }
-.su-card p.su-warn { color: #f5a524; }   /* over .su-card p's grey: the app's warning amber, as .setting-warn */
-[data-theme="light"] .su-card p.su-warn { color: #9a5b00; }
 .su-modal { width: min(760px, 94vw) !important; max-width: none !important; max-height: 90vh; display: flex; flex-direction: column; padding: 0 !important; }
 .su-modal .modal-header, .su-changelog .modal-header { padding: 16px 20px !important; border-bottom: 1px solid var(--panel-border); align-items: flex-start; }
 .su-sub { margin: 4px 0 0; font-size: var(--fs-body); color: var(--text-secondary); }
 .su-body { overflow-y: auto; padding: 20px 20px 24px !important; display: flex; flex-direction: column; gap: 16px; }
 .su-card { border: 1px solid var(--panel-border); border-radius: 12px; padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
-.su-card-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
 .su-card h3 { margin: 0 0 4px; font-size: var(--fs-title); font-weight: 600; color: var(--text-primary); }
 .su-card p { margin: 0; font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); }
-.su-card a, .su-facts a { color: color-mix(in srgb, var(--accent-primary), white 30%); cursor: pointer; text-decoration: none; }
+.su-card a { color: color-mix(in srgb, var(--accent-primary), white 30%); cursor: pointer; text-decoration: none; }
 .su-card a:hover { text-decoration: underline; }
 .su-chip { flex: none; padding: 4px 12px; border-radius: 999px; font-size: var(--fs-small); font-weight: 600; background: var(--bg-lighter); color: var(--text-secondary); }
-.su-chip.is-installed { color: var(--text-primary); }
-/* quiet tints: the card's one blue button is the call to act, its chip only names the state */
-.su-chip.is-update, .su-chip.is-missing, .su-chip.is-other { color: color-mix(in srgb, var(--accent-primary), white 30%); background: color-mix(in srgb, var(--accent-primary), transparent 85%); }
-[data-theme="light"] .su-chip.is-update, [data-theme="light"] .su-chip.is-missing, [data-theme="light"] .su-chip.is-other { color: color-mix(in srgb, var(--accent-primary), black 25%); background: color-mix(in srgb, var(--accent-primary), transparent 88%); }
-.su-chip.is-current { color: #3ecf6e; }
-[data-theme="light"] .su-chip.is-current { color: #1f8a46; }
 .su-note, .su-meta { font-size: var(--fs-body); color: var(--text-secondary); }
 .su-meta code { font: 12px var(--font-mono); color: var(--text-primary); }
 .su-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -1930,15 +1920,6 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 /* the confirm's action (ConfirmRow.tsx): red text, a red tint, a red outline, a little stronger on hover */
 .confirm-pop .lo-text-btn.su-confirm-danger { color: #f2555a !important; background: color-mix(in srgb, #f2555a, transparent 88%) !important; border-color: color-mix(in srgb, #f2555a, transparent 55%) !important; }
 .confirm-pop .lo-text-btn.su-confirm-danger:hover:not(:disabled) { background: color-mix(in srgb, #f2555a, transparent 80%) !important; border-color: color-mix(in srgb, #f2555a, transparent 35%) !important; }
-.su-facts { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
-.su-facts li { font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); padding-left: 16px; position: relative; }
-.su-facts li::before { content: ''; position: absolute; left: 2px; top: 8px; width: 4px; height: 4px; border-radius: 50%; background: var(--text-primary); }
-.su-facts b { color: var(--text-primary); font-weight: 500; }   /* a step up from the sentence, not a shout */
-.su-hash { display: inline-flex; align-items: center; gap: 8px; border: none; background: transparent; color: inherit; font: inherit; cursor: pointer; padding: 0; }
-.su-hash svg { color: var(--text-secondary); }
-.su-options { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; padding-top: 12px; border-top: 1px solid var(--panel-border); }
-.su-option { display: flex; align-items: center; gap: 12px; font-size: var(--fs-body); color: var(--text-secondary); }
-.su-option .custom-dropdown-container { width: 210px; }
 .su-changelog-overlay { z-index: 10001; }
 .su-changelog { width: min(560px, 92vw) !important; max-height: 80vh; display: flex; flex-direction: column; padding: 0 !important; }
 .su-changelog .modal-body { overflow-y: auto; padding: 16px 20px !important; }
@@ -1949,7 +1930,6 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .su-notes .su-bullet { padding-left: 16px; position: relative; }
 .su-notes .su-bullet::before { content: ''; position: absolute; left: 3px; top: 9px; width: 4px; height: 4px; border-radius: 50%; background: var(--text-secondary); }
 .su-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px !important; border-top: 1px solid var(--panel-border); }
-.su-options .repakx-checkbox, .su-options .repakx-checkbox-label { font-size: var(--fs-body) !important; font-weight: 500; color: var(--text-secondary); }
 
 /* Library right-click menu: loadouts already holding the mod */
 .context-menu-item.is-disabled { opacity: 0.5; cursor: default; }
@@ -2040,13 +2020,9 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .su-track-amount { flex: none; margin-left: auto; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .su-track.is-done, .su-track.is-done .su-track-text { color: #3ecf6e; }
 .su-track.is-done svg { flex: none; color: #3ecf6e; }
-.su-problems { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
-.su-problems li { font-size: var(--fs-body); line-height: 1.5; color: var(--text-primary); padding-left: 16px; position: relative; }
-.su-problems li::before { content: ''; position: absolute; left: 2px; top: 8px; width: 4px; height: 4px; border-radius: 50%; background: #e3a008; }
 .su-note.is-ok { color: var(--text-primary); }
-.su-guided { margin-left: auto; margin-right: -4px; white-space: nowrap; }   /* 8px to Copy setup report, like the cards' buttons (the header's gap is 12px) */
-.su-report { margin-right: 4px; white-space: nowrap; }
-/* Setup header: the title block, Guided setup and the close button share one center line */
+.su-report { margin-left: auto; margin-right: 4px; white-space: nowrap; }
+/* Setup header: the title block, the report button and the close button share one center line */
 .su-modal .modal-header { align-items: center; gap: 12px; padding: 16px 24px 20px !important; }   /* 4px less on top: the title sits in the 32px button row, so the visible space above and below matches */
 .su-modal .modal-header h2 { margin: 0; }
 .su-modal .modal-close, .fr-modal .modal-close, .cp-modal .modal-close { display: grid; place-items: center; width: 32px; height: 32px; line-height: 1; flex: none; }
@@ -2055,9 +2031,37 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .su-modal .modal-header > .su-sub { flex-basis: 100%; margin: 0; }
 .su-modal .su-parts { border: none; border-radius: 0; border-top: 1px solid var(--panel-border); border-bottom: 1px solid var(--panel-border); }
 .su-modal .su-part { padding: 8px 0; }
-.su-modal .su-actions .su-option { gap: 8px; }
-.su-modal-foot { padding: 12px 24px; border-top: 1px solid var(--panel-border); }
-.su-modal-foot .repakx-checkbox-label { font-size: var(--fs-body) !important; color: var(--text-secondary); }
+
+/* Setup's rows (SetupRow.tsx): a part's name and line on the left, its controls on the right, details folded under it */
+.su-card.is-row { gap: 0; padding: 0 20px; }
+.su-card.is-row > .t-acc-panel[data-open="false"] { margin-top: 0; }
+.su-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 76px; padding: 16px 0; box-sizing: border-box; }
+.su-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.su-row-text h3 { margin: 0; line-height: 20px; }
+.su-row-text p { line-height: 18px; overflow-wrap: anywhere; color: color-mix(in srgb, var(--text-secondary), var(--text-primary) 38%); }
+.su-card h3 .su-row-open { display: inline-flex; align-items: center; gap: 8px; height: auto !important; min-height: 0 !important; padding: 0 !important;
+  border: 0 !important; background: none !important; font: inherit !important; color: inherit; cursor: pointer; }
+.su-row-open .su-caret { color: var(--text-secondary); transition: transform 150ms ease; }
+.su-row-open:hover .su-caret { color: var(--text-primary); }
+.su-row-open[aria-expanded="true"] .su-caret { transform: rotate(90deg); }
+.su-row-text p.su-row-warn, .su-status.is-warn { display: flex; align-items: flex-start; gap: 7px; color: #f5a524; }
+[data-theme="light"] :is(.su-row-text p.su-row-warn, .su-status.is-warn) { color: #9a5b00; }
+.su-row-warn > svg, .su-status > svg { flex: none; margin-top: 2px; }
+.su-status { font-weight: 500; line-height: 18px; }
+.su-good { display: inline-flex; align-items: center; gap: 7px; font-size: var(--fs-body); font-weight: 500; color: #3ecf6e; }
+[data-theme="light"] .su-good { color: #1f8a46; }
+.su-row-right { flex: none; display: flex; align-items: center; gap: 14px; }
+.su-row-right .su-main { width: auto !important; margin: 0; display: inline-flex !important; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; }
+.su-row-right > .su-link { font-size: var(--fs-body) !important; }
+.su-row-right .segmented-control { flex: none; width: auto; }
+.su-row-right .segment-btn { font-size: var(--fs-body) !important; white-space: nowrap; }
+.su-row-more { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; padding-bottom: 16px; }
+.su-row-more > .su-meta { min-width: 0; overflow-wrap: anywhere; }
+.su-row-more > .su-trust { flex-basis: 100%; }
+.su-card.is-row > .su-track { margin-top: 0; padding-bottom: 16px; }
+.su-modal .su-card.is-row > .su-parts { border-bottom: 0; }
+.su-card.is-row :is(.su-risk-list, .su-risk-off) { font-size: var(--fs-body) !important; }
+.su-card.is-row .su-risk-list { padding: 0 0 12px; }
 
 /* Renaming a mod in the Library: a quiet field the size of the name, the accent only as a thin focus line */
 .mod-rename-input { height: 28px; padding: 0 8px !important; font-weight: 500 !important; font-size: inherit !important;
@@ -2304,6 +2308,17 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .ia-caret { flex: none; transition: transform 150ms ease; }
 .ia.is-open .ia-caret { transform: rotate(90deg); }
 .ia-on { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
+.sr-adv { max-width: 520px; padding: 0 !important; border: none !important; }
+.sr-adv .t-acc-panel-inner > :first-child { margin-top: 12px; }
+.sr-adv .t-acc-panel-inner:has(.custom-dropdown-menu, :focus-visible) { overflow: visible; position: relative; z-index: 1; }   /* the open list and the focus ring reach past the fold */
+.sr-row { display: flex; align-items: center; gap: 12px; margin: 8px 0; font-size: var(--fs-body); }
+/* every native fold shows the app's line chevron, never the browser's filled triangle */
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary:not(.vf-moved > summary)::before { content: ''; display: inline-block; flex: none; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform 150ms ease; }
+details[open] > summary::before { transform: rotate(90deg); }
 .ia .install-mod-card__footer { border-top: none !important; padding-top: 12px !important; }
 .install-mod-card .obfuscate-toggle { --tile: #42a5f5; }
 .install-mod-card .hybrid-toggle { --tile: #3ecf6e; }
@@ -2560,6 +2575,9 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 .setting-warn { display: grid; grid-template-columns: 20px 1fr; column-gap: 8px; align-items: start; margin: 8px 0 0; font-size: var(--fs-body); line-height: 1.45; color: #f5a524; }
 .setting-warn svg { justify-self: center; margin-top: 2px; }
 [data-theme="light"] .setting-warn { color: #9a5b00; }
+.exp-tag { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-small); font-weight: 500; color: #f5a524; }   /* the warning amber of .setting-warn */
+[data-theme="light"] .exp-tag { color: #9a5b00; }
+.setting-section h3 .exp-tag { margin-left: 4px; letter-spacing: 0; vertical-align: middle; }
 .settings-content .xs-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .settings-content .xs-label { font-size: var(--fs-body); font-weight: 400; color: var(--text-primary); }
 .settings-content .xs-text .setting-subtext { padding: 0 !important; margin: 0 !important; }
@@ -2783,6 +2801,11 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 .header[data-compact] .scan-status { width: 36px; min-width: 0; padding: 0 !important; justify-content: center; font-size: 0 !important; gap: 0 !important; }
 .header[data-compact] .scan-status .scan-status-in { font-size: 0 !important; gap: 0 !important; }
 .header[data-compact] .scan-status svg { margin: 0 !important; }
+/* its words stay, since an icon alone would not say what is being set up. Try again gives up its own, then these do for a mod scan */
+.header[data-compact] .stretch-status { padding: 0 12px 0 4px; gap: 6px; font-size: var(--fs-small); }
+@media (max-width: 1260px) { .header[data-compact] .stretch-status.is-warn { padding: 0; } .header[data-compact] .stretch-status.is-warn > svg { display: none; } }
+@media (max-width: 1360px) { .header[data-compact] .stretch-full { display: none; } .header[data-compact] .stretch-retry { width: 32px; padding: 0 !important; justify-content: center; gap: 0 !important; font-size: 0 !important; } }
+.header[data-compact] .scan-gen ~ .stretch-status { width: 32px; padding: 0; justify-content: center; gap: 0; font-size: 0; }
 @media (max-width: 860px) {
   .header[data-compact] .header-actions-right .btn-settings:not([data-tour="launch-btn"]),
   .header[data-compact] .scan-status { width: 32px; height: 32px !important; min-height: 0 !important; }
@@ -3284,6 +3307,13 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 [data-theme="light"] .scan-menu-warn svg { color: #9a7d00; }
 .scan-status-spin { animation: scan-status-spin 1s linear infinite; }
 @keyframes scan-status-spin { to { transform: rotate(360deg); } }
+/* The stretched resolution HUD's setup beside Launch (StretchStatus.tsx): the scan pill's look and rise, but nothing to click */
+.stretch-status { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 16px 0 10px; font-size: var(--fs-body); font-weight: 500; color: var(--text-secondary);
+  white-space: nowrap; animation: t-rise-in var(--stagger-dur) var(--stagger-ease) backwards; }
+.stretch-status > svg { flex: none; }
+.stretch-status.is-warn { color: #f5a524; }
+[data-theme="light"] .stretch-status.is-warn { color: #a35d00; }
+.stretch-retry { flex: none; white-space: nowrap; }
 
 /* Find the crashing mod (custom/BisectPanel.tsx): the crash suspects dialog's shell, with steps, a round bar and a result */
 .bs-body { gap: 12px !important; }
@@ -3364,29 +3394,11 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .mod-type-badge.risk-badge.is-ban { color: #f59a42 !important; border: 1px solid color-mix(in srgb, #f59a42, transparent 55%) !important; }
 [data-theme="light"] .mod-type-badge.risk-badge.is-ban { color: #9a5200 !important; }
 .su-chip.is-danger { color: #f05252; box-shadow: inset 0 0 0 1px color-mix(in srgb, #f05252, transparent 55%); }
-.su-chip.is-warn { color: #f5d342; }
-[data-theme="light"] .su-chip.is-warn { color: #7f6900; }   /* the dark theme's yellow is unreadable on white */
-.su-chip.is-risk { color: #f59a42; }   /* flagged mods on: the shield's orange */
-[data-theme="light"] .su-chip.is-risk { color: #9a5200; }
 .su-risk-icon { flex: none; color: var(--text-secondary); }
-.su-part.is-risk .su-risk-icon { color: #f59a42; }   /* flagged mods on: the Library badge's orange */
-[data-theme="light"] .su-part.is-risk .su-risk-icon { color: #9a5200; }
-/* one line each, a green dot after each mod that is on, the full reason in the title */
-.su-part.su-risk-summary { flex-wrap: wrap; row-gap: 0 !important; }   /* beats .su-part gap !important: the list brings its own top space, so a folded list adds none */
-/* the fold holds the list across the summary's full width */
-.su-risk-fold { flex: 0 0 100%; min-width: 0; }
 /* one grid for all rows, so names share a column and every reason starts at the same x */
 .su-risk-list { min-width: 0; margin: 0; padding: 6px 0 0; list-style: none; display: grid; align-items: center; column-gap: 10px;
   grid-template-columns: fit-content(40%) minmax(0, 1fr) auto; font-size: var(--fs-small); }
 .su-risk-mod, .su-risk-line { display: contents; }
-/* Show mods: a quiet toggle with a caret, like Is it safe? */
-.su-risk-more { flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--fs-small);
-  color: var(--text-secondary); cursor: pointer; }
-.su-risk-more:hover { color: var(--text-primary); }
-.su-risk-more .su-caret { position: relative; top: 1px; transition: transform 150ms ease; }   /* optically centered on the lowercase words */
-.su-risk-more[aria-expanded="true"] .su-caret { transform: rotate(90deg); }
-/* Show mods matches Turn off all beside it */
-.su-risk-summary .su-part-links .su-risk-more { font-size: var(--fs-body); }
 .su-risk-on { display: inline-block; width: 6px; height: 6px; margin-left: 8px; border-radius: 50%; background: #3ecf8e; vertical-align: middle; }
 [data-theme="light"] .su-risk-on { background: #1f9d63; }
 .su-risk-name { line-height: 32px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
@@ -3395,7 +3407,6 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .su-risk-off { flex: none; font-size: var(--fs-small) !important; }
 .su-part.is-banned .su-risk-icon, .su-part.is-banned b { color: #f05252; }
 .su-part.is-unknown .su-risk-icon { color: #f5d342; }
-.su-part:is(.is-bundled, .is-clean) .su-risk-icon { color: #3ecf8e; }
 /* Setup's Advanced group: a quiet fold over Snapshots and Ban risk, spaced like the cards (16px each side) */
 .su-body > .su-group { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 2px 0; background: none; border: 0;
   font: inherit; font-size: var(--fs-group); font-weight: 600; color: var(--text-secondary); cursor: pointer; }
@@ -3445,7 +3456,7 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .settings-content .xs-storage .settings-reset-btn:not(.is-confirm), .settings-content .xs-storage .settings-reset-btn:not(.is-confirm) svg { color: #f2555a !important; }
 .settings-content .xs-storage .settings-reset-btn:not(.is-confirm) { border-color: color-mix(in srgb, #f2555a, transparent 60%) !important; }
 /* the Ban risk card's notice link sits on its sentence's line, the icon centered on the words (like Setup's other links) */
-.su-card-head p .ob-out { vertical-align: bottom; line-height: inherit; }
+.su-row-text p .ob-out { vertical-align: bottom; line-height: inherit; }
 .settings-content .xs-storage .settings-reset-btn:not(.is-confirm):hover:not(:disabled) { background: color-mix(in srgb, #f2555a, transparent 90%) !important; }
 .xs-storage-fail { color: #f5d342 !important; }
 

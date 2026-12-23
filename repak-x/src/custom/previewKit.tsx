@@ -109,6 +109,7 @@ export function usePreviewKit(alert: Alert) {
     check: () => run('check', async () => { setChecked(false); const r = await fetchLatest(true); setChecked(true); return r }, BY_HAND),
     /** The newest kit, quietly (offline: nothing to say). */
     peek: () => fetchLatest().catch(() => null),
+    clearCheck: () => setDoctor(null),
     checkPc: () => runDoctorAfter(Promise.resolve(), 'doctor'),
     install: async (file?: string) => file && !await askKitFile(file, alert) ? undefined : run('install', async () => {
       setPlan(file ? ['Unpack', 'Check'] : ['Download', 'Unpack', 'Check'])

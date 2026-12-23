@@ -1,6 +1,6 @@
 import ConfirmRow from './ConfirmRow'
 import { blenderPreviews, useUiPref } from './uiPrefs'
-import { PreviewWarning, RendererOptions, useBlenderCheck } from './PreviewEngine'
+import { RendererOptions, useBlenderCheck } from './PreviewEngine'
 import { LOADER_NAME, LOADER_PAK, APP_NAME } from './edition'
 // repakxtra: Setup, what the game needs to load mods. The signature bypass ships inside the app; Galacta comes from GitHub
 import { useEffect, useRef, useState } from 'react'
@@ -8,13 +8,12 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
-import { Check, ChevronRight, ExternalLink, ListChecks, ShieldCheck, TriangleAlert, Wrench } from 'lucide-react'
+import { ChevronRight, CircleAlert, Download, ExternalLink, Play, RefreshCw, RotateCw, ShieldCheck, Wrench } from 'lucide-react'
 import { open as pickFile } from '@tauri-apps/plugin-dialog'
-import { type Doctor, isNewerKit, usePreviewKit } from './previewKit'
+import { isNewerKit, usePreviewKit } from './previewKit'
 import { usePreviewsAvailable } from './previews'
 import { BypassTrack, GalactaTrack, KitTrack, useFinished } from './installTrack'
-import Checkbox from '../components/ui/Checkbox'
-import CustomDropdown from '../components/CustomDropdown'
+import Switch from '../components/ui/Switch'
 import type { useAlert } from '../components/AlertHandler'
 import { savedItem } from './storageCarryOver'
 import CopySetupReport from './CopySetupReport'
@@ -24,28 +23,26 @@ import { SHOW_LOG } from './toastLog'
 import { offerUndoDelete } from './undoDelete'
 import { SnapshotCard, checkSnapshotLoss } from './SnapshotCard'
 import { SafetyCard, checkBannedPlugins } from './safetyScan'
-import InstallRows, { type Install, useInstalls } from './InstallPicker'
+import { HAS_MODS, type Install, InstallCard, installName, useInstalls } from './InstallPicker'
+import { SetupOk, SetupRow, setupBtn } from './SetupRow'
+import { type BypassState, setupStatus } from './setupStatus'
+import { opText, runOp, silentRefusal } from './opDialogs'
 
 type Alert = ReturnType<typeof useAlert>
 type FileCheck = { name: string; place: string; size: number; sha256: string; found: 'missing' | 'same' | 'old' | 'other' | 'blocked' }
-type Bypass = { state: 'installed' | 'disabled' | 'outdated' | 'partial' | 'other' | 'missing'; files: FileCheck[] }
-type Galacta = { installed: string | null; disabled: boolean; latest: string | null; published: string | null; notes: string | null; url: string | null; up_to_date: boolean | null; other_loader: string | null }
-/** What is wrong with the loader, for Setup's warning and the header dot: missing, off, or another loader on too. */
-const loaderProblem = (g: Galacta) => g.other_loader ? `${g.other_loader} is on too. Two loaders load the same mods twice, so turn one off in the Library.`
+type Bypass = { state: BypassState; files: FileCheck[] }
+type Galacta = { installed: string | null; file: string | null; disabled: boolean; latest: string | null; published: string | null; notes: string | null; url: string | null; up_to_date: boolean | null; other_loader: string | null }
+/** What is wrong with the loader, for Setup's warning and the header dot: missing, off, or another loader on too. Another one on instead is a choice. */
+const loaderProblem = (g: Galacta) => g.other_loader ? (g.installed && !g.disabled ? `${g.other_loader} is on too. Two loaders load the same mods twice, so turn one off in the Library.` : null)
   : !g.installed ? `${LOADER_NAME} is not installed. Galacta versions of mods and in-game skin swapping need it.`
   : g.disabled ? `${LOADER_NAME} is off. Galacta versions of mods do not load until it is on.` : null
 
 const AUTO_KEY = 'repakxtra.setup.autoCheck'
 const autoCheck = () => savedItem(AUTO_KEY) !== '0'
-const FOLDER_KEY = 'repakxtra.setup.galactaFolder'
-const HERE = '__here'   // install where Galacta already is, or the mods folder itself
 const GALACTA = 'https://github.com/0xSaturno/ProjectGalacta'
 const GALACTA_PAK = LOADER_PAK
 
 const open = (url: string) => import('@tauri-apps/plugin-shell').then(m => m.open(url)).catch(() => window.open(url, '_blank'))
-const BYPASS_LABEL: Record<Bypass['state'], string> = {
-  installed: 'Installed', disabled: 'Off', outdated: 'Update available', partial: 'Incomplete', other: 'Different version', missing: 'Not installed',
-}
 /** Update keeps the loader off when it was off, so the words follow the state it left */
 const updated = (s?: string) => s === 'disabled' ? 'Updated. It is still off, so turn it on to load mods.' : 'Updated. Mods load in the base game and the performance DLC from the next launch.'
 const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '')
@@ -108,33 +105,19 @@ export function BlenderTrust() {
   )
 }
 
-/** What the generator's check says is missing on this PC, one sentence each. */
-export function DoctorProblems({ d }: { d: Doctor | null }) {
-  if (!d || d.ok || !d.problems.length) return null
-  return <ul className="su-problems">{d.problems.map(x => <li key={x}>{x}</li>)}</ul>
-}
-
-/** A card's main button: solid blue only for Setup's one next step, quiet otherwise. */
-const mainBtn = (primary: boolean) => (primary ? 'btn-primary su-main' : 'lo-text-btn su-main')
-
-/** A part's state beside its name: a green check when it is there, an empty ring when not. */
-const PartMark = ({ ok }: { ok: boolean }) => (
-  <span className={`su-part-mark${ok ? ' is-ok' : ''}`} role="img" aria-label={ok ? 'Installed' : 'Not installed'}>{ok && <Check size={14} strokeWidth={2.5} />}</span>
-)
-
-
-/** repakxtra: the preview kit's two parts (kit and Blender) are one row each; one main button sets up what is missing */
+/** repakxtra: previews on one line: the renderer, and one button while Blender still needs a part; the rest folds away */
 function PreviewKitCard({ alert, primary, onNeedsAction, onDone }: { alert: Alert; primary: boolean; onNeedsAction?: (needs: boolean) => void; onDone?: () => void }) {
   const k = usePreviewKit(alert)
-  const { checking, choose, error, clearError } = useBlenderCheck(onDone)
+  // a passed check here also clears an older failed one from an install
+  const { checking, choose, error, clearError } = useBlenderCheck(onDone, k.clearCheck)
   const selected = useUiPref('blender-previews')
   const [requested, setRequested] = useState(Boolean(onDone))
-  const showBlender = selected || requested
+  const blender = selected || requested
   const { kit, latest, update } = k
-  const busy = checking ? 'doctor' : k.busy
-  const [notes, setNotes] = useState<string | null>(null)
+  const busy = Boolean(checking || k.busy)
+  const [notes, setNotes] = useState(false)
   const [asking, setAsking] = useState(false)
-  useEffect(() => { if (showBlender) k.peek() }, [showBlender])
+  useEffect(() => { if (blender) k.peek() }, [blender])
   const fromFile = async () => {
     const f = await pickFile({ title: 'The preview kit zip', filters: [{ name: 'Preview kit', extensions: ['zip'] }] }).catch(() => null)
     if (typeof f === 'string') k.install(f)
@@ -143,91 +126,60 @@ function PreviewKitCard({ alert, primary, onNeedsAction, onDone }: { alert: Aler
     const f = await pickFile({ title: 'blender.exe', filters: [{ name: 'Blender', extensions: ['exe'] }] }).catch(() => null)
     if (typeof f === 'string') k.pickBlender(f)
   }
-  const ready = Boolean(kit?.version && kit?.blender)
   const readerHere = usePreviewsAvailable()
-  const missing = kit && !ready
-  const failed = !!error || k.doctor?.ok === false
-  const chip = !kit || checking ? 'Checking…' : missing ? 'Needs setup'
-    : failed ? 'Check failed' : update ? 'Update available' : selected ? 'In use' : 'Installed'
-  useEffect(() => { onNeedsAction?.(selected && Boolean(missing || update)) }, [selected, missing, update, onNeedsAction])
-  const kitOk = Boolean(kit?.version)
-  const from = kit?.source === 'github' ? 'Downloaded from GitHub' : kit?.source === 'file' ? 'Loaded from a file' : null
-  const size = latest?.size ? Math.round(latest.size / 1048576) : null
+  const ready = Boolean(kit?.version && kit?.blender)
+  const missing = Boolean(kit && !ready)
+  const failed = ready && (Boolean(error) || k.doctor?.ok === false)
+  const needs = blender && Boolean(kit) && (missing || update || failed || !selected)
+  useEffect(() => { onNeedsAction?.(needs) }, [needs, onNeedsAction])
+  const size = latest?.size ? `${Math.round(latest.size / 1048576)} MB ` : ''
   // Its version like the kit's (v5.2), from the "Blender 5.2" folder; a hand-picked blender.exe elsewhere shows its path
-  const blenderVersion = kit?.blender?.match(/Blender\s*(\d+(?:\.\d+)*)[\\/]blender\.exe$/i)?.[1]
-  const blenderLine = blenderVersion ? `v${blenderVersion}` : kit?.blender
-  const installingBlender = busy === 'blender' || k.progress?.stage === 'blender'
+  const version = kit?.blender?.match(/Blender\s*(\d+(?:\.\d+)*)[\\/]blender\.exe$/i)?.[1]
+  const setUp = (label: string, going: string) => (
+    <button type="button" className={setupBtn(primary)} disabled={busy || (!kit?.version && latest === null)} onClick={() => { clearError(); void k.setUp() }}>
+      {update ? <RefreshCw size={14} aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}{k.busy === 'setup' ? going : label}
+    </button>
+  )
+  // what Blender needs next, first one that holds: its line, whether that is a warning, and the one button that fixes it
+  const [line, warn, button]: [string, boolean, React.ReactNode] = !blender
+    ? readerHere ? ['Makes the pictures of your mods. Three.js is ready to use, so you can leave this as it is.', false, null]
+      : [`New previews cannot be made. A ${APP_NAME} file is missing, and an antivirus may have removed it.`, true, null]
+    : !kit ? ['Checking…', false, null]
+    : missing ? [!kit.version && !kit.blender ? 'Blender and its preview kit are not installed. Both are free.'
+      : kit.version ? 'Blender is not installed. It is a free download.' : `Blender needs its preview kit, a free ${size}download.`, true, setUp('Install', 'Installing…')]
+    : update ? ['A newer preview kit is out.', true, setUp(`Update to v${latest!.version}`, 'Updating…')]
+    : checking || k.busy === 'doctor' ? ['Checking Blender…', false, null]
+    : failed ? [selected ? 'Blender did not finish its check, so new pictures may fail.' : 'Blender did not finish its check, so Three.js still makes the pictures.', true,
+      <button key="again" type="button" className={setupBtn(primary)} disabled={busy} onClick={() => { clearError(); void (k.doctor?.ok === false ? k.checkPc() : choose()) }}><RotateCw size={14} aria-hidden="true" />Check again</button>]
+    : !selected ? ['Blender is ready. Three.js makes the pictures until you switch.', false,
+      <button key="use" type="button" className={setupBtn(primary)} disabled={busy} onClick={choose}>Use Blender</button>]
+    : ['Makes the pictures of your mods. Your Three.js pictures are kept, so you can switch back.', false, null]
   return (
-    <section className="su-card su-previews">
-      <div className="su-card-head">
-        <div>
-          <h3>Preview renderer</h3>
-          <p>{showBlender && !selected ? 'Three.js stays active until Blender passes its check.' :
-            `${selected ? 'Blender' : 'Built-in Three.js'} creates new previews. Both versions are kept.`}</p>
-        </div>
-      </div>
-      {!selected && !readerHere && <PreviewWarning>The preview reader that comes with {APP_NAME} is missing, so new previews cannot be made. An antivirus may have removed it. To put it back, open Settings &gt; Help &amp; Community &gt; Troubleshooting, press Check app files, then Repair.</PreviewWarning>}
-      <RendererOptions blender={showBlender} checking={Boolean(busy)} ready={ready}
-        onThree={() => { setRequested(false); setAsking(false); clearError() }}
-        choose={() => { setRequested(true); if (ready) void choose() }} />
-      {showBlender && <>
-      <div className="su-card-head">
-        <div><h3>Blender setup</h3><p>Only Blender needs the two parts below.</p></div>
-        <span className={`su-chip ${failed ? 'is-warn' : update ? 'is-update' : ready ? (latest ? 'is-current' : 'is-installed') : 'is-missing'}`}>{chip}</span>
-      </div>
-      <ul className="su-parts">
-        <li className="su-part">
-          <PartMark ok={kitOk} />
-          <div className="su-part-text">
-            <b>Preview kit</b>
-            <span>
-              {!kit ? 'Checking…' : kit.version ? [`v${kit.version}`, from].filter(Boolean).join(' · ') : `Not installed${size ? ` · ${size} MB on GitHub` : ''}`}
-              {latest && <> · <button type="button" className="su-link" onClick={() => setNotes("What's new")}>{update ? `v${latest.version} on GitHub` : `What's new in v${latest.version}`}</button></>}
-              {/* After Check for updates: what GitHub has, here rather than in a toast (Minimal toasts would hide that) */}
-              {k.checked && busy !== 'check' && (latest === null ? ' · No kit on GitHub yet' : kit?.version && latest && !update ? <> · <span className="su-ok">Up to date</span></> : null)}
-            </span>
-          </div>
-          <span className="su-part-links">
-            <button type="button" className="su-link" disabled={Boolean(busy)} onClick={() => k.check()} title="Ask GitHub for the newest preview kit">
-              {busy === 'check' ? 'Checking…' : 'Check for updates'}
-            </button>
-            <button type="button" className="su-link" disabled={Boolean(busy)} onClick={fromFile} title="Install a preview kit zip (or drop one on the window)">Install from file…</button>
-            {kit?.version && <button type="button" className="su-link is-remove" disabled={Boolean(busy)} onClick={() => setAsking(true)}
-              title="Deletes the kit. It downloads again from here.">Remove</button>}
+    <section className="su-card is-row su-previews">
+      <SetupRow name="Mod previews" line={line} warn={warn} startOpen={Boolean(onDone)}
+        note={!blender ? !readerHere && 'To put it back, open Settings > Help & Community > Troubleshooting, press Check app files, then Repair.'
+          : failed && (error || k.doctor?.problems.join(' '))}
+        right={<>{button}<RendererOptions blender={blender} checking={busy} ready={ready}
+          onThree={() => { setRequested(false); setAsking(false); clearError() }}
+          choose={() => { setRequested(true); if (ready) void choose() }} /></>}
+        more={blender && kit && <>
+          <span className="su-meta">
+            {kit.blender ? `Blender ${version ? `v${version}` : kit.blender}` : 'No Blender'} · {kit.version ? `Preview kit v${kit.version}` : 'No preview kit'}
           </span>
-        </li>
-        <li className="su-part">
-          <PartMark ok={Boolean(kit?.blender)} />
-          <div className="su-part-text">
-            <b>Blender</b>
-            <span>{kit?.blender ? blenderLine : 'Not installed'}</span>
-          </div>
           <span className="su-part-links">
-            {kit && !kit.blender && <button type="button" className="su-link" disabled={Boolean(busy)} onClick={() => k.installBlender()} title="Installs Blender with winget">Install</button>}
-            <button type="button" className="su-link" disabled={Boolean(busy)} onClick={pickBlender} title="Choose the blender.exe previews use">{kit?.blender ? 'Change…' : 'Choose blender.exe…'}</button>
+            {latest && <button type="button" className="su-link" onClick={() => setNotes(true)}>What's new in v{latest.version}</button>}
+            <button type="button" className="su-link" disabled={busy} onClick={pickBlender} title="Choose the blender.exe previews use">{kit.blender ? 'Change Blender…' : 'Choose blender.exe…'}</button>
+            <button type="button" className="su-link" disabled={busy} onClick={fromFile} title="Install a preview kit zip (or drop one on the window)">Install kit from file…</button>
+            {kit.version && <button type="button" className="su-link is-remove" disabled={busy} onClick={() => setAsking(true)}>Remove kit</button>}
           </span>
-        </li>
-      </ul>
+          {!kit.blender && <BlenderTrust />}
+        </>} />
       {asking && kit?.version && <ConfirmRow text="Remove the preview kit? It downloads again from here." yes="Remove"
         onYes={() => { setAsking(false); k.remove() }} onNo={() => setAsking(false)} />}
-      {(kit && !kit.blender || installingBlender) && <BlenderTrust />}
       <KitTrack plan={k.plan} p={k.progress} done={k.finished ?? undefined} />
       {k.beside && <KitTrack plan={['Blender']} p={k.beside} />}
-      {error ? <PreviewWarning>{error}</PreviewWarning> : <DoctorProblems d={k.doctor} />}
-      <div className="su-actions">
-        {ready && !selected && !checking && <button type="button" className={mainBtn(primary)} disabled={Boolean(busy)} onClick={choose}>Use Blender</button>}
-        {(missing || update) && (
-          <button type="button" className={mainBtn(primary)} disabled={Boolean(busy) || (!kit?.version && latest === null)} onClick={() => k.setUp()}
-            title={update ? 'Downloads the newest kit from GitHub' : 'Installs what is missing: the kit (from GitHub) and Blender (with winget), then checks this PC'}>
-            {busy === 'setup' ? (k.beside ? 'Installing kit and Blender…' : installingBlender ? 'Installing Blender…' : k.progress ? 'Installing kit…' : 'Setting up…') : busy === 'blender' ? 'Installing Blender…'
-              : !kit?.blender ? (!kitOk ? 'Install kit and Blender' : update ? 'Update kit and install Blender' : 'Install Blender')
-              : update ? `Update to v${latest!.version}` : 'Install preview kit'}
-          </button>
-        )}
-      </div>
       {notes && latest && <Changelog product="Preview kit" g={{ latest: `v${latest.version}`, published: latest.published, notes: latest.notes, url: latest.url }}
-        title={notes} onClose={() => setNotes(null)} />}
-      </>}
+        title="What's new" onClose={() => setNotes(false)} />}
     </section>
   )
 }
@@ -245,15 +197,12 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   const [installs] = useInstalls(gamePath)
   const [picking, setPicking] = useState<string | null>(null)
   const [bypass, setBypass] = useState<Bypass | null>(null)
-  const [galacta, setGalacta] = useState<Galacta | null>(lastCheck)
+  const [galacta, setGalacta] = useState<Galacta | null>(null)
   const [galactaError, setGalactaError] = useState<string | null>(null) // repakxtra: its state could not be read
   const [bypassError, setBypassError] = useState(false) // repakxtra: the same for the bypass
   const [again, setAgain] = useState(0)
-  const [folders, setFolders] = useState<string[] | null>(null) // null: not read yet, so an install waits for it
-  const [folder, setFolder] = useState(HERE) // the saved one, once this install's folders show it has it
-  const [auto, setAuto] = useState(autoCheck())
   const [busy, setBusy] = useState<string | null>(null)
-  const [confirmOff, setConfirmOff] = useState<'disable' | 'remove' | null>(null)
+  const [askBypass, setAskBypass] = useState(false)
   const [advanced, setAdvanced] = useState(focus === 'snapshots' || focus === 'safety') // a startup toast opens it at its card
   const trap = useDialogFocus(true, onClose) // focus inside, Tab stays inside, Esc closes (an open changelog first), back to the opener
   useEffect(() => { // a toast's Details: Logs is under this dialog
@@ -264,44 +213,43 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   const [askGalacta, setAskGalacta] = useState(false)
   const [previewNext, setPreviewNext] = useState(false) // Mod previews has an install or update action
   const { finished, finish } = useFinished() // an install that just finished, said in its card for a moment
-  const acted = useRef(0) // bumped by every action: a quiet check that started before one is out of date
+  const acted = useRef(0) // bumped when Galacta's files change: a quiet check that started before that is out of date
 
   // repakxtra: opening from a grayed Generate or a startup toast scrolls to that card's top, so it can still grow as it loads
   useEffect(() => { const card = focus && ({ previews: '.su-previews', snapshots: '.su-snapshots', safety: '.su-safety-card', installs: '.su-installs', galacta: '.su-galacta' } as Record<string, string>)[focus]; if (card) document.querySelector(card)?.scrollIntoView({ block: 'start' }) }, [focus])
-  useEffect(() => { // again when another install was picked: the bypass, Galacta, and the folders are each install's own
+  const advancedBtn = useRef<HTMLButtonElement>(null)
+  useEffect(() => { // again when another install was picked: the bypass and Galacta are each install's own
     let live = true // an answer about the install before never lands here
     invoke<Bypass>('setup_bypass_status').then(b => { if (live) setBypass(b) }).catch(e => { if (!live) return; setBypassError(true); alert.warning('Signature bypass not checked', String(e)) }) // repakxtra: the card says so too
     // Its version, What's new and Up to date from the start: without a check this run, a quiet one now (offline: none)
-    const at = acted.current // an action from here on makes the quiet check out of date
+    const at = acted.current
     invoke<Galacta>('setup_galacta_status', { online: false }).then(g => {
       if (!live) return
       const known = withLastCheck(g)
       setGalacta(known)
-      if (!known.latest && autoCheck()) invoke<Galacta>('setup_galacta_status', { online: true }).then(o => { if (live && acted.current === at) setGalacta(remember(o)) }).catch(() => {})
+      if (!known.latest) invoke<Galacta>('setup_galacta_status', { online: true }).then(o => { if (!live || acted.current !== at) return; remember(o); setGalacta(cur => cur ? withLastCheck(cur) : o) }).catch(() => {})
     }).catch(e => { if (live) setGalactaError(String(e)) }) // repakxtra: never Checking… for ever
-    invoke<{ id: string; depth: number }[]>('get_folders')   // subfolders by their path below ~mods ("A/B")
-      .then(fs => {
-        if (!live) return
-        const there = (fs ?? []).filter(f => f.depth > 0).map(f => f.id), saved = savedItem(FOLDER_KEY)
-        setFolders(there)
-        setFolder(saved && there.includes(saved) ? saved : HERE) // a folder picked for another install is none of this one's
-      }).catch(() => { if (live) { setFolders([]); setFolder(HERE) } })
-    return () => { live = false; setFolders(null); setFolder(HERE); setBypass(null); setBypassError(false); setGalacta(null); setGalactaError(null) }
+    return () => { live = false; setBypassError(false); setGalactaError(null) }
   }, [gamePath, again])
+  useEffect(() => () => { setBypass(null); setGalacta(null) }, [gamePath]) // the other install's never stay on screen
+  useEffect(() => { // a restored backup or a removed plugin, both cards below
+    const reread = () => { acted.current++; setAgain(n => n + 1) }
+    window.addEventListener('bypass-changed', reread)
+    return () => window.removeEventListener('bypass-changed', reread)
+  }, [])
   const pick = async (i: Install) => {
     setPicking(i.paks); setBusy('pick') // every card's buttons wait: they act on the install in use
-    setConfirmOff(null); setAskGalacta(false) // a question asked about the other one
+    setAskBypass(false); setAskGalacta(false) // a question asked about the other one
     acted.current++
     try { await onPickInstall(i) } finally { setPicking(null); setBusy(null) }
   }
 
   const run = async <T,>(what: string, f: () => Promise<T>) => {
     setBusy(what)
-    acted.current++
-    try { return await f() } catch (e) { alert.warning('Setup', String(e)) } finally { setBusy(null) }
+    try { return await f() } catch (e) { alert.warning('Setup', opText(e)) } finally { setBusy(null) }
   }
   const act = (action: 'install' | 'update' | 'enable' | 'disable' | 'remove') => run(action, async () => {
-    setConfirmOff(null)
+    setAskBypass(false)
     // a failed one still shows where the files stand, so Repair is never left saying nothing
     const s = await invoke<Bypass>('setup_bypass', { action }).catch(e => { invoke<Bypass>('setup_bypass_status').then(setBypass).catch(() => {}); throw e })
     setBypass(s)
@@ -309,43 +257,44 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
     alert.success('Signature bypass', { install: 'Installed. Mods load from the next game launch.', update: updated(s.state), enable: 'On again.',
       disable: 'Off. Mods that need it will not load.', remove: 'Removed.' }[action])
   })
-  const check = () => run('check', async () => {
-    const g = remember(await invoke<Galacta>('setup_galacta_status', { online: true }))
-    setGalacta(g)
-    if (g.up_to_date === true) alert.success(`${LOADER_NAME}`, `Up to date (${g.latest}).`)
-  })
   const install = () => run('install-galacta', async () => {
+    acted.current++
     const wasInstalled = Boolean(galacta?.installed)
-    const g = remember(await invoke<Galacta>('setup_galacta_install', { folder: folder === HERE ? null : folder }))
+    // a failed one still shows where the files stand
+    const g = remember(await invoke<Galacta>('setup_galacta_install', { folder: null }).catch(e => { setAgain(n => n + 1); throw e }))
     setGalacta(g)
     finish('install-galacta')
     setNotes(wasInstalled ? `Updated to ${g.latest}` : `Installed ${g.latest}`)
   })
-  // repakxtra: Galacta on and off here (.pak to .bak_repak and back), shown at once, the status read after has the truth
+  // repakxtra: Galacta on and off here, shown at once, the status read after has the truth
   const flippingGalacta = useRef(false)
   const toggleGalacta = async (on: boolean) => {
-    if (flippingGalacta.current || !galacta?.installed) return
+    const file = galacta?.file
+    if (flippingGalacta.current || !file) return
     flippingGalacta.current = true
-    acted.current++
-    const pak = `${galacta.installed}\\${GALACTA_PAK}`
-    setGalacta(g => g && { ...g, disabled: !on })
+    setBusy('toggle-galacta')
+    const show = (disabled: boolean) => setGalacta(g => g && { ...g, disabled })
+    show(!on)
     try {
-      await invoke('toggle_mod', { modPath: on ? pak.replace(/\.pak$/i, '.bak_repak') : pak })
-      alert.success(LOADER_NAME, on ? 'On again. Mods that need it load from the next game launch.' : 'Off. Mods that need it will not load.')
+      const done = await runOp(`turn ${LOADER_NAME} ${on ? 'on' : 'off'}`, () => invoke('toggle_mod', { modPath: file }), { modes: false })
+      if (done) alert.success(LOADER_NAME, on ? 'On again. Mods that need it load from the next game launch.' : 'Off. Mods that need it will not load.')
+      else show(on)
     } catch (e) {
-      setGalacta(g => g && { ...g, disabled: on })
-      alert.warning('Setup', String(e))
+      show(on)
+      if (silentRefusal(e)) alert.warning('Setup', opText(e)) // the backend toasts every other failure
     } finally {
+      await invoke<Galacta>('setup_galacta_status', { online: false }).then(s => setGalacta(withLastCheck(s))).catch(() => {})
       flippingGalacta.current = false
-      await invoke<Galacta>('setup_galacta_status', { online: false }).then(setGalacta).catch(() => {})
+      setBusy(null)
     }
   }
-  // The Library's undoable delete: the .pak with its .ucas and .utoc (or the switched-off .bak_repak) go to the trash
+  // The Library's undoable delete: its main file, on or off, goes to the trash with the .ucas and .utoc
   const removeGalacta = () => run('remove-galacta', async () => {
     setAskGalacta(false)
-    const path = `${galacta!.installed}\\${GALACTA_PAK}`, trashId = crypto.randomUUID()
-    await invoke('delete_mod', { path, trashId })
-    const refresh = () => invoke<Galacta>('setup_galacta_status', { online: false }).then(setGalacta)
+    acted.current++
+    const path = galacta!.file!, trashId = crypto.randomUUID()
+    if (!(await runOp(`remove ${LOADER_NAME}`, () => invoke('delete_mod', { path, trashId }), { modes: false }))) return
+    const refresh = () => invoke<Galacta>('setup_galacta_status', { online: false }).then(s => setGalacta(withLastCheck(s)))
     await refresh()
     // Setup does not track the game; restore_trashed_mods refuses on its own while it runs
     offerUndoDelete(alert, [{ id: trashId, path }], refresh, () => false)
@@ -353,16 +302,35 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
 
   const b = bypass
   const g = galacta
-  const bypassOn = b?.state === 'installed' || b?.state === 'disabled' || b?.state === 'outdated'
-  const bypassLine = !b ? (bypassError ? 'Could not check it.' : 'Checking…') : {
-    missing: 'Not installed', outdated: 'An older version that does not work with the performance DLC', installed: `Performance DLC compatible · in ${b.files[0]?.place ?? 'the game folder'}`, disabled: 'Off, its files stay in place',
-    partial: b.files.filter(f => f.found !== 'same').map(f => `${f.name} is ${({ blocked: 'blocked', old: 'an older version' } as Record<string, string>)[f.found] ?? 'missing'}`).join(', '), other: 'A different loader or bypass is there',
-  }[b.state]
-  const galactaState = !g?.installed ? 'Not installed' : g.up_to_date === false ? 'Update available' : g.up_to_date ? 'Up to date' : g.disabled ? 'Installed, off' : 'Installed'
+  // the older bypass can be off as well: its loader file is then set aside
+  const bypassOn = b?.state === 'installed' || (b?.state === 'outdated' && b.files[0]?.found !== 'missing')
+  const bypassHere = bypassOn || b?.state === 'disabled' || b?.state === 'outdated'
+  const broken = b?.state === 'partial' ? b.files.filter(f => f.found !== 'same').map(f => `${f.name} is ${({ blocked: 'blocked', old: 'an older version' } as Record<string, string>)[f.found] ?? 'missing'}`).join(', ') : ''
+  const [bypassLine, bypassWarn]: [string, boolean] = !b ? (bypassError ? ['Could not check it.', true] : ['Checking…', false]) : ({
+    installed: ['Lets the game load your mods. Every mod needs it, so keep it installed and on.', false],
+    missing: ['Lets the game load your mods. Every mod needs it, so keep it installed and on.', false],
+    disabled: ['Off, so none of your mods load. They are all still here, and turning this on brings them back.', true],
+    outdated: [`An older version that does not work with the performance DLC.${bypassOn ? '' : ' It is also off, so none of your mods load.'}`, true],
+    partial: [`${broken}, so mods may not load.`, true],
+    other: ['A different loader or bypass is there.', true],
+  } as Record<BypassState, [string, boolean]>)[b.state]
+  const bypassNote = b?.state === 'partial' ? 'If it goes missing again, an antivirus removed it. Allow it in Windows Security > Virus & threat protection > Protection history, then press Repair.'
+    : b?.state === 'other' ? 'Repair keeps the old one next to the new one as a .repakxtra-backup file.' : undefined
   const where = g?.installed?.replace(/^.*[\\/]~mods/i, '~mods') ?? ''
+  const [galactaLine, galactaWarn]: [string, boolean] = !g ? (galactaError ? ['Could not check it.', true] : ['Checking…', false])
+    : g.other_loader ? [loaderProblem(g) ?? `${g.other_loader} is on instead. To use ${LOADER_NAME}, turn the other one off in the Library first.`, Boolean(loaderProblem(g))]
+    : g.installed && g.disabled ? ['Off, so mods that need it do not load and live swapping does not work.', true]
+    : ['Lets every type of mod load, and lets you swap some mods live while you play.', false]
+  const galactaOffer = Boolean(g) && !g!.other_loader && (!g!.installed || (g!.up_to_date === false && !g!.disabled)) // Install or Update shows
   // one blue button in Setup: the first card that needs something, top down (mods load only with the bypass)
-  const bypassNext = !bypassOn || b?.state === 'disabled' || b?.state === 'outdated'
-  const galactaNext = !bypassNext && Boolean(g) && (!g!.installed || g!.disabled || g!.up_to_date === false)
+  const bypassNext = Boolean(b) && b!.state !== 'installed'
+  const galactaNext = !bypassNext && Boolean(g) && !g!.other_loader && (galactaOffer || g!.disabled)
+  const checkAgain = <button type="button" className={setupBtn()} disabled={Boolean(busy)} onClick={() => setAgain(n => n + 1)}><RotateCw size={14} aria-hidden="true" />Check again</button>
+
+  const inUse = installs.find(i => gamePath.toLowerCase().startsWith(`${i.paks.toLowerCase()}\\`)) ?? installs.find(i => i.current)
+  const home = installs.find(i => i.reason === HAS_MODS)
+  const status = setupStatus({ bypass: b?.state ?? null, loader: g, loaderName: LOADER_NAME, failed: bypassError || Boolean(galactaError),
+    empty: home && inUse && home !== inUse ? { here: installName(inUse, installs), home: installName(home, installs) } : null })
 
   // repakxtra: a portal out of the header's stacking, styled in .app as Settings is: focus ring, scrollbars, fields
   return createPortal(
@@ -371,145 +339,83 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
         initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.15 }}>
         <div className="modal-header">
           <h2>Mod setup</h2>
-          <button type="button" className="lo-text-btn su-guided" onClick={() => { onClose(); window.dispatchEvent(new Event('repakxtra-first-run')) }}
-            title={`The first-launch setup: game folder, bypass, ${LOADER_NAME}, previews, and your first mods, one screen`}><ListChecks size={14} /> Guided setup</button>
-          <CopySetupReport alert={alert} className="lo-text-btn su-report" />
+          <CopySetupReport alert={alert} className="lo-text-btn su-report" label="Copy troubleshooting report" />
           <button className="modal-close" onClick={onClose} aria-label="Close">×</button>
-          {/* its own line under the title row, so the header buttons never squeeze it */}
-          <p className="su-sub">What Marvel Rivals needs to load mods.</p>
+          {/* its own line under the title row, so the header button never squeezes it */}
+          <p className={`su-sub su-status${status.ok === false ? ' is-warn' : ''}`} role="status">
+            {status.ok ? <SetupOk>{status.text}</SetupOk> : <>{status.ok === false && <CircleAlert size={14} aria-hidden="true" />}{status.text}</>}
+          </p>
         </div>
 
         <div className="modal-body su-body">
-          {installs.length > 0 && (
-            <section className="su-card su-installs">
-              <div className="su-card-head">
-                <div>
-                  <h3>Game install</h3>
-                  <p>Marvel Rivals is installed more than once. Mods go in the one in use. Your tags and loadouts stay when you switch.</p>
-                </div>
-              </div>
-              <InstallRows installs={installs} busy={picking} disabled={Boolean(busy)} onPick={i => void pick(i)} />
-            </section>
-          )}
-          <section className="su-card su-bypass-card">
-            <div className="su-card-head">
-              <div>
-                <h3>Signature bypass</h3>
-                <p>Lets the game load mods that replace its files. Every mod needs it. Comes with {APP_NAME}.</p>
-              </div>
-              <span className={`su-chip is-${b?.state === 'outdated' ? 'update' : b?.state === 'partial' ? 'warn' : b?.state ?? 'missing'}`}>{b ? BYPASS_LABEL[b.state] : bypassError ? 'Not read' : 'Checking…'}</span>
-            </div>
-            {b?.state === 'partial' && <p className="su-note">Repair puts it back. If it goes missing again, an antivirus removed it. Allow it in Windows Security &gt; Virus &amp; threat protection &gt; Protection history, then press Repair.</p>}
-            {b?.state === 'other' && <p className="su-note">A different loader or bypass is installed. Installing keeps it next to the new one as a .repakxtra-backup file.</p>}
-            {/* One part row like Galacta's and the preview kit's: its state, Turn off and Remove as links on the right */}
-            <ul className="su-parts">
-              <li className="su-part">
-                <PartMark ok={b?.state === 'installed'} />
-                <div className="su-part-text">
-                  <b>Loader and bypass</b>
-                  <span>{bypassLine}{!b && bypassError && <> <button type="button" className="su-link" onClick={() => setAgain(n => n + 1)}>Check again</button></>}</span>
-                </div>
-                {bypassOn && <span className="su-part-links">
-                  {(b.state === 'installed' || (b.state === 'outdated' && b.files[0]?.found !== 'missing')) && <button type="button" className="su-link" disabled={Boolean(busy)}
-                    onClick={() => act('disable')}>Turn off</button>}
-                  <button type="button" className="su-link is-remove" disabled={Boolean(busy)} onClick={() => setConfirmOff('remove')}>Remove</button>
+          {installs.length > 0 && <InstallCard installs={installs} inUse={inUse} picking={picking} disabled={Boolean(busy)} onPick={i => void pick(i)} />}
+          <section className="su-card is-row su-bypass-card">
+            <SetupRow name="Signature bypass" line={bypassLine} warn={bypassWarn} note={bypassNote}
+              right={<>
+                {!b && bypassError && checkAgain}
+                {b && !bypassHere && <button type="button" className={setupBtn(true)} disabled={Boolean(busy)} onClick={() => act('install')}>
+                  {b.state === 'missing' ? <Download size={14} aria-hidden="true" /> : <Wrench size={14} aria-hidden="true" />}
+                  {b.state === 'missing' ? (busy === 'install' ? 'Installing…' : 'Install') : busy === 'install' ? 'Repairing…' : 'Repair'}
+                </button>}
+                {b?.state === 'outdated' && <button type="button" className={setupBtn(true)} disabled={Boolean(busy)} onClick={() => act('update')}>
+                  <RefreshCw size={14} aria-hidden="true" />{busy === 'update' ? 'Updating…' : 'Update'}
+                </button>}
+                {bypassHere && <Switch aria-label="Signature bypass" isDisabled={Boolean(busy)}
+                  checked={busy === 'enable' || (bypassOn && busy !== 'disable')} onChange={on => void act(on ? 'enable' : 'disable')} />}
+              </>}
+              more={b && <>
+                <span className="su-meta">{b.state === 'installed' ? 'Works with the performance DLC · ' : ''}{bypassHere ? `In ${b.files[0]?.place ?? 'the game folder'}` : `Comes with ${APP_NAME}`}</span>
+                {bypassHere && <span className="su-part-links">
+                  <button type="button" className="su-link is-remove" disabled={Boolean(busy)} onClick={() => setAskBypass(true)}>Remove</button>
                 </span>}
-              </li>
-            </ul>
-            {confirmOff && <ConfirmRow yes={confirmOff === 'remove' ? 'Remove' : 'Turn off anyway'} onYes={() => act(confirmOff)} onNo={() => setConfirmOff(null)}
-              text="Remove the loader and bypass? Mods stop loading." />}
-            {/* its progress above the buttons, like Galacta's and the preview kit's */}
+              </>} />
+            {askBypass && <ConfirmRow yes="Remove" onYes={() => act('remove')} onNo={() => setAskBypass(false)}
+              text="Remove Signature bypass? Mods stop loading." />}
             <BypassTrack on={busy === 'install' || busy === 'update' || busy === 'enable'}
               done={finished === 'install' ? 'Installed. Mods load from the next game launch.' : finished === 'update' ? updated(b?.state) : finished === 'enable' ? 'On again. Mods load from the next game launch.' : undefined} />
-            {/* only with a button in it: an empty row left a gap under the part row */}
-            {(!bypassOn || b?.state === 'disabled' || b?.state === 'outdated') && <div className="su-actions">
-              {!bypassOn && (
-                <button type="button" className="btn-primary su-main" disabled={!b || Boolean(busy)} onClick={() => act('install')}>
-                  {busy === 'install' ? 'Installing…' : b?.state === 'missing' ? 'Install' : 'Repair'}
-                </button>
-              )}
-              {b?.state === 'outdated' && <button type="button" className="btn-primary su-main" disabled={Boolean(busy)} onClick={() => act('update')}>
-                {busy === 'update' ? 'Updating…' : 'Update'}
-              </button>}
-              {b?.state === 'disabled' && <button type="button" className="btn-primary su-main" disabled={Boolean(busy)} onClick={() => act('enable')}>Turn on</button>}
-            </div>}
           </section>
 
-          <section className="su-card su-galacta">
-            <div className="su-card-head">
-              <div>
-                <h3>{LOADER_NAME}</h3>
-                <p>{<>Loads more types of mods and lets you toggle mods in game. By <a onClick={() => open(GALACTA)}>0xSaturno</a>.</>}</p>
-              </div>
-              <span className={`su-chip ${g?.up_to_date === false ? 'is-update' : g?.up_to_date && !g.disabled ? 'is-current' : g?.installed ? 'is-installed' : 'is-missing'}`}>{g ? galactaState : galactaError ? 'Not read' : 'Checking…'}</span>
-            </div>
-            {/* One part row, the same as the preview kit's: state, where it is and the newest release, links on the right */}
-            <ul className="su-parts">
-              <li className="su-part">
-                <PartMark ok={Boolean(g?.installed && !g.disabled)} />
-                <div className="su-part-text">
-                  <b>{GALACTA_PAK}</b>
-                  {/* like the preview kit's line: its version (known once a check finds it matches), where, then What's new */}
-                  <span>
-                    {!g ? (galactaError ? 'Could not read it. Close and reopen Setup to check again.' : 'Checking…') : [g.installed && g.up_to_date && g.latest, g.installed ? `in ${where}${g.disabled ? ', switched off' : ''}` : 'Not installed'].filter(Boolean).join(' · ')}
-                    {g?.latest && <> · <button type="button" className="su-link" onClick={() => setNotes("What's new")}>{g.up_to_date === false ? `${g.latest} on GitHub` : `What's new in ${g.latest}`}</button></>}
-                  </span>
-                </div>
+          <section className="su-card is-row su-galacta">
+            <SetupRow name={LOADER_NAME} line={galactaLine} warn={galactaWarn}
+              right={<>
+                {!g && galactaError && checkAgain}
+                {galactaOffer && <button type="button" className={setupBtn(galactaNext)} disabled={Boolean(busy)} onClick={install}>
+                  {g!.installed ? <RefreshCw size={14} aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}
+                  {g!.installed ? (busy === 'install-galacta' ? 'Updating…' : `Update${g!.latest ? ` to ${g!.latest}` : ''}`) : busy === 'install-galacta' ? 'Installing…' : 'Install'}
+                </button>}
+                {g?.installed && <Switch aria-label={LOADER_NAME} isDisabled={Boolean(busy)} checked={!g.disabled} onChange={on => void toggleGalacta(on)} />}
+              </>}
+              more={g && <>
+                <span className="su-meta">{g.installed && `${GALACTA_PAK}${/^~mods[\\/]?$/i.test(where) ? '' : ` in ${where}`} · `}By <a href={GALACTA} onClick={e => { e.preventDefault(); void open(GALACTA) }}>0xSaturno</a></span>
                 <span className="su-part-links">
-                  <button type="button" className="su-link" disabled={Boolean(busy)} onClick={check} title={`Ask GitHub for the newest ${LOADER_NAME}`}>
-                    {busy === 'check' ? 'Checking…' : 'Check for updates'}
-                  </button>
-                  {g?.installed && !g.disabled && <button type="button" className="su-link" disabled={Boolean(busy)} onClick={() => toggleGalacta(false)}
-                    title="Mods that need it stop loading. Turn it on again here">Turn off</button>}
-                  {g?.installed && <button type="button" className="su-link is-remove" disabled={Boolean(busy)} onClick={() => setAskGalacta(true)}
+                  {g.latest && <button type="button" className="su-link" onClick={() => setNotes("What's new")}>What's new in {g.latest}</button>}
+                  {g.installed && <button type="button" className="su-link is-remove" disabled={Boolean(busy)} onClick={() => setAskGalacta(true)}
                     title="Moves it to Recently deleted for 7 days">Remove</button>}
                 </span>
-              </li>
-            </ul>
-            {g && loaderProblem(g) && <p className="setting-warn su-warn" role="status"><TriangleAlert size={14} aria-hidden="true" /><span>{loaderProblem(g)}</span></p>}
+              </>} />
             {askGalacta && g?.installed && <ConfirmRow text={`Remove ${LOADER_NAME}? It goes to Recently deleted for 7 days.`} yes="Remove"
               onYes={removeGalacta} onNo={() => setAskGalacta(false)} />}
             <GalactaTrack on={busy === 'install-galacta'} done={finished === 'install-galacta' ? `${LOADER_NAME} ${galacta?.latest ?? ''} is in your mods folder`.replace('  ', ' ') : undefined} />
-            {/* Install or update shows only when one is offered; a switched-off loader gets Turn on as its main button */}
-            {g?.installed && g.disabled && (
-              <div className="su-actions">
-                <button type="button" className={mainBtn(galactaNext)} disabled={Boolean(busy)} onClick={() => toggleGalacta(true)}>
-                  Turn on
-                </button>
-              </div>
-            )}
-            {(!g?.installed || g.up_to_date === false) && (
-              <div className="su-actions">
-                <button type="button" className={mainBtn(galactaNext && !g?.disabled)} disabled={Boolean(busy) || !folders} onClick={install}>
-                  {busy === 'install-galacta' ? 'Installing…' : g?.installed ? `Update${g.latest ? ` to ${g.latest}` : ''}` : 'Install'}
-                </button>
-                <span className="su-option">
-                  <span>into</span>
-                  <CustomDropdown value={folder} onChange={v => { setFolder(v); localStorage.setItem(FOLDER_KEY, v) }}
-                    options={[{ value: HERE, label: g?.installed ? 'Where it is now' : 'Mods folder' }, ...(folders ?? []).map(f => ({ value: f, label: `~mods/${f}` }))]} />
-                </span>
-              </div>
-            )}
           </section>
 
           <PreviewKitCard alert={alert} primary={previewNext && !bypassNext && !galactaNext} onNeedsAction={setPreviewNext} />
 
           {/* repakxtra: optional tools under what every player needs, folded away (Progressive Disclosure) */}
-          <button type="button" className="su-group" aria-expanded={advanced} onClick={() => setAdvanced(v => !v)}>
+          <button ref={advancedBtn} type="button" className="su-group" aria-expanded={advanced} onClick={() => setAdvanced(v => !v)}>
             Advanced <ChevronRight size={14} className="su-caret" aria-hidden="true" />
           </button>
-          <div className="t-acc-panel" data-open={advanced} ref={el => el?.toggleAttribute('inert', !advanced || Boolean(picking))}>
+          {/* opened by hand: its cards come into view once the fold has its height */}
+          <div className="t-acc-panel" data-open={advanced} ref={el => el?.toggleAttribute('inert', !advanced || Boolean(picking))}
+            onTransitionEnd={e => { if (advanced && e.target === e.currentTarget) advancedBtn.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }) }}>
             <div className="t-acc-panel-inner su-group-inner">
-              <SnapshotCard key={`s${gamePath}`} alert={alert} primary={!bypassNext && !galactaNext && !previewNext} />
+              <SnapshotCard key={`s${gamePath}`} alert={alert} />
               <SafetyCard key={`p${gamePath}`} alert={alert} />
+              <section className="su-card is-row">
+                <SetupRow name="First-time setup" line={`Goes through the game folder, Signature bypass, ${LOADER_NAME}, previews, and your first mods again.`}
+                  right={<button type="button" className={setupBtn()} onClick={() => { onClose(); window.dispatchEvent(new Event('repakxtra-first-run')) }}><Play size={14} aria-hidden="true" />Start</button>} />
+              </section>
             </div>
           </div>
-        </div>
-        {/* One switch for both startup checks (SetupButton: Project Galacta and the preview kit), so it lives under all the cards */}
-        <div className="su-modal-foot">
-          <Checkbox checked={auto} onChange={(v: boolean) => { setAuto(v); localStorage.setItem(AUTO_KEY, v ? '1' : '0') }}>
-            Check for {LOADER_NAME} and preview kit updates when {APP_NAME} starts
-          </Checkbox>
         </div>
         {notes && g && <Changelog g={g} title={notes} onClose={() => setNotes(null)} />}
       </motion.div>
@@ -556,8 +462,9 @@ export default function SetupButton({ alert, gamePath, onPickInstall }: { alert:
 
   const recheck = () => { checkLoader(); invoke<Bypass>('setup_bypass_status').then(b => setAttention(b.state !== 'installed')).catch(() => {}) }
   useEffect(() => {
-    window.addEventListener('bypass-changed', recheck)
-    return () => window.removeEventListener('bypass-changed', recheck)
+    const changed = () => { lastCheck = null; recheck() } // Galacta can be another version now
+    window.addEventListener('bypass-changed', changed)
+    return () => window.removeEventListener('bypass-changed', changed)
   }, [])
   useEffect(() => {
     invoke<Bypass>('setup_bypass_status').then(b => {

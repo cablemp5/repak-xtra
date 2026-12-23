@@ -21,7 +21,7 @@ const LOGO_FLAGS: [&str; 4] = ["bUsedInCn", "bUsedInHkMoTw", "bUsedInJpKr", "bUs
 /// the warning moves on once its 4.75 s progress bar fills; the skip hides its root and shortens the bar to a tick
 const WARN: &str = "Marvel/Content/Marvel/UI/Blueprints/Login/WBP_Login_Panel_Warn";
 pub const SKIP_INTRO: &str = "skip-intro-movies";
-const IDS: [&str; 1] = [SKIP_INTRO];
+const IDS: [&str; 2] = [SKIP_INTRO, crate::xtra_stretch_hud::ID];
 
 /// One build at a time: they share the work folder root and UAssetTool.
 static BUILDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -144,6 +144,9 @@ pub struct BuiltinView {
     /// repakxtra: in the game but partly built, these many game files left out until the game's new USMAP is out
     #[serde(skip_serializing_if = "is_zero")]
     partial: usize,
+    /// Off, but its .pak is still in this mods folder (`left_on`)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    left_on: bool,
 }
 
 fn store_path() -> PathBuf {
@@ -300,7 +303,21 @@ fn view(id: &str, s: &Saved, dir: &Path, build: &str) -> BuiltinView {
         size: files_of(dir, id).iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum(),
         gave_up: s.error.is_some() && FAILED.lock().unwrap_or_else(|e| e.into_inner()).contains(&failed_key(id, build)),
         partial: if s.on && s.waited_usmap.is_some() { s.waiting_files.max(1) } else { 0 },
+        left_on: false,
     }
+}
+
+/// Turned off while another install was in use, so its .pak is still in this one. One never switched here is not this app's to park.
+fn left_on(saved: Option<&Saved>, dir: &Path, id: &str) -> bool {
+    saved.is_some_and(|s| !s.on) && files_of(dir, id)[0].is_file()
+}
+
+/// Parks one that is off, unless it was switched on again while this waited.
+fn park_off(dir: &Path, id: &str) -> Result<(), String> {
+    let _gate = crate::xtra_mutation::edit()?;
+    let _moving = INSTALL.lock().unwrap_or_else(|e| e.into_inner());
+    if load().get(id).is_some_and(|s| s.on) { return Ok(()); }
+    park(dir, id)
 }
 
 fn dirs_of(state: &Arc<Mutex<AppState>>) -> Result<(PathBuf, PathBuf), String> {
@@ -315,7 +332,7 @@ fn views(state: &Arc<Mutex<AppState>>) -> Vec<BuiltinView> {
         Ok((dir, paks)) => (dir, game_build(&paks)),
         Err(_) => (PathBuf::new(), String::new()),
     };
-    IDS.iter().map(|id| view(id, &all.get(*id).cloned().unwrap_or_default(), &dir, &build)).collect()
+    IDS.iter().map(|id| BuiltinView { left_on: left_on(all.get(*id), &dir, id), ..view(id, &all.get(*id).cloned().unwrap_or_default(), &dir, &build) }).collect()
 }
 
 // ---- table edits (serde_json ports of the Python scripts) ----
@@ -554,7 +571,7 @@ pub(crate) fn mappings_behind() -> String {
     format!("Not active yet. The game updated and {} waits for the support files for it. It checks for them at every start", crate::xtra_edition::APP_NAME)
 }
 
-fn read_json(p: &Path) -> Result<Value, String> {
+pub(crate) fn read_json(p: &Path) -> Result<Value, String> {
     let t = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
     let v: Value = serde_json::from_str(t.trim_start_matches('\u{feff}')).map_err(|e| format!("{}: {e}", p.display()))?;
     // UAssetTool keeps an export it cannot decode as raw bytes: the USMAP is older than the installed game
@@ -564,7 +581,7 @@ fn read_json(p: &Path) -> Result<Value, String> {
     Ok(v)
 }
 
-fn write_json(p: &Path, v: &Value) -> Result<(), String> {
+pub(crate) fn write_json(p: &Path, v: &Value) -> Result<(), String> {
     std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
     let text = serde_json::to_string(v).map_err(|e| e.to_string())?;
     std::fs::write(p, format!("\u{feff}{text}")).map_err(|e| e.to_string())
@@ -614,6 +631,9 @@ async fn make(tool: &Path, id: &str, paks: &Path, work: &Path, out_base: &Path) 
     let (session, mappings) = tokio::join!(ensure_vfx_uat_session(&tool), usmap());
     session?;
     let usmap = mappings?;
+    if id == crate::xtra_stretch_hud::ID {
+        return crate::xtra_stretch_hud::make(&tool, &usmap, paks, work, out_base).await;
+    }
     // repakxtra: the game files it reads must be ones no patch newer than the USMAP rewrote
     usmap_ready(paks, &usmap, &[LOGO.to_string(), WARN.to_string()])?;
     let tables: &[&str] = &[LOGO];
@@ -692,6 +712,11 @@ async fn build(app: &tauri::AppHandle, id: &str, dir: &Path, paks: &Path) -> Res
     *IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.to_string());
     let _flight = Flight;
     let build_at_start = game_build(paks);
+    // made, failed, or turned off while it waited its turn
+    let now = view(id, &load().get(id).cloned().unwrap_or_default(), dir, &build_at_start);
+    if !now.on || now.current || now.gave_up {
+        return Ok(());
+    }
     let work = std::env::temp_dir().join("repak-x").join("xbuiltin").join(id);
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(work.join("out")).map_err(|e| e.to_string())?;
@@ -916,8 +941,7 @@ pub async fn xtra_builtins_set(app: tauri::AppHandle, id: String, on: Option<boo
     if !now_on {
         // after its own build in flight: it sees the saved Off and places nothing, then its files (if any) go
         wait_for_build(&id).await;
-        let parked = crate::xtra_mutation::edit().and_then(|_gate| { let _moving = INSTALL.lock().unwrap_or_else(|e| e.into_inner()); park(&dir, &id) });
-        if let Err(e) = parked {
+        if let Err(e) = park_off(&dir, &id) {
             // still in the game: say it is still on rather than off with its files in place
             update(|all| {
                 let s = all.entry(id.clone()).or_default();
@@ -942,7 +966,7 @@ pub async fn xtra_builtins_set(app: tauri::AppHandle, id: String, on: Option<boo
     Ok(views(&state))
 }
 
-/// Rebuilds every built-in that is on but missing or made from an older game build (after a game update). Run at start.
+/// At start and on an install switch: rebuilds built-ins that are on but missing or from an older game build, parks ones another install turned off.
 #[tauri::command]
 pub async fn xtra_builtins_refresh(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<BuiltinView>, String> {
     let (dir, paks) = dirs_of(&state)?;
@@ -951,7 +975,11 @@ pub async fn xtra_builtins_refresh(app: tauri::AppHandle, state: State<'_, Arc<M
     }
     usmap_arrived(&paks);
     for v in views(&state) {
-        if v.on && !v.current && !v.gave_up {
+        if v.left_on {
+            if let Err(e) = park_off(&dir, &v.id) {
+                log::warn!("[builtins] {}: could not turn it off in this install: {e}", v.id);
+            }
+        } else if v.on && !v.current && !v.gave_up {
             let _ = build(&app, &v.id, &dir, &paks).await; // the error is saved on the built-in and shown on its card
         }
     }
@@ -1188,7 +1216,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         files_of(&dir, SKIP_INTRO).iter().for_each(|f| std::fs::write(f, b"x").unwrap());
         let mut s = Saved { on: false, built_for: Some("b1".into()), built_recipe: recipe(SKIP_INTRO), ..Default::default() };
+        assert!(left_on(Some(&s), &dir, SKIP_INTRO), "off with its .pak in this install: turned off in another one");
+        assert!(!left_on(None, &dir, SKIP_INTRO) && !left_on(Some(&Saved { on: true, ..s.clone() }), &dir, SKIP_INTRO));
         park(&dir, SKIP_INTRO).unwrap();
+        assert!(!left_on(Some(&s), &dir, SKIP_INTRO));
         assert!(!files_of(&dir, SKIP_INTRO)[0].exists() && parked(&dir, SKIP_INTRO).exists(), "off: the game no longer loads it");
         assert!(!view(SKIP_INTRO, &s, &dir, "b1").active);
         assert!(view(SKIP_INTRO, &s, &dir, "b1").ready);

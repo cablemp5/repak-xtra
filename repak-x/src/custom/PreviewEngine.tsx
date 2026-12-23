@@ -15,7 +15,7 @@ export function BlenderLink({ selected }: { selected: boolean }) {
 }
 
 // A check can finish after the user closed Settings or picked a different renderer.
-export function useBlenderCheck(onDone?: () => void) {
+export function useBlenderCheck(onDone?: () => void, onPass?: () => void) {
   const [checking, setChecking] = useState(false)
   const [error, setError] = useState('')
   const request = useRef(0)
@@ -34,7 +34,7 @@ export function useBlenderCheck(onDone?: () => void) {
       }
       const result = await checkPc()
       if (mine !== request.current || before !== previewChoice()) return
-      if (result?.ok) { select(true); onDone?.() }
+      if (result?.ok) { select(true); onPass?.(); onDone?.() }
       else setError(result?.problems[0] || 'Blender did not finish its check.')
     } catch (e) {
       if (mine === request.current) setError(String(e))
@@ -73,10 +73,10 @@ export function RendererOptions({ blender, checking, ready, choose, onThree }: {
   blender: boolean; checking: boolean; ready: boolean; choose: () => void; onThree?: () => void
 }) {
   return (
-    <div className="segmented-control" role="group" aria-label="Preview renderer" style={{ maxWidth: '520px' }}>
+    <div className="segmented-control" role="group" aria-label="Preview renderer">
       <button type="button" className={`segment-btn${!blender ? ' active' : ''}`} aria-pressed={!blender}
         disabled={checking} onClick={() => { onThree?.(); select(false) }}>
-        <ThreeLogo /> Three.js
+        <ThreeLogo /> Three.js (recommended)
       </button>
       <button type="button" className={`segment-btn${blender ? ' active' : ''}`} aria-pressed={blender}
         disabled={checking} onClick={blender && ready ? undefined : choose}>
