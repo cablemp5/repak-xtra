@@ -17,7 +17,7 @@ const LOADOUTS = 'repakxtra.loadouts', GROUPS = 'repakxtra.groups', DELETED = 'r
 // caches, one-time markers, and unfinished work: out of date by the time a backup is restored. Any other key is saved, so a new setting is never left out
 const SKIP = new Set(['bisect', 'deletedLoadouts', 'defaults.v2', 'discordClaim', 'eta.v1', 'filters.shapes', 'fps', 'galacta.welcomeSeen', 'hotkeysPinned',
   'koPreviewVersion', 'koPreviews', 'loadouts.backupV1', 'loadouts.keptBoth', 'mediaCarriedOver', 'nexusScanned', 'onboarded2', 'previewNone', 'previewNoneByRenderer',
-  'previewQueue', 'previewRan', 'profile', 'releaseLook', 'scannedVersion', 'updateNotice.dismissed', 'vfx.times', 'vfx.times.v2', 'vfxNotice'].map(k => `repakxtra.${k}`))
+  'previewQueue', 'previewRan', 'profile', 'releaseLook', 'scannedVersion', 'updateNotice.dismissed', 'vfx.times', 'vfx.times.v2', 'vfxNotice', 'view'].map(k => `repakxtra.${k}`))
 /** The entries a backup holds. Pure. */
 export const forBackup = (all: Entries): Entries => Object.fromEntries(Object.entries(all).filter(([k]) => !SKIP.has(k) && !k.startsWith('repakxtra.hint.')))
 
@@ -38,7 +38,7 @@ const loadoutsIn = (json: string | undefined): Loadout[] => {
 /** The entries to write so what is gone comes back. Throws, changing nothing, when either list of loadouts is unreadable. Pure. */
 export function merge(now: Entries, backup: Entries, screenScale: string | null = null, at = Date.now()) {
   const saved = forBackup(backup), set: Entries = {}
-  let waiting = 0, settings = 0
+  let waiting = 0, settings = 0, groups = 0, links = 0
   const list = loadoutsIn(now[LOADOUTS]), had = new Set(list.map(l => l.id)), back: Loadout[] = []
   const deleted = new Set(parseDeleted(now[DELETED] ?? null).filter(r => r.expires > at).map(r => r.loadout.id))
   loadoutsIn(saved[LOADOUTS]).forEach((l, i) => {
@@ -52,20 +52,22 @@ export function merge(now: Entries, backup: Entries, screenScale: string | null 
   if (back.length) set[LOADOUTS] = JSON.stringify(list)
   // a collection comes back with a loadout of it: one gone on its own was renamed or removed by hand
   if (saved[GROUPS]) {
-    const groups: string[] = JSON.parse(now[GROUPS] || '[]'), known = new Set(groups.map(groupKey)), wanted = new Set(back.map(l => groupKey(l.label)))
+    const own: string[] = JSON.parse(now[GROUPS] || '[]'), known = new Set(own.map(groupKey)), wanted = new Set(back.map(l => groupKey(l.label)))
     const add = (JSON.parse(saved[GROUPS]) as string[]).filter(g => !known.has(groupKey(g)) && (now[GROUPS] === undefined || wanted.has(groupKey(g))))
-    if (add.length) set[GROUPS] = JSON.stringify([...groups, ...add])
+    if (add.length) set[GROUPS] = JSON.stringify([...own, ...add])
+    groups = add.length
   }
   const normal = (k: string) => k === SCALE_KEY ? screenScale : DEFAULTS[k] ?? defaultPref(k)
   for (const [k, v] of Object.entries(saved)) {
     const cur = now[k]
     if (k === LOADOUTS || k === GROUPS || cur === v || (cur === undefined && v === normal(k))) continue
     if (k === NEXUS) { // one entry for each mod: only the mods it lacks
-      const next = JSON.stringify({ ...JSON.parse(v), ...JSON.parse(cur || '{}') })
-      if (Object.keys(JSON.parse(next)).length > Object.keys(JSON.parse(cur || '{}')).length) set[k] = next
+      const mine = JSON.parse(cur || '{}'), next = { ...JSON.parse(v), ...mine }
+      links = Object.keys(next).length - Object.keys(mine).length
+      if (links) set[k] = JSON.stringify(next)
     } else if (cur === undefined || cur === normal(k)) { set[k] = v; settings++ }
   }
-  return { set, loadouts: back.length, waiting, settings }
+  return { set, loadouts: back.length, groups, links, waiting, settings }
 }
 
 /** Writes every entry, or none: a full store puts back what was there. */
@@ -108,10 +110,12 @@ async function restorePage(page: Entries) {
 
 /** App.tsx takes these settings into its own state, which it would otherwise save over them. */
 export const SETTINGS_BACK = 'repakxtra-settings-back'
+/** Only the settings that come back, over the ones in use at this moment. Pure. */
+const onto = (now: AppSettings, saved: AppSettings, changed: string[]): AppSettings => ({ ...now, ...Object.fromEntries(changed.map(k => [k, saved[k]])) })
 async function restoreSettings(settings: AppSettings, changed: string[]) {
   if (!changed.length) return
   const before = await invoke<AppSettings>('get_app_settings')
-  try { await invoke('save_app_settings', { settings }) } catch (e) {
+  try { await invoke('save_app_settings', { settings: onto(before, settings, changed) }) } catch (e) {
     await invoke('save_app_settings', { settings: before }).catch(() => undefined) // the running app keeps what its file still says
     throw e
   }
@@ -129,6 +133,8 @@ export async function restoreApp(id: string): Promise<{ back: string[]; notes: s
   try {
     const p = await restorePage(r.page)
     if (p.loadouts) out.back.push(count(p.loadouts, 'loadout'))
+    if (p.groups) out.back.push(count(p.groups, 'collection'))
+    if (p.links) out.back.push(`Nexus links on ${count(p.links, 'mod')}`)
     if (p.waiting) out.notes.push(`${count(p.waiting, 'loadout')} you deleted ${p.waiting === 1 ? 'is' : 'are'} still in Recently deleted.`)
     settings += p.settings
     if (p.settings) out.notes.push('Restart repakxtra to see every setting.')
@@ -143,12 +149,12 @@ if (import.meta.env.DEV) {
   const L = (id: string, more: Partial<Loadout> = {}): Loadout => ({ id, name: id, label: 'Other', on: ['|M'], scope: ['|M'], ...more })
   const J = JSON.stringify, ids = (e: Entries) => loadoutsIn(e[LOADOUTS]).map(l => l.id).join()
   const all = { [LOADOUTS]: J([L('a', { label: 'Gone', hotkey: 1 }), L('b'), L('c')]), [GROUPS]: '["Gone","Empty"]', 'repakxtra.sound': '0', 'repakxtra.uiScale2': '125', 'repakxtra.show.tools': '1',
-    [NEXUS]: '{"m":{"id":1},"n":{"id":2}}', 'repakxtra.scannedVersion': '7', 'repakxtra.hint.x': '1', 'repakxtra.bisect': '{}', 'repakxtra.aNewSetting': 'x' }
+    [NEXUS]: '{"m":{"id":1},"n":{"id":2}}', 'repakxtra.scannedVersion': '7', 'repakxtra.view': 'library', 'repakxtra.hint.x': '1', 'repakxtra.bisect': '{}', 'repakxtra.aNewSetting': 'x' }
   const saved = forBackup(all)
-  console.assert(!('repakxtra.scannedVersion' in saved) && !('repakxtra.hint.x' in saved) && !('repakxtra.bisect' in saved) && saved['repakxtra.aNewSetting'] === 'x', 'caches and markers stay out, an unknown setting goes in')
+  console.assert(!('repakxtra.scannedVersion' in saved) && !('repakxtra.hint.x' in saved) && !('repakxtra.bisect' in saved) && !('repakxtra.view' in saved) && saved['repakxtra.aNewSetting'] === 'x', 'caches, markers, and the last open screen stay out, an unknown setting goes in')
   { // everything lost
     const r = merge({}, saved)
-    console.assert(J(Object.entries(r.set).sort()) === J(Object.entries(saved).sort()) && r.loadouts === 3 && r.settings === 4, 'a round trip gives back every entry')
+    console.assert(J(Object.entries(r.set).sort()) === J(Object.entries(saved).sort()) && r.loadouts === 3 && r.settings === 4 && r.links === 2 && r.groups === 2, 'a round trip gives back every entry')
     console.assert(Object.keys(merge(r.set, saved).set).length === 0, 'a second restore changes nothing')
   }
   { // one loadout lost, another edited since, its hotkey and a setting taken by newer choices
@@ -172,6 +178,7 @@ if (import.meta.env.DEV) {
     try { merge(now, backup) } catch { threw = true }
     console.assert(threw, 'an unreadable list stops the restore')
   }
+  console.assert(J(onto({ a: 1, b: 'changed since' }, { a: 2, b: 'old' }, ['a'])) === '{"a":2,"b":"changed since"}', 'a setting changed during the restore stays')
   console.assert(Object.keys(merge(saved, {}).set).length === 0, 'a backup with no entries changes nothing')
   { // room for less than the restore needs
     const m = new Map([['a', '1'], ['b', '2']])
