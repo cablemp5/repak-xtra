@@ -165,7 +165,7 @@ import { stageOffFiles } from './custom/offFiles' // repakxtra: .pak.off files
 import CrashSuspects, { crashSummary, previousCrashes, withSuspects } from './custom/CrashSuspects' // repakxtra: crash suspects
 import { fitHeader } from './custom/fit' // repakxtra: header buttons fall back to icons when their names do not fit
 import { crashOfTest } from './custom/crashBisect' // repakxtra: a crash test shows its own crash note
-import { revealBuiltin, stretchBusy, stretchSettled, toggleBuiltin, useBuiltins, watchBuiltins } from './custom/BuiltinMods' // repakxtra: built-in mods
+import { revealBuiltin, stretchHudBusy, stretchHudSettled, toggleBuiltin, useBuiltins, watchBuiltins } from './custom/BuiltinMods' // repakxtra: built-in mods
 import { isBuiltin, useBuiltinRows } from './custom/builtinRows'
 
 type ModRecord = {
@@ -4216,7 +4216,7 @@ function App() {
         <ViewTabs />{/* repakxtra: Home | Library */}
         <div className="header-actions-right">
           <ScanStatus />{/* repakxtra: the mod checks' progress, also once their toast is gone */}
-          <StretchStatus launchWaiting={launchWaiting} gameRunning={gameRunning} alert={alert} />{/* repakxtra: the stretched resolution mods being made, or why one was not */}
+          <StretchStatus launchWaiting={launchWaiting} gameRunning={gameRunning} alert={alert} />{/* repakxtra: the stretched resolution HUD being made, or why it was not */}
           <button
             className="btn-settings"
             data-tour="launch-btn"
@@ -4244,9 +4244,9 @@ function App() {
             onClick={async () => {
               if (gameRunning || launchSuccess || launchWaiting) return
               try {
-                if (stretchBusy()) {
+                if (stretchHudBusy()) {
                   setLaunchWaiting(true)
-                  await stretchSettled()
+                  await stretchHudSettled()
                   setLaunchWaiting(false)
                 }
                 await invoke('launch_game', { stretch: supportsStretch() ? stretchChoice() : null })

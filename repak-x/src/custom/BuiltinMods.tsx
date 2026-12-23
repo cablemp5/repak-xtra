@@ -9,7 +9,7 @@ import { savedItem } from './storageCarryOver'
 import { setView } from './loadoutStore'
 import { ClapperboardIcon, type BuiltinIconComponent } from './PixelIcon'
 import { cue } from './sounds'
-import { stretchModsWanted } from './StretchSetting'
+import { stretchHudWanted } from './StretchSetting'
 
 export type Builtin = { id: string; on: boolean; current: boolean; active: boolean; builtAt?: number; summary?: string; error?: string; path: string; size: number
   ready?: boolean; gameChanged?: boolean; buildSeconds?: number | null
@@ -21,12 +21,9 @@ export type Builtin = { id: string; on: boolean; current: boolean; active: boole
 const ABOUT: Record<string, { name: string; what: string; icon: BuiltinIconComponent }> = {
   'skip-intro-movies': { name: 'Skip startup logos', what: 'The game opens faster, without the Marvel, NetEase, and Unreal Engine logo videos that play each time it starts', icon: ClapperboardIcon },
   'stretched-hud': { name: 'Stretched resolution HUD', what: 'Fits the HUD and menus to stretched resolution', icon: ClapperboardIcon },
-  'stretched-view': { name: 'Stretched resolution view', what: 'Makes people wider in stretched resolution', icon: ClapperboardIcon },
 }
-/** Their choices sit under Stretched resolution in Settings, so neither Home nor the Library lists them. */
+/** Its switch sits under Stretched resolution in Settings, so neither Home nor the Library lists it. */
 export const STRETCH_HUD = 'stretched-hud'
-export const STRETCH_VIEW = 'stretched-view'
-const STRETCH = [STRETCH_HUD, STRETCH_VIEW]
 const FOLD_KEY = 'repakxtra.builtins.folded'
 const BLOCKED = 'Close Marvel Rivals to change built-in mods'
 
@@ -36,7 +33,7 @@ let busy = new Set<string>()
 let building = new Set<string>() // the busy ones that really build: the rest only move files
 const wanted = new Map<string, boolean>()
 const listeners = new Set<() => void>()
-const shown = () => ({ list: list.filter(b => !STRETCH.includes(b.id)), stretch: list.filter(b => STRETCH.includes(b.id)) })
+const shown = () => ({ list: list.filter(b => b.id !== STRETCH_HUD), hud: list.find(b => b.id === STRETCH_HUD) })
 let snap = { ...shown(), busy, building }
 const emit = () => { snap = { ...shown(), busy, building }; listeners.forEach(l => l()) }
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
@@ -44,12 +41,12 @@ const useStore = () => useSyncExternalStore(subscribe, () => snap)
 /** The built-ins and which are building, for the Library's rows. */
 export const useBuiltins = useStore
 export const loadBuiltins = () => load()
-export const stretchHudOn = () => snap.stretch.some(b => b.id === STRETCH_HUD && b.on)
-export const stretchBusy = () => STRETCH.some(id => snap.busy.has(id))
-/** Resolves once neither stretched resolution mod is building or moving files: Rivals reads its mods only as it starts. */
-export const stretchSettled = () => new Promise<void>(done => {
-  if (!stretchBusy()) { done(); return }
-  const off = subscribe(() => { if (!stretchBusy()) { off(); done() } })
+export const stretchHudOn = () => Boolean(snap.hud?.on)
+export const stretchHudBusy = () => snap.busy.has(STRETCH_HUD)
+/** Resolves once the stretched resolution HUD is not building or moving files: Rivals reads its mods only as it starts. */
+export const stretchHudSettled = () => new Promise<void>(done => {
+  if (!stretchHudBusy()) { done(); return }
+  const off = subscribe(() => { if (!stretchHudBusy()) { off(); done() } })
 })
 export const builtinAbout = (id: string) => ABOUT[id]
 /** Its icon where a mod row shows its hero (the Library's rows). */
@@ -72,17 +69,17 @@ export function revealBuiltin(id: string) {
 }
 const load = () => invoke<Builtin[]>('xtra_builtins_list').then(v => { list = v.filter(b => Boolean(ABOUT[b.id])); emit() }).catch(e => console.warn('[builtins]', e))
 
-/** Puts the stretched resolution mods in step with their settings when a switch could not (Rivals or Repak X held their files). */
-async function settleStretch() {
-  const due = () => busy.size ? [] : snap.stretch.filter(b => b.on !== stretchModsWanted()[b.id])
-  if (!due().length || await invoke<boolean>('check_game_running').catch(() => false)) return
-  await Promise.all(due().map(b => change(b.id, { on: !b.on })))
+/** Puts the stretched resolution HUD in step with its settings when a switch could not (Rivals or Repak X held its files). */
+async function settleHud() {
+  const due = () => snap.hud && !busy.size && snap.hud.on !== stretchHudWanted()
+  if (!due() || await invoke<boolean>('check_game_running').catch(() => false) || !due()) return
+  await change(STRETCH_HUD, { on: stretchHudWanted() })
 }
 
 /** rebuilds the on-but-stale ones after a game update, skipped while the game runs since its files are locked */
 export async function refreshBuiltins() {
   await load()
-  await settleStretch()
+  await settleHud()
   const stale = list.filter(b => b.on && !b.current && !b.gaveUp).map(b => b.id)
   if (!stale.length || busy.size || await invoke<boolean>('check_game_running').catch(() => false)) return
   busy = new Set(stale); building = new Set(stale); emit()
