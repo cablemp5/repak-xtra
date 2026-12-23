@@ -74,7 +74,7 @@ const setCovers = new Map<string, { covers: string[]; members: string[] | null }
 const previewMode = (): string => (Array.isArray(mock.__previewMock) ? mock.__previewMock.shift() : mock.__previewMock) ?? 'ok'
 
 // repakxtra: the built-in mods' saved state (xtra_builtins.rs BuiltinView)
-const builtins: any[] = ['skip-intro-movies', 'stretched-hud'].map(id => ({ id, on: false, current: false, active: false,
+const builtins: any[] = ['skip-intro-movies', 'stretched-hud', 'stretched-view'].map(id => ({ id, on: false, current: false, active: false,
   path: `C:/Mock/Paks/~mods/.repakxtra-builtin/repakxtra-${id}_9999999_P.pak`, size: 150000 }))
 
 if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {

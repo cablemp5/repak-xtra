@@ -88,6 +88,7 @@ import SetupButton from './custom/SetupPanel'
 import { openInstallSetup, type Install, type Launcher } from './custom/InstallPicker' // repakxtra
 import { REPAKXTRA_VERSION, latestRelease, versionTag } from './custom/version'
 import { stretchChoice, supportsStretch } from './custom/StretchSetting'
+import { useStretchToasts } from './custom/stretchToasts'
 import { installedReleaseNotes } from './custom/releaseNotes'
 import { APP_NAME } from './custom/edition'
 import FirstRun, { firstLaunch, waitForSetup } from './custom/FirstRun' // repakxtra: first-launch setup
@@ -164,7 +165,7 @@ import { stageOffFiles } from './custom/offFiles' // repakxtra: .pak.off files
 import CrashSuspects, { crashSummary, previousCrashes, withSuspects } from './custom/CrashSuspects' // repakxtra: crash suspects
 import { fitHeader } from './custom/fit' // repakxtra: header buttons fall back to icons when their names do not fit
 import { crashOfTest } from './custom/crashBisect' // repakxtra: a crash test shows its own crash note
-import { revealBuiltin, stretchHudBusy, stretchHudOn, stretchHudSettled, toggleBuiltin, useBuiltins, watchBuiltins } from './custom/BuiltinMods' // repakxtra: built-in mods
+import { revealBuiltin, stretchBusy, stretchSettled, toggleBuiltin, useBuiltins, watchBuiltins } from './custom/BuiltinMods' // repakxtra: built-in mods
 import { isBuiltin, useBuiltinRows } from './custom/builtinRows'
 
 type ModRecord = {
@@ -633,27 +634,7 @@ function App() {
 
   const alert = useAlert();
   useSoundBankToast(mods, gamePath, alert) // repakxtra: a sound mod came on whose bank another one uses
-  useEffect(() => {
-    if (!supportsStretch()) return
-    const off = listen<string>('stretch-unavailable', ({ payload }) => alert.warning('Stretched resolution didn’t start', stretchHudOn() ? `${payload} Menus stay narrower while the HUD is adjusted for stretch.` : payload, { duration: 0 }))
-    const declined = listen('stretch-declined', () => {
-      if (stretchHudOn()) alert.info('Menus stay narrower', 'The HUD is adjusted for stretch. Restart Rivals to stretch, or close it and turn stretched resolution off in Settings.')
-    })
-    const waiting = new Map<number, number>()
-    const slow = listen<[number, boolean]>('stretch-wait', ({ payload: [id, pending] }) => {
-      if (pending) {
-        const toast = alert.info('Waiting for Rivals', 'Your screen goes back to normal if the game doesn’t open.', {
-          duration: 90000, action: { label: 'Skip stretch', onClick: () => { void invoke('cancel_stretch', { id }) } },
-        })
-        waiting.set(id, toast)
-      } else {
-        const toast = waiting.get(id)
-        if (toast !== undefined) alert.dismissAlert(toast)
-        waiting.delete(id)
-      }
-    })
-    return () => { for (const subscription of [off, declined, slow]) void subscription.then(stop => stop()) }
-  }, [alert])
+  useStretchToasts(alert)
   useScanProgress() // repakxtra: the background mod checks' progress line
   useGameUpdateWatch(alert, isModsLoading, mods.length, () => { showAll(); setModState('broken') }) // repakxtra: game update notice
   useUsmapWatch() // repakxtra: checks and built-ins again once this game build's USMAP is out
@@ -4235,7 +4216,7 @@ function App() {
         <ViewTabs />{/* repakxtra: Home | Library */}
         <div className="header-actions-right">
           <ScanStatus />{/* repakxtra: the mod checks' progress, also once their toast is gone */}
-          <StretchStatus launchWaiting={launchWaiting} gameRunning={gameRunning} alert={alert} />{/* repakxtra: the stretched resolution HUD being made, or why it was not */}
+          <StretchStatus launchWaiting={launchWaiting} gameRunning={gameRunning} alert={alert} />{/* repakxtra: the stretched resolution mods being made, or why one was not */}
           <button
             className="btn-settings"
             data-tour="launch-btn"
@@ -4263,9 +4244,9 @@ function App() {
             onClick={async () => {
               if (gameRunning || launchSuccess || launchWaiting) return
               try {
-                if (stretchHudBusy()) {
+                if (stretchBusy()) {
                   setLaunchWaiting(true)
-                  await stretchHudSettled()
+                  await stretchSettled()
                   setLaunchWaiting(false)
                 }
                 await invoke('launch_game', { stretch: supportsStretch() ? stretchChoice() : null })

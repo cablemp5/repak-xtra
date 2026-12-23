@@ -21,7 +21,7 @@ const LOGO_FLAGS: [&str; 4] = ["bUsedInCn", "bUsedInHkMoTw", "bUsedInJpKr", "bUs
 /// the warning moves on once its 4.75 s progress bar fills; the skip hides its root and shortens the bar to a tick
 const WARN: &str = "Marvel/Content/Marvel/UI/Blueprints/Login/WBP_Login_Panel_Warn";
 pub const SKIP_INTRO: &str = "skip-intro-movies";
-const IDS: [&str; 2] = [SKIP_INTRO, crate::xtra_stretch_hud::ID];
+const IDS: [&str; 3] = [SKIP_INTRO, crate::xtra_stretch_hud::ID, crate::xtra_stretch_view::ID];
 
 /// One build at a time: they share the work folder root and UAssetTool.
 static BUILDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -616,6 +616,9 @@ async fn make(tool: &Path, id: &str, paks: &Path, work: &Path, out_base: &Path) 
     let usmap = mappings?;
     if id == crate::xtra_stretch_hud::ID {
         return crate::xtra_stretch_hud::make(&tool, &usmap, paks, work, out_base).await;
+    }
+    if id == crate::xtra_stretch_view::ID {
+        return crate::xtra_stretch_view::make(&tool, &usmap, paks, work, out_base).await;
     }
     // repakxtra: the game files it reads must be ones no patch newer than the USMAP rewrote
     usmap_ready(paks, &usmap, &[LOGO.to_string(), WARN.to_string()])?;

@@ -29,9 +29,12 @@ const WINDOWS_SCALES: QUERY_DISPLAY_CONFIG_FLAGS = QDC_ONLY_ACTIVE_PATHS | QDC_V
 const TIMEOUT: Duration = Duration::from_secs(15);
 const GAME_START: Duration = Duration::from_secs(120);
 const GAME_LOAD: Duration = Duration::from_secs(120);
-/// What the helper says when the screen is stretched, and when the game's process appears. Anything else it says goes to the log.
+/// What the helper says as it goes, in this order. Anything else it says goes to the log.
+const CHANGED: &str = "changed";
 const READY: &str = "ready";
 const OPENED: &str = "opened";
+const FILLED: &str = "filled";
+const BACK: &str = "back";
 
 // The source is the desktop surface. Leave the target signal and its exact timings alone.
 #[derive(Clone)]
@@ -256,6 +259,20 @@ impl Config {
     fn apply(&self, target: &DISPLAYCONFIG_PATH_TARGET_INFO, size: Size) -> bool {
         Self::query(WINDOWS_SCALES).and_then(|live| self.drawn_by_windows(live, target, size))
             .is_some_and(|c| c.submit(SDC_APPLY | SDC_VIRTUAL_MODE_AWARE)) || self.submit(SDC_APPLY)
+    }
+
+    /// For a helper that was killed before it could: stretch is never saved, so Windows still holds the display settings from before it.
+    fn put_back(&self) -> bool {
+        let sent = unsafe { SetDisplayConfig(0, null(), 0, null(), SDC_APPLY | SDC_USE_DATABASE_CURRENT) } == 0;
+        sent && Config::read().is_some_and(|now| self.same_sizes(&now))
+    }
+
+    /// Every display connected in both shows the desktop at the same size.
+    fn same_sizes(&self, now: &Self) -> bool {
+        (0..self.paths.len()).all(|i| {
+            let t = self.paths[i].targetInfo;
+            now.paths.iter().position(|p| p.targetInfo.id == t.id && same_id(p.targetInfo.adapterId, t.adapterId)).is_none_or(|j| self.size(i) == now.size(j))
+        })
     }
 
     fn find(&self, device: &Device) -> Option<usize> {
@@ -669,7 +686,9 @@ struct Restore {
 
 impl Drop for Restore {
     fn drop(&mut self) {
-        if self.session.restore(self.verified) != Some(true) && !self.session.restore_saved(self.verified) {
+        if self.session.restore(self.verified) == Some(true) || self.session.restore_saved(self.verified) {
+            say(BACK);
+        } else {
             let message:Vec<_>="Windows could not confirm the original display mode. Check resolution, refresh rate, and HDR in Display settings.\0".encode_utf16().collect();
             unsafe {
                 MessageBoxW(
@@ -763,9 +782,6 @@ fn guard(request: Size) -> Option<i32> {
     if rx.try_recv().is_ok() {
         return Some(0);
     }
-    if !selected.apply(&target, request) {
-        return Some(UNSUPPORTED);
-    }
     let mut restore = Restore {
         session: Session {
             scaling: DISPLAYCONFIG_SCALING_STRETCHED,
@@ -779,6 +795,12 @@ fn guard(request: Size) -> Option<i32> {
         },
         verified: false,
     };
+    if !selected.apply(&target, request) {
+        // A refusal leaves the screen alone, and setting it again would only flicker.
+        if restore.session.matches(original, target.scaling, true, &restore.session.before) == Some(true) { std::mem::forget(restore); }
+        return Some(UNSUPPORTED);
+    }
+    say(CHANGED);
     let live = Config::read()?;
     let scaling = live.paths[restore.session.index(&live)?].targetInfo.scaling;
     restore.session.scaling = scaling;
@@ -808,6 +830,7 @@ fn guard(request: Size) -> Option<i32> {
         if play.filled && !filled {
             say(&format!("the game filled the stretched screen {} s after Launch", start.elapsed().as_secs()));
             if !game_borderless() { return Some(FULLSCREEN); }
+            say(FILLED);
         }
         if ended.is_some() {
             if let Some(window) = window { say(&format!("the game window ended at {:?}", window.size)); }
@@ -859,29 +882,45 @@ pub fn before_launch(app: tauri::AppHandle, (id, request): (u64, Size)) {
         note(&format!("{request:?} requested"));
         // Let the previous helper finish restoring before the new one snapshots the display.
         let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
-        let result = watch(id, request, ready, |waiting| { let _ = app.emit("stretch-wait", (id, waiting)); });
+        let mut seen = Seen::default();
+        let result = watch(id, request, &mut seen, |step| {
+            let _ = match step {
+                Step::Ready => { let _ = ready.send(()); app.emit("stretch-on", ()) }
+                Step::Filled => app.emit("stretch-filled", ()),
+                Step::Waiting(waiting) => app.emit("stretch-wait", (id, waiting)),
+            };
+        });
         note(&format!("ended with {}", outcome(result)));
-        BEFORE_STRETCH.lock().unwrap_or_else(|e| e.into_inner()).take();
-        let reason = match result {
-            Ok(0) => return,
-            Ok(DECLINED) => {
-                if LAUNCH.load(Ordering::Acquire) == id { let _ = app.emit("stretch-declined", ()); }
-                return;
+        let before = BEFORE_STRETCH.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if seen.changed && !seen.back {
+            seen.back = before.is_some_and(|before| before.put_back());
+            note(if seen.back { "the app put the screen back, because the helper couldn't" } else { "the screen could not be put back" });
+        }
+        let current = LAUNCH.load(Ordering::Acquire) == id;
+        match reason(result).filter(|_| current) {
+            Some(reason) => { let _ = app.emit("stretch-unavailable", (reason, seen.back)); }
+            None => {
+                if seen.back { let _ = app.emit("stretch-back", seen.filled); }
+                if current && result == Ok(DECLINED) { let _ = app.emit("stretch-declined", ()); }
             }
-            Ok(UNSUPPORTED) => "The monitor running Rivals doesn’t support this stretch. Turn on GPU scaling in your graphics software, try a different ratio, or use an unmirrored display.",
-            Ok(FULLSCREEN) => "Rivals didn’t switch to Borderless, and it can’t stretch without it. Set Display Mode to Borderless in the game, then launch again.",
-            Ok(BORDERLESS) => "Rivals didn’t fill the game monitor. Set the game to Borderless and launch again.",
-            Ok(SIGNAL_CHANGED) => "The display driver changed scaling, timing, or color settings. Turn on GPU scaling in your graphics software or try a different resolution.",
-            Ok(NO_GAME) => "Rivals didn’t start within two minutes, so your screen is back to normal. Launch again to use stretch.",
-            Ok(OTHER_MONITOR) => "Rivals opened on a monitor that wasn’t stretched. Choose your monitor in the game’s display settings, then launch again.",
-            Ok(BARS) => "Your graphics software is set to keep black bars. Set its scaling to Full-screen or Full panel, then launch again. In NVIDIA Control Panel, that’s under Adjust desktop size and position.",
-            _ => "Windows couldn’t verify the game display. Check your display settings before retrying.",
-        };
-        if LAUNCH.load(Ordering::Acquire) == id {
-            let _ = app.emit("stretch-unavailable", reason);
         }
     });
     let _ = stretched.recv_timeout(TIMEOUT * 2);
+}
+
+/// Why a stretch failed, at most 120 characters: a problem toast cuts longer text to its first sentence, which drops the fix.
+fn reason(result: Result<i32, ()>) -> Option<&'static str> {
+    Some(match result {
+        Ok(0 | DECLINED) => return None,
+        Ok(UNSUPPORTED) => "Your game monitor can’t show this shape. Turn on GPU scaling in your graphics software, or stop mirroring it.",
+        Ok(FULLSCREEN) => "Rivals stayed in fullscreen, which can’t stretch. Set Display Mode to Borderless in the game, then launch again.",
+        Ok(BORDERLESS) => "Rivals didn’t fill the game monitor. Set the game to Borderless and launch again.",
+        Ok(SIGNAL_CHANGED) => "Your graphics driver changed more than the shape. Turn on GPU scaling in your graphics software, then launch again.",
+        Ok(NO_GAME) => "Rivals didn’t start within two minutes. Launch again to use stretch.",
+        Ok(OTHER_MONITOR) => "Rivals opened on a monitor that wasn’t stretched. Pick your monitor in the game’s settings, then launch again.",
+        Ok(BARS) => "Your graphics software keeps black bars. Set its scaling to Full-screen or Full panel, then launch again.",
+        _ => "Windows couldn’t verify the game display. Check your display settings before retrying.",
+    })
 }
 
 /// A stretch that never showed leaves no other trace, so the log names how each one ended.
@@ -901,8 +940,22 @@ fn outcome(result: Result<i32, ()>) -> String {
     }
 }
 
-fn watch(id: u64, [w, h]: Size, ready: std::sync::mpsc::Sender<()>, slow_start: impl Fn(bool)) -> Result<i32, ()> {
-    use std::sync::mpsc::RecvTimeoutError::Disconnected;
+/// How far a stretch got, from what the helper said.
+#[derive(Default, Debug, Clone, Copy, PartialEq)]
+struct Seen {
+    changed: bool,
+    filled: bool,
+    back: bool,
+}
+
+#[derive(Debug, PartialEq)]
+enum Step {
+    Ready,
+    Filled,
+    Waiting(bool),
+}
+
+fn watch(id: u64, [w, h]: Size, seen: &mut Seen, tell: impl Fn(Step)) -> Result<i32, ()> {
     if LAUNCH.load(Ordering::Acquire) != id { return Err(()); }
     *BEFORE_STRETCH.lock().unwrap_or_else(|e| e.into_inner()) = Config::read();
     let mut child = crate::hidden_command(std::env::current_exe().map_err(|_| ())?)
@@ -918,25 +971,43 @@ fn watch(id: u64, [w, h]: Size, ready: std::sync::mpsc::Sender<()>, slow_start: 
     let out = child.stdout.take().ok_or(())?;
     let (tx, lines) = std::sync::mpsc::channel();
     thread::spawn(move || std::io::BufReader::new(out).lines().map_while(Result::ok).try_for_each(|line| tx.send(line)));
+    follow(id, &lines, seen, &tell);
+    // The helper puts the screen back when this closes, and says so before it ends.
+    drop(pipe);
+    let code = child.wait().map_err(|_| ())?.code().ok_or(());
+    lines.iter().for_each(|line| hear(&line, seen, &tell));
+    code
+}
+
+/// Takes in one line from the helper.
+fn hear(line: &str, seen: &mut Seen, tell: &impl Fn(Step)) {
+    match line {
+        CHANGED => seen.changed = true,
+        READY => tell(Step::Ready),
+        FILLED => { seen.filled = true; tell(Step::Filled); }
+        BACK => seen.back = true,
+        OPENED => {}
+        line => note(line),
+    }
+}
+
+/// Listens until the helper ends or the launch is called off.
+fn follow(id: u64, lines: &std::sync::mpsc::Receiver<String>, seen: &mut Seen, tell: &impl Fn(Step)) {
+    use std::sync::mpsc::RecvTimeoutError::Disconnected;
     let (start, mut opened, mut told) = (Instant::now(), false, false);
     while LAUNCH.load(Ordering::Acquire) == id {
         match lines.recv_timeout(Duration::from_millis(250)) {
-            Ok(line) if line == READY => { let _ = ready.send(()); }
-            Ok(line) if line == OPENED => opened = true,
-            Ok(line) => note(&line),
+            Ok(line) => { opened |= line == OPENED; hear(&line, seen, tell); }
             Err(Disconnected) => break,
             Err(_) => {}
         }
         let slow = !opened && start.elapsed() > Duration::from_secs(30);
         if slow != told {
             told = slow;
-            slow_start(slow);
+            tell(Step::Waiting(slow));
         }
     }
-    if told { slow_start(false); }
-    // The helper puts the screen back when this closes.
-    drop(pipe);
-    child.wait().map_err(|_| ())?.code().ok_or(())
+    if told { tell(Step::Waiting(false)); }
 }
 
 #[cfg(test)]
@@ -961,7 +1032,7 @@ mod tests {
         assert_ne!(prior, cancelled);
         assert_eq!(prepare(None), None);
         assert_ne!(LAUNCH.load(Ordering::Acquire), cancelled);
-        assert!(watch(prior, [16, 10], std::sync::mpsc::channel().0, |_| {}).is_err());
+        assert!(watch(prior, [16, 10], &mut Seen::default(), |_| {}).is_err());
         let id = LAUNCH.load(Ordering::Acquire);
         cancel_stretch(Some(prior));
         assert_eq!(LAUNCH.load(Ordering::Acquire), id, "an old Skip button leaves the new launch alone");
@@ -1278,6 +1349,45 @@ mod tests {
         assert!(presets(settings()).contains(&[1728, 1080]));
         saved.lock().unwrap().take();
         assert_eq!(settings(), [1728, 1080]);
+    }
+
+    #[test]
+    fn what_the_helper_says_reaches_the_player_in_order() {
+        let told = std::cell::RefCell::new(Vec::new());
+        let heard = |lines: &[&str]| {
+            let mut seen = Seen::default();
+            told.borrow_mut().clear();
+            lines.iter().for_each(|line| hear(line, &mut seen, &|step| told.borrow_mut().push(step)));
+            seen
+        };
+        assert_eq!(heard(&[CHANGED, "[1920, 1200] to [1600, 1200]", READY, OPENED, FILLED, BACK]), Seen { changed: true, filled: true, back: true });
+        assert_eq!(*told.borrow(), [Step::Ready, Step::Filled]);
+        // black bars, refused by the driver, or answered No: put back before the player is told it is stretched
+        assert_eq!(heard(&[CHANGED, BACK]), Seen { changed: true, filled: false, back: true });
+        assert!(told.borrow().is_empty());
+        assert_eq!(heard(&[CHANGED, READY]), Seen { changed: true, filled: false, back: false }, "killed: the app puts the screen back");
+        assert_eq!(heard(&[]), Seen::default(), "refused before anything changed");
+    }
+
+    #[test]
+    fn every_failure_says_why_and_an_asked_for_end_says_nothing() {
+        let failures = [UNSUPPORTED, BORDERLESS, SIGNAL_CHANGED, FULLSCREEN, BARS, NO_GAME, OTHER_MONITOR];
+        let told: std::collections::HashSet<_> = failures.iter().map(|&code| reason(Ok(code)).unwrap()).collect();
+        assert_eq!(told.len(), failures.len(), "each has its own reason");
+        for crash in [Ok(1), Ok(2), Ok(-1), Err(())] { assert!(reason(crash).is_some_and(|r| !told.contains(r)), "a crash is never silent"); }
+        for why in told.iter().copied().chain(reason(Err(()))) { assert!(why.chars().count() <= 120, "the toast would cut the fix off: {why}"); }
+        assert!(reason(Ok(0)).is_none() && reason(Ok(DECLINED)).is_none());
+        assert!(told.iter().all(|r| !r.contains([';', '\u{2014}']) && !r.contains("back to normal")), "the title says that, only when it is true");
+    }
+
+    #[test]
+    fn the_screen_counts_as_back_only_at_its_old_size() {
+        let before = displays();
+        assert!(before.same_sizes(&displays()));
+        assert!(!before.same_sizes(&displays().resized(0, [1728, 1080], DISPLAYCONFIG_SCALING_STRETCHED).unwrap()));
+        let mut unplugged = displays();
+        unplugged.paths.remove(0);
+        assert!(before.same_sizes(&unplugged), "a display that is gone has nothing to put back");
     }
 
     #[test]

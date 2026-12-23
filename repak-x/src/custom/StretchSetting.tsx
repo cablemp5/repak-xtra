@@ -1,15 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ChevronRight, TriangleAlert } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import type { useAlert } from '../components/AlertHandler'
 import CustomDropdown from '../components/CustomDropdown'
-import { STRETCH_HUD, loadBuiltins, toggleBuiltin, useBuiltins } from './BuiltinMods'
+import Checkbox from '../components/ui/Checkbox'
+import { STRETCH_HUD, STRETCH_VIEW, loadBuiltins, toggleBuiltin, useBuiltins } from './BuiltinMods'
 import { BUILD } from './version'
 
 // Display consent belongs to this copy, outside the shared settings store.
 export const stretchKey = (build = BUILD) => `repakxtra-displayStretch.v1.${build || 'stable'}`
 /** Set while the user keeps the black bars, so choosing 4:3 again keeps them. */
 export const barsKey = (build = BUILD) => `${stretchKey(build)}.keepBars`
+/** Set only once the user picks wider people. */
+export const widerKey = (build = BUILD) => `${stretchKey(build)}.widerPeople`
 type Size = [number, number]
 const auto: Size[] = [[16, 10], [4, 3]]
 
@@ -41,20 +44,30 @@ export function partialSupport(displays: Size[][], ratio: string | null) {
   return count > 0 && count < displays.length
 }
 
-const keepsBars = () => { try { return localStorage.getItem(barsKey()) === '1' } catch { return false } }
+const picked = (key: string) => { try { return localStorage.getItem(key) === '1' } catch { return false } }
 /** Only 4:3 has black bars, and only the HUD mod takes them off. */
 export const needsHud = (choice: Size | null, keepBars: boolean) => Boolean(choice && family(choice) === '4:3' && !keepBars)
-export const stretchHudWanted = () => needsHud(stretchChoice(), keepsBars())
+/** Which stretched resolution mods a choice needs. Wider people work at either shape. */
+export const modsFor = (choice: Size | null, keepBars: boolean, wider: boolean): Record<string, boolean> =>
+  ({ [STRETCH_HUD]: needsHud(choice, keepBars), [STRETCH_VIEW]: Boolean(choice) && wider })
+export const stretchModsWanted = () => modsFor(stretchChoice(), picked(barsKey()), picked(widerKey()))
 
 export const supportsStretch = () => /Windows/i.test(navigator.userAgent)
 
 const CLOSE_FIRST = 'Close Rivals to change this'
 const BARS = [{ value: 'keep', label: 'Keep them, normal HUD' }, { value: 'remove', label: 'Take them off, bigger HUD' }]
 
+/** A choice that unfolds under the shapes once it does something. */
+const Fold = ({ open, children }: { open: boolean; children: ReactNode }) =>
+  <div className="t-acc-panel sr-bars" data-open={open} ref={el => { el?.toggleAttribute('inert', !open) }}>
+    <div className="t-acc-panel-inner">{children}</div>
+  </div>
+
 export default function StretchSetting({ gameRunning, alert }: { gameRunning: boolean; alert: ReturnType<typeof useAlert> }) {
-  const { hud, busy, building } = useBuiltins()
+  const { stretch, busy, building } = useBuiltins()
   const [choice, setChoice] = useState(() => stretchChoice())
-  const [keepBars, setKeepBars] = useState(keepsBars)
+  const [keepBars, setKeepBars] = useState(() => picked(barsKey()))
+  const [wider, setWider] = useState(() => picked(widerKey()))
   const [displays, setDisplays] = useState<Size[][] | null>(null)
   const modes = displays && choices(displays)
   const [error, setError] = useState('')
@@ -67,14 +80,15 @@ export default function StretchSetting({ gameRunning, alert }: { gameRunning: bo
     return () => { live = false }
   }, [])
 
-  function saveBars(keep: boolean) {
+  const wanted = modsFor(choice, keepBars, wider)
+  function savePick(key: string, on: boolean, set: (on: boolean) => void, mod: string, modOn: boolean) {
     try {
-      if (keep) localStorage.setItem(barsKey(), '1')
-      else localStorage.removeItem(barsKey())
-      setKeepBars(keep)
+      if (on) localStorage.setItem(key, '1')
+      else localStorage.removeItem(key)
+      set(on)
       setError('')
-      void toggleBuiltin(STRETCH_HUD, !keep, alert)
-    } catch { setError('Couldn’t save your black bars choice.') }
+      void toggleBuiltin(mod, modOn, alert)
+    } catch { setError('Couldn’t save this choice.') }
   }
 
   function save(next: Size | null) {
@@ -83,9 +97,8 @@ export default function StretchSetting({ gameRunning, alert }: { gameRunning: bo
       else localStorage.removeItem(stretchKey())
       setChoice(next)
       setError('')
-      const hudNow = needsHud(next, keepBars)
-      // while Rivals is open only Off can be picked, and the next check takes the HUD out
-      if (hudNow !== needsHud(choice, keepBars) && !gameRunning) void toggleBuiltin(STRETCH_HUD, hudNow, alert)
+      // while Rivals is open only Off can be picked, and the next check takes the mods out
+      if (!gameRunning) for (const [id, on] of Object.entries(modsFor(next, keepBars, wider))) if (on !== wanted[id]) void toggleBuiltin(id, on, alert)
       void invoke('cancel_stretch').catch(() => setError('Couldn’t cancel the current stretch. Close the app to restore your display.'))
     } catch { setError('Couldn’t save this resolution.') }
   }
@@ -93,15 +106,17 @@ export default function StretchSetting({ gameRunning, alert }: { gameRunning: bo
   const active = choice ? family(choice) : 'Off'
   const partial = partialSupport(displays ?? [], active)
   const options = (modes ?? []).filter(size => family(size) === active)
-  const bars = active === '4:3'
-  const hudIdle = needsHud(choice, keepBars) && hud?.on && !building.has(STRETCH_HUD)
+  const idle = stretch.filter(b => wanted[b.id] && b.on && !building.has(b.id)).map(b => ({ ...b, name: b.id === STRETCH_HUD ? 'The bigger HUD' : 'The wider view' }))
+  const broken = idle.find(b => b.error)
+  const stale = idle.find(b => !b.current)
+  const locked = gameRunning ? CLOSE_FIRST : undefined
   const pinned = choice && !auto.some(size => size.join('x') === choice.join('x')) ? choice.join(' × ') : ''
   const missing = choice && modes && !options.some(size => size.join('x') === choice.join('x'))
   const note = error || (!modes ? ''
     : !modes.length ? 'No connected display supports stretch right now. Turn on GPU scaling in your graphics software, then reopen Settings.'
     : missing ? `This resolution is unavailable. ${options.length ? 'Choose another under Advanced' : 'Choose another shape'} or turn stretch off.`
-    : hudIdle && hud.error ? `The HUD isn’t ready. ${hud.error}`
-    : hudIdle && !hud.current ? 'The bigger HUD is waiting to rebuild for this game version. Close Rivals and it rebuilds by itself.'
+    : broken ? `${broken.name} isn’t ready. ${broken.error}`
+    : stale ? `${stale.name} is waiting to rebuild for this game version. Close Rivals and it rebuilds by itself.`
     : gameRunning ? `${CLOSE_FIRST}.${choice ? ' You can still turn it off.' : ''}`
     : choice && partial ? 'Only some of your monitors support this shape.' : '')
   return <div className="setting-section">
@@ -117,15 +132,20 @@ export default function StretchSetting({ gameRunning, alert }: { gameRunning: bo
         })}
       </div>
       {note && <p className="setting-warn" role="status"><TriangleAlert size={14} aria-hidden="true" /><span>{note}</span></p>}
-      <div className="t-acc-panel sr-bars" data-open={bars} ref={el => { el?.toggleAttribute('inert', !bars) }}>
-        <div className="t-acc-panel-inner">
-          <div className="sr-row" title={gameRunning ? CLOSE_FIRST : undefined}>
-            <span>Black bars</span>
-            <CustomDropdown ariaLabel="Black bars" options={BARS} value={keepBars ? 'keep' : 'remove'} disabled={gameRunning || busy.has(STRETCH_HUD)}
-              onChange={value => { if ((value === 'keep') !== keepBars) saveBars(value === 'keep') }} />
-          </div>
+      <Fold open={active === '4:3'}>
+        <div className="sr-row" title={locked}>
+          <span>Black bars</span>
+          <CustomDropdown ariaLabel="Black bars" options={BARS} value={keepBars ? 'keep' : 'remove'} disabled={gameRunning || busy.has(STRETCH_HUD)}
+            onChange={value => { if ((value === 'keep') !== keepBars) savePick(barsKey(), !keepBars, setKeepBars, STRETCH_HUD, keepBars) }} />
         </div>
-      </div>
+      </Fold>
+      <Fold open={Boolean(choice)}>
+        <div className="setting-item" title={locked}>
+          <Checkbox checked={wider} isDisabled={gameRunning || busy.has(STRETCH_VIEW)} onChange={on => savePick(widerKey(), on, setWider, STRETCH_VIEW, on)}>
+            <span>Make people wider, with less view at the sides{' '}<span className="exp-tag is-super"><TriangleAlert size={12} aria-hidden="true" />Super experimental</span></span>
+          </Checkbox>
+        </div>
+      </Fold>
       {choice && options.length > 0 && <div className={`ia sr-adv${open ? ' is-open' : ''}`}>
         <button type="button" className="ia-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
           <ChevronRight size={14} className="ia-caret" aria-hidden="true" />
@@ -134,7 +154,7 @@ export default function StretchSetting({ gameRunning, alert }: { gameRunning: bo
         </button>
         <div className="t-acc-panel" data-open={open} ref={el => { el?.toggleAttribute('inert', !open) }}>
           <div className="t-acc-panel-inner">
-            <div className="sr-row" title={gameRunning ? CLOSE_FIRST : undefined}>
+            <div className="sr-row" title={locked}>
               <span>Resolution</span>
               <CustomDropdown ariaLabel="Resolution" disabled={gameRunning}
                 options={options.map(size => ({ value: size.join('x'), label: auto.includes(size) ? 'Automatic' : size.join(' × ') }))}
