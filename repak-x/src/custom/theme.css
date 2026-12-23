@@ -2304,12 +2304,11 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .ia-caret { flex: none; transition: transform 150ms ease; }
 .ia.is-open .ia-caret { transform: rotate(90deg); }
 .ia-on { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
-.sr-bars { max-width: 520px; }
-.sr-bars[data-open="false"] { margin-top: -8px; }   /* closed: no gap where the row was */
 .sr-adv { max-width: 520px; padding: 0 !important; border: none !important; }
 .sr-adv .t-acc-panel-inner > :first-child { margin-top: 12px; }
-:is(.sr-bars, .sr-adv) .t-acc-panel-inner:has(.custom-dropdown-menu) { overflow: visible; position: relative; z-index: 1; }   /* the open list reaches past the fold */
-.sr-row { display: flex; align-items: center; gap: 12px; margin: 4px 0; font-size: var(--fs-body); }
+.sr-adv .t-acc-panel-inner:has(.custom-dropdown-menu, :focus-visible) { overflow: visible; position: relative; z-index: 1; }   /* the open list and the focus ring reach past the fold */
+.sr-row { display: flex; align-items: center; gap: 12px; margin: 8px 0; font-size: var(--fs-body); }
+.sr-adv .repakx-checkbox-label > span { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }   /* a wrapped mark lines up with the name */
 /* every native fold shows the app's line chevron, never the browser's filled triangle */
 summary { list-style: none; }
 summary::-webkit-details-marker { display: none; }
@@ -2575,7 +2574,7 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 [data-theme="light"] .setting-warn { color: #9a5b00; }
 .exp-tag { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-small); font-weight: 500; color: #f5a524; }   /* the warning amber of .setting-warn */
 [data-theme="light"] .exp-tag { color: #9a5b00; }
-.exp-tag.is-super { margin-left: 4px; white-space: nowrap; vertical-align: middle; color: #f2555a; }
+.exp-tag.is-super { color: #f2555a; }
 [data-theme="light"] .exp-tag.is-super { color: #c4282e; }
 .setting-section h3 .exp-tag { margin-left: 4px; letter-spacing: 0; vertical-align: middle; }
 .settings-content .xs-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

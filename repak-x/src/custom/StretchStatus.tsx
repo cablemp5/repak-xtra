@@ -24,7 +24,7 @@ export default function StretchStatus({ launchWaiting, gameRunning, alert }: { l
   if (!failed.length) return null
   const retries = failed.filter(b => retryable(b.error))
   return <>
-    <span className="stretch-status is-warn" role="status" tabIndex={0} title={`${failed.map(b => b.error?.replace(/\.$/, '')).filter((e, i, all) => all.indexOf(e) === i).join('. ')}. To play without it, ${failed.map(b => WITHOUT(b.id)).join(' and ')} under Stretched resolution in Settings`}>
+    <span className="stretch-status is-warn" role="status" tabIndex={0} title={`${failed.map(b => b.error?.replace(/\.$/, '')).filter((e, i, all) => all.indexOf(e) === i).join('. ')}. To play without it, ${failed.map(b => WITHOUT(b.id)).join(' and ')} under Advanced in Stretched resolution settings`}>
       <TriangleAlert size={14} aria-hidden="true" /><span>Stretch{FULL_NAME} setup failed</span></span>
     {retries.length > 0 && <button type="button" className="lo-text-btn stretch-retry" aria-label="Try again" disabled={gameRunning} title={gameRunning ? 'Close Marvel Rivals to try again' : 'Set it up again'}
       onClick={() => { for (const b of retries) void toggleBuiltin(b.id, true, alert) }}><RotateCcw size={13} aria-hidden="true" /> Try again</button>}

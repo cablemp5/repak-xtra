@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronRight, TriangleAlert } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import type { useAlert } from '../components/AlertHandler'
@@ -57,12 +57,6 @@ export const supportsStretch = () => /Windows/i.test(navigator.userAgent)
 const CLOSE_FIRST = 'Close Rivals to change this'
 const BARS = [{ value: 'keep', label: 'Keep them, normal HUD' }, { value: 'remove', label: 'Take them off, bigger HUD' }]
 
-/** A choice that unfolds under the shapes once it does something. */
-const Fold = ({ open, children }: { open: boolean; children: ReactNode }) =>
-  <div className="t-acc-panel sr-bars" data-open={open} ref={el => { el?.toggleAttribute('inert', !open) }}>
-    <div className="t-acc-panel-inner">{children}</div>
-  </div>
-
 export default function StretchSetting({ gameRunning, alert }: { gameRunning: boolean; alert: ReturnType<typeof useAlert> }) {
   const { stretch, busy, building } = useBuiltins()
   const [choice, setChoice] = useState(() => stretchChoice())
@@ -111,6 +105,7 @@ export default function StretchSetting({ gameRunning, alert }: { gameRunning: bo
   const stale = idle.find(b => !b.current)
   const locked = gameRunning ? CLOSE_FIRST : undefined
   const pinned = choice && !auto.some(size => size.join('x') === choice.join('x')) ? choice.join(' × ') : ''
+  const changed = [active === '4:3' && keepBars && 'Black bars kept', pinned, wider && 'Wider people'].filter(Boolean)
   const missing = choice && modes && !options.some(size => size.join('x') === choice.join('x'))
   const note = error || (!modes ? ''
     : !modes.length ? 'No connected display supports stretch right now. Turn on GPU scaling in your graphics software, then reopen Settings.'
@@ -132,34 +127,30 @@ export default function StretchSetting({ gameRunning, alert }: { gameRunning: bo
         })}
       </div>
       {note && <p className="setting-warn" role="status"><TriangleAlert size={14} aria-hidden="true" /><span>{note}</span></p>}
-      <Fold open={active === '4:3'}>
-        <div className="sr-row" title={locked}>
-          <span>Black bars</span>
-          <CustomDropdown ariaLabel="Black bars" options={BARS} value={keepBars ? 'keep' : 'remove'} disabled={gameRunning || busy.has(STRETCH_HUD)}
-            onChange={value => { if ((value === 'keep') !== keepBars) savePick(barsKey(), !keepBars, setKeepBars, STRETCH_HUD, keepBars) }} />
-        </div>
-      </Fold>
-      <Fold open={Boolean(choice)}>
-        <div className="setting-item" title={locked}>
-          <Checkbox checked={wider} isDisabled={gameRunning || busy.has(STRETCH_VIEW)} onChange={on => savePick(widerKey(), on, setWider, STRETCH_VIEW, on)}>
-            <span>Make people wider, with less view at the sides{' '}<span className="exp-tag is-super"><TriangleAlert size={12} aria-hidden="true" />Super experimental</span></span>
-          </Checkbox>
-        </div>
-      </Fold>
-      {choice && options.length > 0 && <div className={`ia sr-adv${open ? ' is-open' : ''}`}>
+      {choice && <div className={`ia sr-adv${open ? ' is-open' : ''}`}>
         <button type="button" className="ia-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
           <ChevronRight size={14} className="ia-caret" aria-hidden="true" />
           Advanced
-          {!open && pinned && <span className="ia-on">{pinned}</span>}
+          {!open && changed.length > 0 && <span className="ia-on">{changed.join(' · ')}</span>}
         </button>
         <div className="t-acc-panel" data-open={open} ref={el => { el?.toggleAttribute('inert', !open) }}>
           <div className="t-acc-panel-inner">
-            <div className="sr-row" title={locked}>
+            {active === '4:3' && <div className="sr-row" title={locked}>
+              <span>Black bars</span>
+              <CustomDropdown ariaLabel="Black bars" options={BARS} value={keepBars ? 'keep' : 'remove'} disabled={gameRunning || busy.has(STRETCH_HUD)}
+                onChange={value => { if ((value === 'keep') !== keepBars) savePick(barsKey(), !keepBars, setKeepBars, STRETCH_HUD, keepBars) }} />
+            </div>}
+            {options.length > 0 && <div className="sr-row" title={locked}>
               <span>Resolution</span>
               <CustomDropdown ariaLabel="Resolution" disabled={gameRunning}
                 options={options.map(size => ({ value: size.join('x'), label: auto.includes(size) ? 'Automatic' : size.join(' × ') }))}
                 value={choice.join('x')} placeholder="Choose a supported size"
                 onChange={value => save(options.find(size => size.join('x') === value) ?? null)} />
+            </div>}
+            <div className="setting-item" title={locked}>
+              <Checkbox checked={wider} isDisabled={gameRunning || busy.has(STRETCH_VIEW)} onChange={on => savePick(widerKey(), on, setWider, STRETCH_VIEW, on)}>
+                <span>Make people wider, with less view at the sides{' '}<span className="exp-tag is-super"><TriangleAlert size={12} aria-hidden="true" />Super experimental</span></span>
+              </Checkbox>
             </div>
           </div>
         </div>
