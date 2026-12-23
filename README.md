@@ -56,6 +56,10 @@ before you install, switch, or delete mods.
   ult voice sounds with your own files and installs them as one mod.
 - **[KO Editor](https://cablemp5.github.io/repak-xtra/how-to.html#ko-editor):** recolors a hero's KO prompt and installs
   it as a mod.
+- **[Stretched resolution](https://cablemp5.github.io/repak-xtra/how-to.html#stretched-resolution) (experimental):**
+  plays Rivals at 16:10 or 4:3, stretched to fill your screen, and puts your desktop back when you close the game.
+- **[Mod setup](https://cablemp5.github.io/repak-xtra/how-to.html#mod-setup):** says whether your mods will load and
+  which part to fix when they will not.
 - **Library:** filter by hero and type, search with typos or words in any order, and get deleted mods back for 7 days.
   **Backups** put your mods back after a Steam verify.
 
@@ -64,7 +68,7 @@ Press `F1` in the app for every keyboard shortcut.
 ## Help
 
 The [FAQ](https://cablemp5.github.io/repak-xtra/#faq) answers the common questions. For a bug, update first, then
-click **Copy setup report** in **Setup** and paste it on [Discord](https://discord.gg/C7geHdWBP5) with what happened.
+click **Copy troubleshooting report** in **Setup** and paste it on [Discord](https://discord.gg/C7geHdWBP5) with what happened.
 The report leaves out your folder paths and user name.
 
 ## Building from source
