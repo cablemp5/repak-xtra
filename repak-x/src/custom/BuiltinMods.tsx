@@ -54,7 +54,7 @@ export async function stretchHudSettled() {
 /** Started in the same step, so it counts as busy at once: a check still asking whether Rivals runs then finds nothing left to do. */
 function settleNow() {
   const { hud } = snap, on = stretchHudWanted()
-  if (hud && !stretchHudBusy() && (hud.on !== on || (on && !hud.current && !hud.error))) void change(STRETCH_HUD, { on })
+  if (hud && !stretchHudBusy() && (hud.on !== on || needsRebuild(hud))) void change(STRETCH_HUD, { on })
   return new Promise<void>(done => {
     if (!stretchHudBusy()) { done(); return }
     const off = subscribe(() => { if (!stretchHudBusy()) { off(); done() } })
@@ -88,11 +88,13 @@ export async function settleHud() {
   await change(STRETCH_HUD, { on: stretchHudWanted() })
 }
 
+/** On but stale, and not given up for this run (its card's Try again has that one). */
+const needsRebuild = (b: Builtin) => b.on && !b.current && !b.gaveUp
 /** rebuilds the on-but-stale ones after a game update, skipped while the game runs since its files are locked */
 export async function refreshBuiltins() {
   await load()
   await settleHud()
-  const stale = list.filter(b => b.on && !b.current && !b.gaveUp).map(b => b.id)
+  const stale = list.filter(needsRebuild).map(b => b.id)
   if (!stale.length || busy.size || await invoke<boolean>('check_game_running').catch(() => false)) return
   // with any switch made while the game was checked
   busy = new Set([...busy, ...stale]); building = new Set([...building, ...stale]); emit()
