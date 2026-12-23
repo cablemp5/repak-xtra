@@ -14,17 +14,17 @@ type Entries = Record<string, string>
 type AppSettings = Record<string, unknown>
 const LOADOUTS = 'repakxtra.loadouts', GROUPS = 'repakxtra.groups', DELETED = 'repakxtra.deletedLoadouts', NEXUS = 'repakxtra.nexusSources'
 
-// caches, one-time markers, and unfinished work: out of date by the time a backup is restored. Any other key is saved, so a new setting is never left out
+// caches, one-time markers, an old folder path, and unfinished work: out of date by the time a backup is restored. Any other key is saved, so a new setting is never left out
 const SKIP = new Set(['bisect', 'deletedLoadouts', 'defaults.v2', 'discordClaim', 'eta.v1', 'filters.shapes', 'fps', 'galacta.welcomeSeen', 'hotkeysPinned',
   'koPreviewVersion', 'koPreviews', 'loadouts.backupV1', 'loadouts.keptBoth', 'mediaCarriedOver', 'nexusScanned', 'onboarded2', 'previewNone', 'previewNoneByRenderer',
-  'previewQueue', 'previewRan', 'profile', 'releaseLook', 'scannedVersion', 'updateNotice.dismissed', 'vfx.times', 'vfx.times.v2', 'vfxNotice', 'view'].map(k => `repakxtra.${k}`))
+  'previewQueue', 'previewRan', 'profile', 'releaseLook', 'scannedVersion', 'setup.galactaFolder', 'updateNotice.dismissed', 'vfx.times', 'vfx.times.v2', 'vfxNotice', 'view'].map(k => `repakxtra.${k}`))
 /** The entries a backup holds. Pure. */
 export const forBackup = (all: Entries): Entries => Object.fromEntries(Object.entries(all).filter(([k]) => !SKIP.has(k) && !k.startsWith('repakxtra.hint.')))
 
 /** What a setting outside uiPrefs.tsx reads as while nothing is saved, spelled as its switch saves it. */
 const DEFAULTS: Entries = {
   [KEEP_ENCRYPTED]: '0', [KEEP_NAME]: '1', [ORIGINALS]: 'trash', [REPAIR_POLICY]: 'bestEffort', [SAFE_OFF]: '1', 'repakxtra.vfx.filter': JSON.stringify(DEFAULT_FILTER),
-  'repakxtra.install.advanced': '0', 'repakxtra.loadoutGroupBy': 'group', 'repakxtra.setup.autoCheck': '1', 'repakxtra.smartAdvanced': '0', 'repakxtra.smartRules': writeRules(NO_RULES),
+  'repakxtra.filters.closed': '["heroes","types"]', 'repakxtra.install.advanced': '0', 'repakxtra.loadoutGroupBy': 'group', 'repakxtra.setup.autoCheck': '1', 'repakxtra.smartAdvanced': '0', 'repakxtra.smartRules': writeRules(NO_RULES),
   'repakxtra.viewerSound': '0',
 }
 
@@ -58,6 +58,7 @@ export function merge(now: Entries, backup: Entries, screenScale: string | null 
     groups = add.length
   }
   const normal = (k: string) => k === SCALE_KEY ? screenScale : DEFAULTS[k] ?? defaultPref(k)
+  const unchosen = (k: string, v: string) => v === normal(k) || (k === 'repakxtra.show.blender-previews' && v === 'auto') // uiPrefs.tsx upgradePreviewRenderer saves auto
   for (const [k, v] of Object.entries(saved)) {
     const cur = now[k]
     if (k === LOADOUTS || k === GROUPS || cur === v || (cur === undefined && v === normal(k))) continue
@@ -65,7 +66,7 @@ export function merge(now: Entries, backup: Entries, screenScale: string | null 
       const mine = JSON.parse(cur || '{}'), next = { ...JSON.parse(v), ...mine }
       links = Object.keys(next).length - Object.keys(mine).length
       if (links) set[k] = JSON.stringify(next)
-    } else if (cur === undefined || cur === normal(k)) { set[k] = v; settings++ }
+    } else if (cur === undefined || unchosen(k, cur)) { set[k] = v; settings++ }
   }
   return { set, loadouts: back.length, groups, links, waiting, settings }
 }
@@ -108,6 +109,8 @@ async function restorePage(page: Entries) {
   return out
 }
 
+/** App.tsx lists the mods and tags again: their tags and Nexus links came back outside its own actions. */
+export const LIBRARY_BACK = 'repakxtra-library-back'
 /** App.tsx takes these settings into its own state, which it would otherwise save over them. */
 export const SETTINGS_BACK = 'repakxtra-settings-back'
 /** Only the settings that come back, over the ones in use at this moment. Pure. */
@@ -130,6 +133,8 @@ export async function restoreApp(id: string): Promise<{ back: string[]; notes: s
     .catch(e => { out.failed.push(`Its loadouts and settings were not put back. ${e}`); return null })
   if (!r) return out
   let settings = 0
+  // first: a setting changed while the page's part waits stays
+  try { await restoreSettings(r.settings, r.changed); settings += r.changed.length } catch (e) { out.failed.push(`Some settings were not put back. ${e}`) }
   try {
     const p = await restorePage(r.page)
     if (p.loadouts) out.back.push(count(p.loadouts, 'loadout'))
@@ -139,7 +144,7 @@ export async function restoreApp(id: string): Promise<{ back: string[]; notes: s
     settings += p.settings
     if (p.settings) out.notes.push('Restart repakxtra to see every setting.')
   } catch (e) { out.failed.push(`Its loadouts and some settings were not put back. ${e instanceof Error ? e.message : e}.`) }
-  try { await restoreSettings(r.settings, r.changed); settings += r.changed.length } catch (e) { out.failed.push(`Some settings were not put back. ${e}`) }
+  window.dispatchEvent(new Event(LIBRARY_BACK))
   if (settings) out.back.push(count(settings, 'setting'))
   if (r.tags) out.back.push(`tags on ${count(r.tags, 'mod')}`)
   return out
@@ -149,9 +154,9 @@ if (import.meta.env.DEV) {
   const L = (id: string, more: Partial<Loadout> = {}): Loadout => ({ id, name: id, label: 'Other', on: ['|M'], scope: ['|M'], ...more })
   const J = JSON.stringify, ids = (e: Entries) => loadoutsIn(e[LOADOUTS]).map(l => l.id).join()
   const all = { [LOADOUTS]: J([L('a', { label: 'Gone', hotkey: 1 }), L('b'), L('c')]), [GROUPS]: '["Gone","Empty"]', 'repakxtra.sound': '0', 'repakxtra.uiScale2': '125', 'repakxtra.show.tools': '1',
-    [NEXUS]: '{"m":{"id":1},"n":{"id":2}}', 'repakxtra.scannedVersion': '7', 'repakxtra.view': 'library', 'repakxtra.hint.x': '1', 'repakxtra.bisect': '{}', 'repakxtra.aNewSetting': 'x' }
+    [NEXUS]: '{"m":{"id":1},"n":{"id":2}}', 'repakxtra.scannedVersion': '7', 'repakxtra.view': 'library', 'repakxtra.setup.galactaFolder': 'C:/mods', 'repakxtra.hint.x': '1', 'repakxtra.bisect': '{}', 'repakxtra.aNewSetting': 'x' }
   const saved = forBackup(all)
-  console.assert(!('repakxtra.scannedVersion' in saved) && !('repakxtra.hint.x' in saved) && !('repakxtra.bisect' in saved) && !('repakxtra.view' in saved) && saved['repakxtra.aNewSetting'] === 'x', 'caches, markers, and the last open screen stay out, an unknown setting goes in')
+  console.assert(!('repakxtra.scannedVersion' in saved) && !('repakxtra.hint.x' in saved) && !('repakxtra.bisect' in saved) && !('repakxtra.view' in saved) && !('repakxtra.setup.galactaFolder' in saved) && saved['repakxtra.aNewSetting'] === 'x', 'caches, markers, the last open screen, and a folder path stay out, an unknown setting goes in')
   { // everything lost
     const r = merge({}, saved)
     console.assert(J(Object.entries(r.set).sort()) === J(Object.entries(saved).sort()) && r.loadouts === 3 && r.settings === 4 && r.links === 2 && r.groups === 2, 'a round trip gives back every entry')
@@ -179,6 +184,10 @@ if (import.meta.env.DEV) {
     console.assert(threw, 'an unreadable list stops the restore')
   }
   console.assert(J(onto({ a: 1, b: 'changed since' }, { a: 2, b: 'old' }, ['a'])) === '{"a":2,"b":"changed since"}', 'a setting changed during the restore stays')
+  { // a first start saves these two on its own
+    const first = { 'repakxtra.filters.closed': '["heroes","types"]', 'repakxtra.show.blender-previews': 'auto' }, chosen = { 'repakxtra.filters.closed': '["types"]', 'repakxtra.show.blender-previews': '1' }
+    console.assert(merge(first, chosen).settings === 2 && merge({ ...first, 'repakxtra.filters.closed': '[]' }, chosen).settings === 1, 'what a first start saves counts as a default')
+  }
   console.assert(Object.keys(merge(saved, {}).set).length === 0, 'a backup with no entries changes nothing')
   { // room for less than the restore needs
     const m = new Map([['a', '1'], ['b', '2']])
