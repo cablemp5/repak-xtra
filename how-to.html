@@ -55,8 +55,10 @@
         <li><a href="#smart-loadouts">Sort a folder full of mods</a></li>
         <li><a href="#mod-updater">Update mods after a game patch</a></li>
         <li><a href="#conflicts">Fix mods that clash</a></li>
+        <li><a href="#mod-setup">Check that your mods will load</a></li>
         <li><a href="#sound-editor">Make a sound mod</a></li>
         <li><a href="#ko-editor">Recolor a KO prompt</a></li>
+        <li><a href="#stretched-resolution">Play in stretched resolution</a></li>
       </ul>
     </header>
     <section id="setup" aria-labelledby="setup-title">
@@ -116,14 +118,14 @@
     </section>
     <section id="previews" aria-labelledby="previews-title">
       <h2 id="previews-title">Generate previews</h2>
-      <p>A preview is a picture of the skin on its hero, so you can see a loadout before you launch the game.</p>
+      <p>Preview every mod before you play. A preview is a picture of how your mods look on the hero.</p>
       <ol class="steps" role="list">
       <li class="row">
         <div class="row-text"><h3><span aria-hidden="true">1.</span> Open a loadout</h3><p>On Loadouts, click a card to open its page. With no preview yet, the page shows Generate previews.</p></div>
         <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/preview-generate.webp" srcset="screenshots/xtra/preview-generate.webp 1388w" sizes="694px" width="694" height="515" alt="A loadout page with the Generate previews button"></figure></div>
       </li>
       <li class="row">
-        <div class="row-text"><h3><span aria-hidden="true">2.</span> Generate the preview</h3><p>Click Generate previews. repakxtra loads the game files and draws the skin on its hero. It takes a few seconds.</p></div>
+        <div class="row-text"><h3><span aria-hidden="true">2.</span> Generate the preview</h3><p>Click Generate previews. repakxtra loads the game files and makes the preview. It takes a few seconds.</p></div>
         <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/preview-generating.webp" srcset="screenshots/xtra/preview-generating.webp 1388w" sizes="694px" width="694" height="515" alt="A loadout page saying Loading the game and exporting the model"></figure></div>
       </li>
       <li class="row">
@@ -197,6 +199,26 @@
       </li>
       </ol>
     </section>
+    <section id="mod-setup" aria-labelledby="mod-setup-title">
+      <h2 id="mod-setup-title">Check that your mods will load</h2>
+      <p>Mod setup shows the parts your mods need and says which one to fix.</p>
+      <ol class="steps" role="list">
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">1.</span> Open Mod setup</h3><p>Click Setup, the wrench at the top right. The line under the title says whether your mods will load.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/mod-setup.webp" srcset="screenshots/xtra/mod-setup.webp 1520w" sizes="760px" width="760" height="476" alt="Mod setup saying Your mods will load, with a switch each for Signature bypass and Project Galacta"></figure></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">2.</span> Fix the part it names</h3><p>Close Marvel Rivals. Click the blue button to install, update, or repair that part. If the part is off, turn on its switch.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/mod-setup-update.webp" srcset="screenshots/xtra/mod-setup-update.webp 1520w" sizes="760px" width="760" height="489" alt="Mod setup saying Project Galacta has an update, with the blue Update button in its row"></figure></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">3.</span> If your mods still do not load</h3><p>Click Copy troubleshooting report and paste it on <a href="https://discord.gg/C7geHdWBP5">Discord</a> with what happened. The report leaves out your folder paths and user name.</p></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">4.</span> Make a backup</h3><p>Open Advanced and click Make a backup before you verify the game in Steam, reinstall it, or move it. Restore puts back what went missing.</p></div>
+      </li>
+      </ol>
+    </section>
     <section id="sound-editor" aria-labelledby="sound-editor-title">
       <h2 id="sound-editor-title">Make a sound mod</h2>
       <p>Sound Editor replaces game sounds with your own files: hits, kills, killstreaks, the announcer, and every hero's ult voice lines.</p>
@@ -226,6 +248,25 @@
       </li>
       <li class="row">
         <div class="row-text"><h3><span aria-hidden="true">3.</span> Install it</h3><p>Type a name and click Install.</p></div>
+      </li>
+      </ol>
+    </section>
+    <section id="stretched-resolution" aria-labelledby="stretched-resolution-title">
+      <h2 id="stretched-resolution-title">Play in stretched resolution</h2>
+      <p>This feature is experimental, so it is off until you turn it on. It runs Marvel Rivals at 16:10 or 4:3 and stretches the picture to fill your screen.</p>
+      <ol class="steps" role="list">
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">1.</span> Pick a shape</h3><p>Close Marvel Rivals. Open Settings, then General, and click 16:10 or 4:3 under Stretched resolution.</p></div>
+        <div class="row-media"><figure class="shot"><img loading="lazy" class="shot-img" src="screenshots/xtra/stretched-resolution.webp" srcset="screenshots/xtra/stretched-resolution.webp 1468w" sizes="734px" width="734" height="315" alt="Stretched resolution in Settings, marked Experimental, with 4:3 picked and Black bars and Resolution under Advanced"></figure></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">2.</span> Keep or remove the black bars</h3><p>The game shows black bars at 4:3. repakxtra takes them off with a small mod that also makes the HUD bigger. To keep the bars and the normal HUD, open Advanced and change Black bars.</p></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">3.</span> Launch from repakxtra</h3><p>Click Launch. repakxtra switches the game to Borderless and stretches your desktop before the game starts. If it cannot, a note says why. Your desktop goes back to normal when you close the game.</p></div>
+      </li>
+      <li class="row">
+        <div class="row-text"><h3><span aria-hidden="true">4.</span> Turn it off</h3><p>Click Off in the same place. The next launch from repakxtra puts your earlier display mode back.</p></div>
       </li>
       </ol>
     </section>
