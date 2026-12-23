@@ -1,0 +1,2 @@
+- Added loadouts, mod tags, and settings to the backups in Mod setup, so Restore brings back the ones that go missing
+- Added a note that loadout pictures and videos are not in a backup, with how to make previews again
