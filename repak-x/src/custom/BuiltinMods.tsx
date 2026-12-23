@@ -48,7 +48,7 @@ export const stretchHudBusy = () => snap.busy.has(STRETCH_HUD)
 export async function stretchHudSettled() {
   const { hud } = snap, on = stretchHudWanted()
   // Started here, so it counts as busy at once: a check still asking whether Rivals runs then finds nothing left to do.
-  if (hud && !stretchHudBusy() && (hud.on !== on || (on && !hud.current && !hud.gaveUp && !hud.error))) void change(STRETCH_HUD, { on })
+  if (hud && !stretchHudBusy() && (hud.on !== on || (on && !hud.current && !hud.error))) void change(STRETCH_HUD, { on })
   await new Promise<void>(done => {
     if (!stretchHudBusy()) { done(); return }
     const off = subscribe(() => { if (!stretchHudBusy()) { off(); done() } })
