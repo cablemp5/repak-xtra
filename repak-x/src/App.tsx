@@ -4243,12 +4243,13 @@ function App() {
             }}
             onClick={async () => {
               if (gameRunning || launchSuccess || launchWaiting) return
-              const stretch = supportsStretch() ? stretchChoice() : null
+              const stretch = () => supportsStretch() ? stretchChoice() : null
               try {
                 // the HUD or the screen may still be on its way: a second click now would start both over
-                if (stretch || stretchHudBusy()) setLaunchWaiting(true)
-                await stretchHudSettled()
-                await invoke('launch_game', { stretch })
+                const settled = stretchHudSettled()
+                if (stretch() || stretchHudBusy()) setLaunchWaiting(true)
+                await settled
+                await invoke('launch_game', { stretch: stretch() }) // read again: the choice may change while this waits
                 poll.launched() // repakxtra
                 setStatus('Game launched')
                 setLaunchSuccess(true)

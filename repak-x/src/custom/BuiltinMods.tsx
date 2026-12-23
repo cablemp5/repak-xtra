@@ -46,11 +46,13 @@ export const stretchHudOn = () => Boolean(snap.hud?.on)
 export const stretchHudBusy = () => snap.busy.has(STRETCH_HUD)
 /** Resolves once the stretched resolution HUD matches its settings and is not building or moving files: Rivals reads its mods only as it starts. */
 export async function stretchHudSettled() {
+  const { hud } = snap, on = stretchHudWanted()
+  // Started here, so it counts as busy at once: a check still asking whether Rivals runs then finds nothing left to do.
+  if (hud && !stretchHudBusy() && (hud.on !== on || (on && !hud.current && !hud.gaveUp && !hud.error))) void change(STRETCH_HUD, { on })
   await new Promise<void>(done => {
     if (!stretchHudBusy()) { done(); return }
     const off = subscribe(() => { if (!stretchHudBusy()) { off(); done() } })
   })
-  await settleHud()
 }
 export const builtinAbout = (id: string) => ABOUT[id]
 /** Its icon where a mod row shows its hero (the Library's rows). */
@@ -86,7 +88,8 @@ export async function refreshBuiltins() {
   await settleHud()
   const stale = list.filter(b => b.on && !b.current && !b.gaveUp).map(b => b.id)
   if (!stale.length || busy.size || await invoke<boolean>('check_game_running').catch(() => false)) return
-  busy = new Set(stale); building = new Set(stale); emit()
+  // with any switch made while the game was checked
+  busy = new Set([...busy, ...stale]); building = new Set([...building, ...stale]); emit()
   try { list = (await invoke<Builtin[]>('xtra_builtins_refresh')).filter(b => Boolean(ABOUT[b.id])) } catch (e) { console.warn('[builtins] refresh', e) }
   // a switch made meanwhile is still going, and Launch waits on it
   busy = new Set([...busy].filter(id => changing.has(id))); building = new Set([...building].filter(id => changing.has(id))); emit()
