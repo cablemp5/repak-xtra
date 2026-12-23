@@ -70,13 +70,16 @@ pub fn read(snap: &Path) -> Result<Option<(Value, Saved)>, String> {
     Ok(Some((page, serde_json::from_slice(&bytes(SETTINGS)?).map_err(|e| damaged(e.to_string()))?)))
 }
 
+/// Restore never changes these: the launcher belongs to the install in use, and a safety setting at its default may be off on purpose.
+const STAY: [&str; 4] = ["launcherType", "bypassGameRunningLock", "allowModOverwrite", "galactaMode"];
+
 /// The settings with every one that is at its default now taken from the backup, and the names of those that change.
 fn refill(now: &crate::AppSettings, saved: &Map<String, Value>) -> Result<(crate::AppSettings, Vec<String>), String> {
     let (mut next, default) = (object(now)?, object(&crate::app_settings(&Default::default()))?);
     let mut changed = Vec::new();
     for (k, v) in &mut next {
         // a value of another kind is another version's setting
-        if let Some(old) = saved.get(k).filter(|old| default.get(k) == Some(v) && *old != v && std::mem::discriminant(*old) == std::mem::discriminant(v)) {
+        if let Some(old) = saved.get(k).filter(|old| !STAY.contains(&k.as_str()) && default.get(k) == Some(v) && *old != v && std::mem::discriminant(*old) == std::mem::discriminant(v)) {
             *v = old.clone();
             changed.push(k.clone());
         }
@@ -156,6 +159,13 @@ mod tests {
         assert_eq!(changed, ["hideSuffix", "windowOpacity"]);
         assert_eq!((next.accent_color.as_str(), next.window_opacity, next.hide_suffix, next.show_hero_bg), ("green", 80, false, false));
         assert!(refill(&next, &saved.settings).unwrap().1.is_empty(), "a second restore changes nothing");
+    }
+
+    #[test]
+    fn a_restore_leaves_the_launcher_and_the_safety_settings() {
+        let then = crate::AppState { launcher_type: "epic".into(), bypass_game_running_lock: true, allow_mod_overwrite: true, galacta_mode: true, hide_suffix: false, ..Default::default() };
+        let saved = object(&crate::app_settings(&then)).unwrap();
+        assert_eq!(refill(&crate::app_settings(&Default::default()), &saved).unwrap().1, ["hideSuffix"]);
     }
 
     #[test]
