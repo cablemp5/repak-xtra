@@ -280,8 +280,8 @@ body:not(.xt-page) .foot nav { align-items: center; }
   .got .wrap { grid-template-columns: minmax(0, 1fr); }
   .got li a { gap: 14px; padding: 16px; }
 }
-body:has(> .lost) { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
-.lost { flex: 1; display: grid; align-items: center; }
+body:has(> :is(.lost, .got)) { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
+.lost, .got { flex: 1; display: grid; align-items: center; }
 .lost { text-align: center; }
 .lost .aux-actions { justify-content: center; }
 .lost p { max-width: 52ch; margin-inline: auto; }
