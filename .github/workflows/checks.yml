@@ -92,6 +92,9 @@ jobs:
       RUSTUP_TOOLCHAIN: stable
       CARGO_INCREMENTAL: '0'        # incremental files only bloat the cache on a fresh runner
       CARGO_PROFILE_DEV_DEBUG: '0'  # no debug info: the app crate's test build is about a quarter faster
+      # Only the app's own crates: optimizing them took 193 s of every run against 43 s without, and the tests ran no
+      # slower. Dependencies keep the level Cargo.toml gives them, so main's cache still fits
+      CARGO_PROFILE_DEV_OPT_LEVEL: '0'
     steps:
       # The tests build without the frontend (no custom-protocol feature: nothing embeds dist/)
       - uses: actions/checkout@v4
