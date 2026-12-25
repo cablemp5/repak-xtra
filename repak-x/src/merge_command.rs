@@ -61,6 +61,17 @@ fn stage(path1: String, path2: String, window: &Window) -> Result<PathBuf, Strin
                     }
                 }
                 
+                // The pak of an IoStore mod holds next to nothing: its assets are in the .utoc and .ucas beside it
+                let utoc = p.with_extension("utoc");
+                if utoc.is_file() && p.with_extension("ucas").is_file() {
+                    let count = crate::xtra_extract::extract_iostore(
+                        &utoc.to_string_lossy(),
+                        &persisted_temp_path.to_string_lossy(),
+                        Some(crate::install_mod::AES_KEY_HEX),
+                    ).map_err(|e| format!("Failed to extract IoStore: {}", e))?;
+                    let _ = window.emit("install_log", format!("[Merge] Extracted {} files from IoStore.", count));
+                }
+
                 // Verify files exist after extraction
                 let extracted_count = walkdir::WalkDir::new(&persisted_temp_path).into_iter().count();
                 let _ = window.emit("install_log", format!("[Merge] Files in temp dir after extraction: {}", extracted_count));

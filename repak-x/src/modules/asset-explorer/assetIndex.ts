@@ -202,7 +202,17 @@ export function filterRows(index: AssetIndex, filters: Filters): AssetRow[] {
         }
         out.push(row)
     }
-    return out
+    if (!filters.conflictsOnly) return out
+    // `owners` counts hidden mods too, so a file whose other owner is filtered out is no conflict here
+    const clashing = visibleConflicts(out)
+    return out.filter(row => clashing.has(row.path))
+}
+
+/** The leaf of one asset in one mod, or null when a refresh dropped it. */
+export function findFile(index: AssetIndex, path: string, modPath: string): FileNode | null {
+    const modIndex = index.mods.findIndex(m => m.path === modPath)
+    const row = index.rows.find(r => r.modIndex === modIndex && r.path === path)
+    return row ? { type: 'file', id: `${path}#${modIndex}`, row, conflict: row.owners > 1 } : null
 }
 
 /**
@@ -464,4 +474,13 @@ export function idsAlongPath(root: FolderNode, targetId: string): string[] {
     }
     walk(root)
     return chain
+}
+
+if (import.meta.env.DEV) {
+    const mod = (path: string, enabled: boolean, files: string[]) => ({ path, enabled, files, kinds: [] }) as unknown as ExplorerMod
+    const all = [mod('a', true, ['x', 'y']), mod('b', false, ['x']), mod('c', true, ['y'])]
+    const only = (showDisabled: boolean) => filterRows(buildIndex(all), { ...EMPTY_FILTERS, conflictsOnly: true, showDisabled }).map(r => r.path).join()
+    console.assert(only(false) === 'y,y' && only(true) === 'x,y,x,y', 'conflicts only counts the mods on show', only(false), only(true))
+    const fewer = buildIndex(all.slice(1))
+    console.assert(findFile(fewer, 'y', 'c')?.id === 'y#1' && findFile(fewer, 'x', 'a') === null, 'a selection follows its mod through a refresh')
 }

@@ -364,7 +364,7 @@ const ModItem = memo(function ModItem({
             </div>
 
             {/* Tags + Mod Type Badge row */}
-            {((showModType && category) || tags.length > 0 || conflicting || showLoadout || showSize || builtinStatus || verdict || unreadable || modDetails?.is_encrypted /* repakxtra */) ? (
+            {/* always there and hidden while empty: some badges decide on their own whether they show */}
                 <div className="mod-tags-row">
                     {visibleTags.map(tag => (
                         <span key={tag} className="tag">
@@ -421,7 +421,6 @@ const ModItem = memo(function ModItem({
                         </span>
                     )}
                 </div>
-            ) : null}
 
             <div className="mod-actions-row">
                 <div className="actions-right">

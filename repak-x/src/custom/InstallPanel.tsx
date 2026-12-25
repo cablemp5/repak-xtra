@@ -26,6 +26,8 @@ type Folder = { id: string; name: string; is_root?: boolean }
 type ModInput = {
   path: string; mod_name?: string; mod_type?: string; is_dir?: boolean
   contains_uassets?: boolean; contains_raw_assets?: boolean; auto_to_repak?: boolean; auto_force_legacy?: boolean
+  /** the pak's folder inside its archive */
+  variant?: string | null
   [key: string]: unknown
 }
 type ModSetting = {
@@ -57,9 +59,10 @@ const ROOT = '__root'
 const NEW = '__new'
 const NONE = '__none'
 
-/** A row's identity: every pak of one archive carries the archive's path, so the path alone named them all. */
+/** A row's identity: every pak of one archive carries the archive's path, and two of them can share a name in different folders. */
 const rowOf = (mod: ModInput) => `${mod.path}
-${mod.mod_name ?? ''}`
+${mod.mod_name ?? ''}
+${mod.variant ?? ''}`
 
 /** A folder drop is never repaked (InstallModPanel's rule). */
 const repakLocked = (mod: ModInput) => Boolean(mod.is_dir)
@@ -398,7 +401,8 @@ export default function InstallPanel({ mods, installedMods, folders = [], curren
                 const portrait = resolveHeroImage(portraitHero, heroes, undefined, FALLBACK_HERO_ID) // no hero: the Library's own placeholder
                 const off = s.enabled === false
                 const isOpen = open.has(rowOf(mod)) && !off
-                const shown = s.customName || plainName(mod.mod_name)
+                const twin = mod.variant && mods.some((m, j) => j !== i && m.path === mod.path && m.mod_name === mod.mod_name)
+                const shown = s.customName || (twin ? `${mod.variant} / ${plainName(mod.mod_name)}` : plainName(mod.mod_name))
                 const noCooked = mod.contains_uassets === false || mod.contains_raw_assets === false
                 return (
                   <li key={rowOf(mod)} className={`ip-row${off ? ' is-off' : ''}${isOpen ? ' is-open' : ''}`}>

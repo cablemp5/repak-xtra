@@ -22,3 +22,20 @@
 - Added a check that names any file an antivirus removed before the installer says the app is ready
 - Removed the option to skip a locked file during setup, which could leave old and new files mixed
 - Changed the installer to go to its last page on its own when it finishes
+- Fixed settings, tags, and the mods folder going back to defaults when another program held the settings file as the app opened
+- Fixed the app removing its own files at the next start when it had undone a cut-off update but could not delete the leftover update folder
+- Fixed deleted tags staying on mods
+- Fixed a mod that could not be deleted again after the first try was blocked by a file in use
+- Fixed merging an installed mod with a folder leaving out the mod's own assets
+- Fixed archives with two mods of the same file name in different folders installing only one of them, and the install window now shows each one's folder
+- Fixed zip, RAR, and 7z archives of loose game files failing to install
+- Fixed extracting a mod reporting success when some of its files could not be extracted
+- Fixed ReCompress not saying when some mods could not be recompressed
+- Fixed Tools hiding the error when a switch there fails
+- Fixed the Asset Explorer crashing or showing another mod's details after a refresh
+- Fixed the Asset Explorer listing a file as a conflict when the other mod with it is hidden
+- Fixed the mod filter in the Asset Explorer opening to a blank list after scrolling it
+- Fixed the newest heroes not being recognized from file names
+- Fixed the Future Foundation costumes of Invisible Woman and The Thing having the ID of another costume
+- Fixed the Galacta tag, the Nexus tag, and the ban risk warning not showing on mods with no other tag
+- Fixed the Galacta Converter's note about files left in the original mod disappearing when the conversion finished

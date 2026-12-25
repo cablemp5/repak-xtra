@@ -1295,6 +1295,8 @@ struct InstallableModInfo {
     /// Whether the mod contains any non-Unreal assets (audio, config, video)
     /// Used by frontend to identify Hybrid IOStore drop scenarios
     contains_raw_assets: bool,
+    /// the pak's folder inside its archive, sent back with the row so two paks of one name stay apart
+    variant: Option<String>,
 }
 
 #[tauri::command]
@@ -1636,6 +1638,7 @@ async fn parse_dropped_files(
                                     auto_to_repak: !is_ios,
                                     contains_uassets: pak_has_uassets,
                                     contains_raw_assets: pak_has_raw_assets,
+                                    variant: crate::install_mod::variant_of(Path::new(temp_path), pak_file_path),
                                 });
                             }
                             continue;
@@ -1805,6 +1808,7 @@ async fn parse_dropped_files(
                                     auto_to_repak: !is_iostore,
                                     contains_uassets: has_uassets,
                                     contains_raw_assets: has_raw_assets,
+                                    variant: None,
                                 });
                                 continue;
                             }
@@ -1878,6 +1882,7 @@ async fn parse_dropped_files(
                                         auto_to_repak: false,
                                         contains_uassets: has_uassets,
                                         contains_raw_assets: has_raw_assets,
+                                        variant: None,
                                     });
                                     continue;
                                 }
@@ -2040,6 +2045,7 @@ async fn parse_dropped_files(
                             auto_to_repak: !is_iostore,
                             contains_uassets: has_uassets,
                             contains_raw_assets: has_raw_assets,
+                            variant: None,
                         });
                         continue; // Continue to next file instead of returning
                     }
@@ -2067,6 +2073,7 @@ async fn parse_dropped_files(
             auto_to_repak,
             contains_uassets,
             contains_raw_assets,
+            variant: None,
         });
     }
 
@@ -2096,6 +2103,17 @@ struct ModToInstall {
     /// Whether to generate a hybrid IOStore bundle (keeping raw assets)
     #[serde(default)]
     hybrid: bool,
+    /// InstallableModInfo's variant
+    #[serde(default)]
+    variant: Option<String>,
+}
+
+/// The card row of one mod of a dropped path: the only row, else the one with its name and its folder in the archive.
+fn row_of(rows: &[usize], mods: &[ModToInstall], name: &str, variant: Option<&str>) -> Option<usize> {
+    match rows {
+        [one] => Some(*one),
+        _ => rows.iter().copied().find(|&i| mods[i].mod_name == name && mods[i].variant.as_deref() == variant),
+    }
 }
 
 /// Helper function to copy an IoStore bundle (.utoc/.ucas and .pak or .bak_repak) and recompress if needed
@@ -3221,10 +3239,7 @@ async fn install_mods(
     // repakxtra: match within each source before applying names or reserving a destination.
     installable_mods.retain_mut(|item| {
         let Some(rows) = by_source.get(item.source.as_path()) else { return false };
-        item.request_index = match rows.as_slice() {
-            [one] => Some(*one),
-            _ => rows.iter().copied().find(|&i| mods[i].mod_name == item.mod_name),
-        };
+        item.request_index = row_of(rows, &mods, &item.mod_name, item.variant.as_deref());
         item.request_index.is_some_and(|i| mods[i].enabled)
     });
 
@@ -3652,7 +3667,11 @@ async fn delete_mod(
 
     // repakxtra: all of the mod goes to Recently deleted, or none of it (a file that cannot move puts the rest back)
     if doomed.contains(&actual_path) {
-        xtra_trash::save_tags(&trash, &actual_path, &state.lock().unwrap())?;
+        let saved = xtra_trash::save_tags(&trash, &actual_path, &state.lock().unwrap());
+        if let Err(e) = saved {
+            xtra_trash::abandon(&trash);
+            return Err(e);
+        }
     }
     if let Err((p, e)) = xtra_trash::discard_all(&trash, &doomed.iter().map(|p| p.as_path()).collect::<Vec<_>>()) {
         let error_msg = xtra_ops::io(&e).unwrap_or_else(|| format!("Failed to delete {}: {}", p.display(), e));
@@ -3847,6 +3866,9 @@ async fn update_mod(
 
     let paths = vec![new_source.clone()];
     let mut installable_mods = map_paths_to_mods(&paths);
+    // an update takes one of the paks that share a name: the rest would install over it, or beside it
+    let mut names = std::collections::HashSet::new();
+    installable_mods.retain(|m| names.insert(m.mod_name.clone()));
     if guard.is_some() && (installable_mods.len() != 1 || !old_path.starts_with(&mod_directory)) {
         return Err("The installed copy or its replacement changed. Check the Library and try again.".into());
     }
@@ -4781,7 +4803,7 @@ mod state_file_tests {
         save_state_in(d.path(), &s).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), serde_json::to_vec_pretty(&s).unwrap());
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1, "swapped in, nothing left beside it, and no .bad copy");
-        assert_eq!(serde_json::to_value(load_state_from(&path, d.path())).unwrap(), serde_json::to_value(&s).unwrap());
+        assert_eq!(serde_json::to_value(load_state_from(&path, d.path()).unwrap()).unwrap(), serde_json::to_value(&s).unwrap());
     }
 
     #[test]
@@ -4794,7 +4816,7 @@ mod state_file_tests {
             assert!(old.as_object_mut().unwrap().insert(key.into(), value).is_none(), "{key} is still saved");
         }
         std::fs::write(&path, serde_json::to_vec_pretty(&old).unwrap()).unwrap();
-        assert_eq!(serde_json::to_value(load_state_from(&path, d.path())).unwrap(), now);
+        assert_eq!(serde_json::to_value(load_state_from(&path, d.path()).unwrap()).unwrap(), now);
         assert!(!d.path().join("repakxtra-state.json.bad").exists());
     }
 
@@ -4805,16 +4827,55 @@ mod state_file_tests {
         let path = d.path().join("repakxtra-state.json");
         let default = serde_json::to_value(AppState::default()).unwrap();
         let is_default = |s: AppState| serde_json::to_value(s).unwrap() == default;
-        assert!(is_default(load_state_from(&path, own.path())), "none yet");
+        assert!(is_default(load_state_from(&path, own.path()).unwrap()), "none yet");
         assert_eq!(std::fs::read_dir(own.path()).unwrap().count(), 0);
         let whole = serde_json::to_vec_pretty(&large()).unwrap();
         let cut = &whole[..whole.len() / 2];
         for bad in [cut, b"", b"{}", &[&whole[..], b"x"].concat()[..], b"\xff\xfe{"] {
             std::fs::write(&path, bad).unwrap();
-            assert!(is_default(load_state_from(&path, own.path())));
+            assert!(is_default(load_state_from(&path, own.path()).unwrap()));
             assert_eq!(std::fs::read(own.path().join("repakxtra-state.json.bad")).unwrap(), bad, "kept, in the app's own folder");
         }
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod held_state_tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    #[test]
+    fn a_state_another_program_holds_is_waited_for_and_never_read_as_defaults() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("repakxtra-state.json");
+        let mine = AppState { custom_tag_catalog: vec!["mine".into()], ..Default::default() };
+        save_state_in(d.path(), &mine).unwrap();
+        let hold = || std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        let held = hold();
+        assert!(load_state_from(&path, d.path()).is_err());
+        drop(held);
+        let held = hold();
+        let freed = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(150)); drop(held) });
+        assert_eq!(load_state_from(&path, d.path()).unwrap().custom_tag_catalog, ["mine"]);
+        freed.join().unwrap();
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1, "no .bad copy");
+    }
+}
+
+#[cfg(test)]
+mod install_row_tests {
+    use super::*;
+
+    #[test]
+    fn two_paks_of_one_name_each_find_their_own_row() {
+        let row = |name: &str, variant: Option<&str>| serde_json::from_value::<ModToInstall>(serde_json::json!({
+            "path": "a.zip", "mod_name": name, "toRepak": false, "forceLegacy": false, "variant": variant,
+        })).unwrap();
+        let rows = [row("Skin", None), row("Skin", Some("Red")), row("Skin", Some("Blue"))];
+        let find = |variant| row_of(&[0, 1, 2], &rows, "Skin", variant);
+        assert_eq!([find(None), find(Some("Red")), find(Some("Blue")), find(Some("Green"))], [Some(0), Some(1), Some(2), None]);
+        assert_eq!(row_of(&[1], &rows, "Other", None), Some(1), "one row is the whole archive's");
     }
 }
 
@@ -5641,13 +5702,10 @@ async fn add_tag_to_catalog(
 async fn delete_tag_from_all_mods(
     tag: String,
     state: State<'_, Arc<Mutex<AppState>>>,
-) -> Result<(), String> {
+) -> Result<xtra_tags::DeletedTag, String> {
     let mut state = state.lock().unwrap();
 
-    state.custom_tag_catalog.retain(|t| t != &tag);
-
-    save_state(&state).map_err(|e| e.to_string())?;
-    Ok(())
+    xtra_tags::delete_everywhere(&mut state, &tag, save_state).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -8166,6 +8224,9 @@ fn save_state(state: &AppState) -> std::io::Result<()> {
     if cfg!(test) {
         return Ok(()); // repakxtra: tests never touch the real settings
     }
+    if SETTINGS_UNREAD.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(std::io::Error::other(UNREAD));
+    }
     let mods = state.game_path.clone();
     save_state_in(&app_dir(), state)?;
     crate::xtra_lock::mods(mods); // repakxtra: the folder the lock resolves a caller's path against
@@ -8196,24 +8257,44 @@ fn read_state(from: &mut impl std::io::Read) -> Result<AppState, Box<dyn std::er
     Ok(serde_json::from_slice(&bytes)?)
 }
 
+/// The settings file is there but could not be read: this run shows defaults, which must never be saved over it.
+static SETTINGS_UNREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const UNREAD: &str = "Your settings could not be read when the app opened, so nothing is saved until you restart it.";
+
 fn load_state() -> AppState {
     // repakxtra: its own state file. Until it is in the new folder (it was in use when the folder moved), the old one.
     // A new user's first start reads Repak X's state.json as its starting point
     let old = xtra_datadir::old_dir();
     let path = [app_dir().join("repakxtra-state.json"), old.join("repakxtra-state.json"), old.join("state.json")]
-        .into_iter().find(|p| p.exists()).unwrap_or_else(|| app_dir().join("repakxtra-state.json"));
-    load_state_from(&path, &app_dir())
+        .into_iter().find(|p| p.try_exists().unwrap_or(true)).unwrap_or_else(|| app_dir().join("repakxtra-state.json"));
+    load_state_from(&path, &app_dir()).unwrap_or_else(|e| {
+        error!("{} could not be opened ({}), nothing is saved until a restart", path.display(), e);
+        SETTINGS_UNREAD.store(true, std::sync::atomic::Ordering::Relaxed);
+        AppState::default()
+    })
 }
 
-fn load_state_from(path: &Path, dir: &Path) -> AppState {
-    let Ok(mut file) = File::open(path) else { return AppState::default() };
-    read_state(&mut file).unwrap_or_else(|e| {
+/// Defaults when there is no file or its text is damaged. An error when the file is there and stays closed to us.
+fn load_state_from(path: &Path, dir: &Path) -> std::io::Result<AppState> {
+    let mut waits = 0;
+    let bytes = loop {
+        match std::fs::read(path) {
+            Ok(bytes) => break bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(AppState::default()),
+            Err(e) if waits == 20 => return Err(e),
+            Err(_) => { // a virus scanner or a backup tool holds a file for moments at a time
+                waits += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    };
+    Ok(read_state(&mut &bytes[..]).unwrap_or_else(|e| {
         // Keep the unreadable file: the next save would otherwise overwrite it
         error!("{} is unreadable ({}), starting with defaults", path.display(), e);
         // repakxtra: beside its own state, never into Repak X's folder
         let _ = std::fs::copy(path, dir.join(format!("{}.bad", path.file_name().unwrap_or_default().to_string_lossy())));
         AppState::default()
-    })
+    }))
 }
 
 /// Opening block of the log drawer: the facts every support conversation opens
@@ -9660,6 +9741,7 @@ fn main() {
             if let Some(done) = &recovered { ui_log::warn("Update", done.clone()) } // repakxtra: said once the log can show it
             xtra_zip_move::start(app.handle().clone()); // repakxtra
             emit_session_banner(app);
+            if SETTINGS_UNREAD.load(std::sync::atomic::Ordering::Relaxed) { ui_log::error("Startup", UNREAD) }
             // Plugin initialization has established that this is the primary instance. Secondary opens must not sweep live work.
             let mods = app.state::<Arc<Mutex<AppState>>>().lock().unwrap().game_path.clone();
             if let Some(paks) = crate::xtra_broken::paks_dir(&mods).filter(|_| !crate::is_game_process_running()) { tauri::async_runtime::spawn(async move { crate::xtra_ko::ready_converter(&paks).await }); } // repakxtra: a KO preview's read at launch takes the readied library too
@@ -9912,6 +9994,7 @@ fn main() {
             get_all_tags,
             add_tag_to_catalog,
             delete_tag_from_all_mods,
+            xtra_tags::restore_deleted_tags,
             toggle_mod,
             find_project_galacta_in_paks,
             quick_organize_locked,

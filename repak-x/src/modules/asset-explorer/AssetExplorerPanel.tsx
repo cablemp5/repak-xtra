@@ -25,6 +25,7 @@ import {
     buildTree,
     defaultExpanded,
     filterRows,
+    findFile,
     visibleConflicts,
     type FileNode,
     type Filters,
@@ -79,7 +80,13 @@ export default function AssetExplorerPanel() {
     const [showDisabled, setShowDisabled] = useState(false)
     const [conflictsOnly, setConflictsOnly] = useState(false)
     const [expanded, setExpanded] = useState<Set<string>>(new Set())
-    const [selected, setSelected] = useState<FileNode | null>(null)
+    // kept by path: a refresh renumbers the mods, so a node held from the old index could name another mod, or none
+    const [selectedAt, setSelectedAt] = useState<{ path: string; modPath: string } | null>(null)
+    const selected = useMemo(() => (index && selectedAt ? findFile(index, selectedAt.path, selectedAt.modPath) : null), [index, selectedAt])
+    const handleSelectFile = useCallback((node: FileNode) => {
+        const mod = index?.mods[node.row.modIndex]
+        if (mod) setSelectedAt({ path: node.row.path, modPath: mod.path })
+    }, [index])
     const [exportOpen, setExportOpen] = useState(false)
     const [toast, setToast] = useState<string | null>(null)
     const [pendingFocusMods, setPendingFocusMods] = useState<string[] | null>(null)
@@ -178,7 +185,7 @@ export default function AssetExplorerPanel() {
         setConflictsOnly(false)
         if (matched.some(m => !m.enabled)) setShowDisabled(true)
         setModFilter(new Set(matched.map(m => m.path)))
-        setSelected(null)
+        setSelectedAt(null)
         // Mods missing from the index are called out, so a short result is not a mystery.
         const missing = pendingFocusMods.length - matched.length
         const note = missing > 0 ? ` (${missing} not indexed)` : ''
@@ -515,7 +522,7 @@ export default function AssetExplorerPanel() {
                         conflictPaths={conflictPaths}
                         onRevealMod={handleRevealMod}
                         selectedPath={selected?.id ?? null}
-                        onSelectFile={setSelected}
+                        onSelectFile={handleSelectFile}
                     />
                 </div>
 
@@ -532,7 +539,7 @@ export default function AssetExplorerPanel() {
                                 node={selected}
                                 index={index}
                                 conflicting={conflictPaths.has(selected.row.path)}
-                                onClose={() => setSelected(null)}
+                                onClose={() => setSelectedAt(null)}
                                 onRevealMod={handleRevealMod}
                             />
                         </motion.aside>
@@ -687,12 +694,12 @@ function ModFilter({ mods, selected, showDisabled, onToggle, onClear }: ModFilte
         })
     }, [mods, search, showDisabled])
 
-    // Narrowing the search shortens the list; without this the popover can end
-    // up scrolled past its own content.
+    // Narrowing the search shortens the list, and reopening mounts it at the top;
+    // without this the popover can end up scrolled past its own content.
     useEffect(() => {
         if (listRef.current) listRef.current.scrollTop = 0
         setListScroll(0)
-    }, [search])
+    }, [search, open])
 
     const listStart = Math.max(0, Math.floor(listScroll / MOD_ROW_HEIGHT) - MOD_OVERSCAN)
     const listEnd = Math.min(

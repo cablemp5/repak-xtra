@@ -24,7 +24,7 @@ static CHAR_ID_REGEX: LazyLock<Regex> =
 // This avoids false positives from random 7-digit numbers in filenames
 static FILENAME_CHAR_ID_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     // Matches patterns like _1044001, vo_1044001, where 1044 is a character ID in 10xx range
-    Regex::new(r"[_/](10[1-6]\d)(\d{3})").unwrap()
+    Regex::new(r"[_/](10\d\d)(\d{3})").unwrap()
 });
 
 /// Result of mod characteristics detection, includes mod type and detected heroes

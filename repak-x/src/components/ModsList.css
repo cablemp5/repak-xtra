@@ -297,6 +297,10 @@
     align-items: center;
 }
 
+.mod-tags-row:empty {
+    display: none;
+}
+
 .mod-tags-row::-webkit-scrollbar {
     display: none;
 }

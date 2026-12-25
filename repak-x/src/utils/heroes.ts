@@ -19,7 +19,7 @@ export function detectHeroes(files: string[]): string[] {
 
     // Regex patterns matching backend logic
     const pathRegex = /(?:Characters|Hero_ST|Hero)\/(\d{4})/;
-    const filenameRegex = /[_/](10[1-6]\d)(\d{3})/;
+    const filenameRegex = /[_/](10\d\d)(\d{3})/;
 
     files.forEach(file => {
         // WBP_Galacta has no numeric hero ID in its path/filename, so it's
@@ -69,7 +69,7 @@ export function detectHeroesWithData(files: string[], characterData: any[]): str
     const heroIds = new Set<string>();
 
     const pathRegex = /(?:Characters|Hero_ST|Hero)\/(\d{4})/;
-    const filenameRegex = /[_/](10[1-6]\d)(\d{3})/;
+    const filenameRegex = /[_/](10\d\d)(\d{3})/;
 
     files.forEach(file => {
         // WBP_Galacta has no numeric hero ID in its path/filename, so it's
@@ -103,4 +103,11 @@ export function detectHeroesWithData(files: string[], characterData: any[]): str
     });
 
     return Array.from(heroNames);
+}
+
+if (import.meta.env.DEV) {
+    for (const { id, name } of characterDataStatic.filter(c => c.id.startsWith('10'))) {
+        const file = [`Marvel/Shared/T_${id}001_D.uasset`];
+        console.assert(detectHeroes(file)[0] === name && detectHeroesWithData(file, characterDataStatic)[0] === name, 'hero not found from a file name', id);
+    }
 }

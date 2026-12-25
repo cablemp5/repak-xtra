@@ -99,6 +99,11 @@ pub fn owned_download(path: &Path) -> Result<PathBuf, String> {
 macro_rules! stop_left_tools {
     () => {
         r#"
+# The record goes before the backups: with it left and the backups gone, the next start would undo the update into nothing
+function Clear-Update {
+    Remove-Item -LiteralPath "$state.next", $state -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path -LiteralPath $state) -and -not (Test-Path -LiteralPath "$state.next")) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+}
 # Swaps a side file in whole. Something else can hold the file for a moment (an antivirus reading state.json): a few tries
 function Swap-In([string]$from, [string]$to) {
     for ($i = 0; ; $i++) {
@@ -271,7 +276,7 @@ if ($env:RX_TEST -ne '1') {
             try { Save-State 'restoring' } catch { }
             $bad = Restore
             # the backups stay when a file could not be put back: the next start (opened below) tries again
-            if (-not $bad) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue } else { try { Save-State 'retry' } catch { Remove-Item -LiteralPath $state -Force -ErrorAction SilentlyContinue } }
+            if (-not $bad) { Clear-Update } else { try { Save-State 'retry' } catch { Remove-Item -LiteralPath $state -Force -ErrorAction SilentlyContinue } }
             try { Start-Process -FilePath $exe } catch { }
             if ($bad) { Say "The new version did not start, and $bad files of the previous one could not be put back. $broken" }
             else { Say 'The new version did not start, so repakxtra went back to the previous one.' }
@@ -294,7 +299,7 @@ if (-not $only.Count) {
     }
 }
 
-Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+Clear-Update
 "#);
 
 /// runs the installer silently once the app closed. RX_TARGET is this copy's folder if installed (backed up first), else the installed copy's
@@ -486,7 +491,7 @@ if ($env:RX_TEST -ne '1') {
     }
 }
 if ($resume -or -not $keep) { Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue }
-Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+Clear-Update
 "#);
 
 fn powershell(script: &str) -> std::process::Command {
@@ -618,6 +623,14 @@ fn read_state(dir: &Path) -> Option<serde_json::Value> {
     })
 }
 
+/// the record goes before the backups: a folder left half deleted must never undo the finished recovery again
+fn clear_update(dir: &Path) {
+    for name in ["state.json.next", "state.json"] {
+        if std::fs::remove_file(dir.join(name)).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) { return }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 fn recover_in(dir: &Path, app: &Path, exe_name: &str, alive: impl Fn(u32, u64) -> bool) -> Recovery {
     recover_state(dir, app, exe_name, alive).unwrap_or(Recovery::Nothing)
 }
@@ -644,7 +657,7 @@ fn recover_state(dir: &Path, app: &Path, exe_name: &str, alive: impl Fn(u32, u64
     let exe_in = src.is_absolute() && files.iter().any(|f| f.as_os_str().eq_ignore_ascii_case(exe_name))
         && hash(&app.join(exe_name)).is_some_and(|h| Some(h) == hash(&src.join(exe_name)));
     if phase == "copied" || (phase == "copying" && exe_in) {
-        let _ = std::fs::remove_dir_all(dir);
+        clear_update(dir);
         return Some(Recovery::Done(format!("A cut-off update had copied every file: kept it ({} files)", files.len())));
     }
     let mut failed = 0;
@@ -674,7 +687,7 @@ fn recover_state(dir: &Path, app: &Path, exe_name: &str, alive: impl Fn(u32, u64
         if !done { failed += 1 }
     }
     let said = if failed == 0 {
-        let _ = std::fs::remove_dir_all(dir);
+        clear_update(dir);
         format!("A cut-off update was undone: {} files put back", files.len())
     } else {
         format!("A cut-off update was undone, but {failed} files could not be put back (tried again at the next start)")
@@ -1154,6 +1167,23 @@ mod tests {
         assert_eq!(fs::read(app.join("keep.txt")).unwrap(), b"untouched");
         assert!(!dir.exists(), "the update folder goes");
         let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_backup_that_cannot_be_deleted_never_undoes_the_recovery_again() {
+        use std::os::windows::fs::OpenOptionsExt;
+        for phase in ["copying", "copied"] {
+            let (r, dir, app) = killed(&format!("held-{phase}"), phase, &["a.dll"]);
+            let held = fs::OpenOptions::new().read(true).share_mode(1).open(dir.join("previous").join("repakxtra.exe")).unwrap();
+            assert!(matches!(recover_in(&dir, &app, "repakxtra.exe", |_, _| false), Recovery::Done(_)));
+            let kept = fs::read(app.join("a.dll")).unwrap();
+            assert_eq!(kept, if phase == "copied" { &b"new a"[..] } else { b"old a" });
+            assert_eq!(recover_in(&dir, &app, "repakxtra.exe", |_, _| false), Recovery::Nothing);
+            assert_eq!(fs::read(app.join("a.dll")).unwrap(), kept, "{phase}");
+            drop(held);
+            let _ = fs::remove_dir_all(r.parent().unwrap());
+        }
     }
 
     #[test]
