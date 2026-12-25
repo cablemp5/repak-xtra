@@ -934,11 +934,10 @@ mod tests {
     #[test]
     fn an_answered_question_still_rolls_back_a_copy_that_never_loads() {
         // the wait runs from the answer: a copy that hangs after it is undone then, not when it finally exits
-        let hangs = b"@echo answered> \"%RX_TEMP%\\asking-%REPAKXTRA_INSTALL_READY%\"\r\n@ping -n 40 127.0.0.1 >nul\r\n";
-        let begun = std::time::Instant::now();
+        let hangs = b"@echo answered> \"%RX_TEMP%\\asking-%REPAKXTRA_INSTALL_READY%\"\r\n@ping -n 120 127.0.0.1 >nul 2>&1\r\n@echo x> \"%RX_APP%\\..\\ended\"\r\n";
         let (code, app, target) = install("inst-answered-hang", hangs, crate::xtra_edition::NAME, 0, false);
         assert_eq!(code, Some(2));
-        assert!(begun.elapsed() < std::time::Duration::from_secs(35), "undone {:?} in, before the copy exits", begun.elapsed());
+        assert!(!app.with_file_name("ended").exists(), "undone before the copy exits");
         assert!(old_reopened(&app));
         let _ = fs::remove_dir_all(target.parent().unwrap().parent().unwrap().parent().unwrap());
     }
@@ -993,10 +992,10 @@ mod tests {
         let r = root("busy");
         let app = r.join("app");
         fs::create_dir_all(&app).unwrap();
-        // a running exe cannot be overwritten: ping stands in for the command line mid-extract (60 s, longer than the wait)
+        // a running exe cannot be overwritten: ping stands in for the command line mid-extract
         let cli = app.join("uassettool-cli.exe");
         fs::copy(r"C:\Windows\System32\PING.EXE", &cli).unwrap();
-        let mut busy = crate::hidden_command(&cli).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let mut busy = crate::hidden_command(&cli).args(["-n", "600", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
         let (ok, app) = apply(&r, &[("repakxtra.exe", b"new exe"), ("uassettool-cli.exe", b"new cli")]);
         let stopped = busy.try_wait().unwrap().is_some();
         let _ = busy.kill();
@@ -1117,7 +1116,7 @@ mod tests {
         // another program started from under the app's folder (a flat zip unpacked into Downloads): never stopped
         let stub = other.join("other-tool.exe");
         fs::copy(r"C:\Windows\System32\PING.EXE", &stub).unwrap();
-        let mut foreign = crate::hidden_command(&stub).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let mut foreign = crate::hidden_command(&stub).args(["-n", "600", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
         let (ok, _) = apply(&r, &[("repakxtra.exe", b"new exe")]);
         let survived = foreign.try_wait().unwrap().is_none();
         let _ = foreign.kill();
@@ -1288,7 +1287,7 @@ mod tests {
         fs::create_dir_all(&temp).unwrap();
         fs::write(app.join("repakxtra.exe"), b"old exe").unwrap();
         // many files, so the copy is still under way when it is killed
-        let names: Vec<String> = (0..2000).map(|i| format!("data/f{i:04}.json")).collect();
+        let names: Vec<String> = (0..200).map(|i| format!("data/f{i:04}.json")).collect();
         for n in names.iter().step_by(2) { fs::write(app.join(n), b"old").unwrap() }
         let mut files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"new"[..])).collect();
         files.push(("repakxtra.exe", b"new exe"));
@@ -1300,16 +1299,17 @@ mod tests {
         let state = temp.join("state.json");
         let copying = || fs::read_to_string(&state).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(t.trim_start_matches('\u{feff}')).ok())
             .is_some_and(|v| v["phase"] == "copying" && v["files"].as_array().is_some_and(|f| f.len() >= 20));
-        // unpacking 2000 files takes 25 s here and over 50 s on a busy machine: the bound only ends a stuck run
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
-        while !copying() && std::time::Instant::now() < deadline {
+        // the bound only ends a stuck run
+        let begun = std::time::Instant::now();
+        while !copying() && begun.elapsed() < std::time::Duration::from_secs(900) {
             assert!(script.try_wait().unwrap().is_none(), "update helper exited before copying");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let _ = script.kill();
         let _ = script.wait();
         // (a kill between the two steps of the swap leaves the whole record in state.json.next)
-        assert!(read_state(&temp).is_some_and(|v| v["phase"] == "copying"), "killed while copying");
+        let left = read_state(&temp).map(|v| (v["phase"].clone(), v["files"].as_array().map_or(0, Vec::len)));
+        assert!(left.as_ref().is_some_and(|l| l.0 == "copying"), "killed while copying: {left:?} after {:?}", begun.elapsed());
         assert_eq!(fs::read(app.join("repakxtra.exe")).unwrap(), b"old exe", "the exe goes last");
         let Recovery::Done(said) = recover_in(&temp, &app, "repakxtra.exe", |_, _| false) else { panic!("nothing done") };
         assert!(said.contains("undone"), "{said}");
@@ -1592,13 +1592,6 @@ mod tests {
         assert_eq!(fs::read(app.join("run.cmd")).unwrap(), says_edition());
         assert!(!app.parent().unwrap().join("update").exists());
         let _ = fs::remove_dir_all(app.parent().unwrap().parent().unwrap());
-    }
-
-    /// needs a real setup from build.ps1 -Installer, and sets every RX_ variable launch_installer sets
-    #[test]
-    #[ignore]
-    fn real_installer_run() {
-        println!("RUN_INSTALLER exit {:?}", powershell(RUN_INSTALLER).status().unwrap().code());
     }
 
     #[test]

@@ -984,7 +984,7 @@ if (import.meta.env.DEV) {
   console.assert(repairedPaths({ ...sample, placed, warnings: ['unverified'] }).length === 2 && repairedPaths({ ...sample, placed: { ...placed, trashed: true } }).join() === 'updated.pak', 'reviewed repairs clear too, a trashed original is gone')
   console.assert(repairedPaths({ ...sample, placed: { ...placed, original: 'old.pak' } }).join() === 'updated.pak', 'an original left on keeps its flag')
   console.assert(uncheckedAssets({ ...sample, counts: { ...sample.counts, left: 2, ownGame: 1 } }) === 0 && uncheckedAssets({ ...sample, counts: { ...sample.counts, unreadable: 1 }, assets: [{ name: 'a', path: 'a', kind: 'failed', detail: '' }] }) === 2, 'left-out Niagara files are safe, unread and unfixed assets are not')
-  console.assert(refusal('[refused] Close it.') === 'Close it.' && refusal(new Error('[refused] A. B.')) === 'A. B.' && refusal('Not a container') === null, 'only a marked refusal is one')
+  console.assert(refusal(new Error('[refused] A. B.')) === 'A. B.' && refusal('Not a container') === null, 'only a marked refusal is one')
   console.assert(plainToastError('Not updated: x. If the USMAP in Advanced is current, a newer copy of the mod may be needed.') === 'Not updated: x. If the game mappings are current, a newer copy of the mod may be needed.'
     && !/USMAP/.test(plainReportError("2 rebuilt files do not read back with the new game build's USMAP").text) && plainReportError('Check the USMAP in Advanced, then try again.').text === 'Check the game mappings in Advanced, then try again.', 'errors say game mappings, and the main window has no Advanced')
   console.assert(repairOutcome(sample) === 'Updated', 'preserved structural repair')

@@ -535,24 +535,6 @@ mod tests {
         assert_eq!(ask("r", "g", "m"), [true, false]);
     }
 
-    /// On a PC with the game and the mods (--ignored --nocapture): each named mod's meshes against the game's skeletons.
-    #[tokio::test]
-    #[ignore]
-    async fn real_mesh_mods() {
-        let paks = PathBuf::from(r"C:\Program Files (x86)\Steam\steamapps\common\MarvelRivals\MarvelGame\Marvel\Content\Paks");
-        let usmap = crate::vfx_updater::commands::saved_usmap_path().expect("a saved USMAP");
-        for name in ["GalacticClawDefaultSwap_9999999_P", "JackedVoidPantherV2Mesh_9999999_P"] {
-            let utoc = paks.join("~mods").join(format!("{name}.utoc"));
-            let files: Vec<String> = crate::utoc_utils::try_read_utoc(&utoc).unwrap().into_iter().map(|e| e.file_path).collect();
-            let meshes = meshes_in(&files);
-            let t = std::time::Instant::now();
-            let vanilla = crate::xtra_vfx::vanilla_dir(&paks.to_string_lossy(), &usmap).unwrap();
-            let own = files.iter().map(|f| crate::xtra_broken::match_key(f)).collect();
-            let r = check_mod(&paks, &usmap, &utoc, &meshes, &own, &HashSet::new(), &std::env::temp_dir().join("repakxtra-mesh-test"), &vanilla).await;
-            println!("{name}: {meshes:?} -> {r:?} in {:?}", t.elapsed()); // Err when nothing was compared
-        }
-    }
-
     #[test]
     fn bones_come_by_name_and_a_mesh_names_its_skeleton() {
         let told = bones_told("mesh\tC:\\x\\SK_A.uasset\t/Game/Marvel/X/WP_Ring_Rig_Skeleton\troot\u{1f}Hips\u{1f}NE_Yatta\u{1f}Upper Arm\nskeleton\tC:\\x\\SK_A_Skeleton.uasset\t\troot\u{1f}hips\nnone\tC:\\x\\SK_PA.uasset\t\t\nother\tC:\\x\\a.uasset\t\tb\nmesh\tC:\\x\\SK_B.uasset\t/MarvelGAS/Marvel/Y\t\nnoise");

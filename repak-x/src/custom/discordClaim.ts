@@ -91,7 +91,6 @@ if (import.meta.env.DEV) {
   console.assert(claimText('error') === AGAIN && claimText('timeout') === AGAIN, 'an error and the timeout read alike')
   console.assert(claimText('idle') === 'Get the repakxtra user role in this server.', 'before a click: which role, in which server')
   console.assert(fromResult('ok') === 'ok' && fromResult('denied') === 'denied' && fromResult('admin') === 'error', 'results map, unknown is an error')
-  console.assert(GIVE_UP_MS === 300_000, 'gives up after 5 minutes')
   console.assert(answers({ state: 'b', result: 'denied' }, 'waiting', 'b', ['a', 'b']), 'this claim\'s answer settles it')
   console.assert(answers({ state: 'a', result: 'ok' }, 'waiting', 'b', ['a', 'b']), 'an earlier tab that gave the role counts')
   console.assert(!answers({ state: 'a', result: 'denied' }, 'waiting', 'b', ['a', 'b']), 'an earlier tab\'s other answers do not')

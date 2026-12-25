@@ -472,14 +472,6 @@ mod tests {
         }
     }
 
-    /// builds a mod from the slots saved on this PC; run by hand with REPAKXTRA_PAKS set
-    #[test]
-    #[ignore]
-    fn make_from_saved_sounds() {
-        let paks = PathBuf::from(std::env::var("REPAKXTRA_PAKS").expect("REPAKXTRA_PAKS"));
-        println!("{}", make(paks, &mod_stem("")).unwrap());
-    }
-
     #[test]
     fn mod_stem_keeps_safe_characters() {
         assert_eq!(mod_stem("  My  kill/sounds! v2 "), "My killsounds v2_9999999_P");
@@ -538,14 +530,11 @@ mod tests {
         let (dir, file) = (d.path().to_path_buf(), d.path().join("names.json"));
         let full: BTreeMap<String, String> = slots().into_iter().map(|s| (s.id, "x".repeat(200))).collect();
         save_names(&dir, &full).unwrap();
-        let done = std::sync::atomic::AtomicBool::new(false);
         std::thread::scope(|t| {
-            t.spawn(|| {
-                for _ in 0..300 { save_names(&dir, &full).unwrap() }
-                done.store(true, std::sync::atomic::Ordering::SeqCst);
-            });
-            while !done.load(std::sync::atomic::Ordering::SeqCst) {
-                let seen = std::fs::read(&file).unwrap();
+            let saves = t.spawn(|| for _ in 0..300 { save_names(&dir, &full).unwrap() });
+            while !saves.is_finished() {
+                // Windows can refuse a read or find no file during the swap, the app never reads then: one() is held
+                let Ok(seen) = std::fs::read(&file) else { continue };
                 assert_eq!(serde_json::from_slice::<BTreeMap<String, String>>(&seen).ok().map(|n| n.len()), Some(full.len()), "{} bytes", seen.len());
             }
         });

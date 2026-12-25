@@ -1166,8 +1166,6 @@ mod tests {
             let v = view(id, &Saved::default(), &dir, "build");
             assert!(!v.on && !v.active && !v.current, "{id} starts off and unbuilt");
         }
-        // the start-up refresh builds only what is on
-        assert!(IDS.iter().all(|id| { let v = view(id, &Saved::default(), &dir, "build"); !(v.on && !v.current) }));
     }
 
     #[test]

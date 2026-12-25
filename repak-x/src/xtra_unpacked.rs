@@ -129,20 +129,4 @@ mod tests {
             let _ = std::fs::remove_dir_all(d);
         }
     }
-
-    /// times one unpack, which Install no longer repeats
-    #[test]
-    #[ignore]
-    fn unpack_bench() {
-        let Some(a) = std::env::var_os("REPAKXTRA_BENCH_MOD") else { return };
-        for i in 0..3 {
-            let t = std::time::Instant::now();
-            let d = super::unpack(std::path::Path::new(&a)).unwrap();
-            println!("[unpack timing] {i}: {:.3} s", t.elapsed().as_secs_f32());
-            let _ = std::fs::remove_dir_all(d);
-        }
-        let t = std::time::Instant::now();
-        super::stamp(std::path::Path::new(&a)).unwrap();
-        println!("[unpack timing] stamp: {:.3} s", t.elapsed().as_secs_f32());
-    }
 }

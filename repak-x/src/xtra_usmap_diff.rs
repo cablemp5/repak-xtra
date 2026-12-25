@@ -862,16 +862,4 @@ pub(crate) mod tests {
         assert_eq!(remap_headers(&mut j, &old, &new), Ok(1));
         assert_eq!(indices(&j["Exports"][0]["OriginalUnversionedHeader"]), want.iter().map(|(i, z)| (i + 1, *z)).collect::<Vec<_>>());
     }
-
-    /// The installed game's USMAPs (--ignored --nocapture): 3984769 must move the material overrides.
-    #[test]
-    #[ignore]
-    fn real_usmaps() {
-        let t = std::time::Instant::now();
-        let m = moves();
-        println!("{:?} in {:?}", m.iter().map(|m| (m.from, m.build, m.structs.len())).collect::<Vec<_>>(), t.elapsed());
-        let at = m.iter().find(|m| m.build == 3984769).expect("3984769 on disk");
-        println!("{:?}", at.structs);
-        assert!(at.structs.iter().any(|s| s == "MaterialInstanceBasePropertyOverrides"));
-    }
 }
