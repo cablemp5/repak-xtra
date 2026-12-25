@@ -61,8 +61,13 @@ pub(crate) fn delete_everywhere(s: &mut crate::AppState, tag: &str, save: impl F
 #[tauri::command]
 pub async fn restore_deleted_tags(state: tauri::State<'_, std::sync::Arc<std::sync::Mutex<crate::AppState>>>, deleted: Vec<DeletedTag>) -> Result<(), String> {
     let mut s = state.lock().unwrap();
+    let before = (s.custom_tag_catalog.clone(), s.mod_tags_by_key.clone(), s.mod_tags.clone());
     put_back(&mut s, deleted);
-    crate::save_state(&s).map_err(|e| e.to_string())
+    if let Err(e) = crate::save_state(&s) {
+        (s.custom_tag_catalog, s.mod_tags_by_key, s.mod_tags) = before;
+        return Err(e.to_string());
+    }
+    Ok(())
 }
 
 fn put_back(s: &mut crate::AppState, deleted: Vec<DeletedTag>) {

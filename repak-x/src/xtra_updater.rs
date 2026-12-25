@@ -99,12 +99,12 @@ pub fn owned_download(path: &Path) -> Result<PathBuf, String> {
 macro_rules! stop_left_tools {
     () => {
         r#"
-# Swaps a side file in whole. Something else can hold the file for a moment (an antivirus reading state.json): a few tries
 # The record goes before the backups: with it left and the backups gone, the next start would undo the update into nothing
 function Clear-Update {
     Remove-Item -LiteralPath "$state.next", $state -Force -ErrorAction SilentlyContinue
     if (-not (Test-Path -LiteralPath $state) -and -not (Test-Path -LiteralPath "$state.next")) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
 }
+# Swaps a side file in whole. Something else can hold the file for a moment (an antivirus reading state.json): a few tries
 function Swap-In([string]$from, [string]$to) {
     for ($i = 0; ; $i++) {
         try {
