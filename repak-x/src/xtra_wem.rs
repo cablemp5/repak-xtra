@@ -197,7 +197,7 @@ pub fn encode(pcm: &[i16], rate: u32, channels: u16) -> Result<Vec<u8>, String> 
             NonZeroU32::new(rate).ok_or("no sample rate")?, NonZeroU8::new(channels as u8).unwrap(), &mut ogg, 1)
             .bitrate_management_strategy(vorbis_rs::VorbisBitrateManagementStrategy::QualityVbr { target_quality: QUALITY })
             .build().map_err(|e| e.to_string())?;
-        for chunk in pcm.chunks(512 * ch) {
+        for chunk in pcm[..frames * ch].chunks(512 * ch) {
             let planes: Vec<Vec<f32>> = (0..ch).map(|c| chunk.iter().skip(c).step_by(ch).map(|&s| s as f32 / 32768.0).collect()).collect();
             enc.encode_audio_block(&planes).map_err(|e| e.to_string())?;
         }
@@ -210,9 +210,9 @@ pub fn encode(pcm: &[i16], rate: u32, channels: u16) -> Result<Vec<u8>, String> 
     let mode_bits = ilog(flags.len() as i64 - 1);
     let audio: Vec<&Vec<u8>> = packets[3..].iter().filter(|p| !p.is_empty()).collect();
 
-    // the seek table: (samples, bytes) per ~16k-sample block, the trailing partial block left out
+    // the seek table: (samples, bytes) from one block's first packet to the next's, the first block counted from the setup
     let mut seek = vec![];
-    let (mut s, mut b, mut prev) = (0u32, 0u32, 0u32);
+    let (mut s, mut b, mut prev, mut decoded) = (0u32, 2 + setup.len() as u32, 0u32, 0u32);
     let mut stored = vec![];
     for p in &audio {
         let r = &mut Reader { d: p, pos: 0 };
@@ -220,9 +220,11 @@ pub fn encode(pcm: &[i16], rate: u32, channels: u16) -> Result<Vec<u8>, String> 
         let mode = r.read(mode_bits)? as usize;
         let long = *flags.get(mode).ok_or("bad mode number")?;
         let size = 1u32 << if long { bs1 } else { bs0 };
-        if prev != 0 { s += (prev + size) / 4 }
+        if prev != 0 {
+            s += (prev + size) / 4;
+            decoded += (prev + size) / 4;
+        }
         prev = size;
-        b += 2 + p.len() as u32;
         if s >= SEEK_BLOCK {
             seek.extend_from_slice(&(s.min(65535) as u16).to_le_bytes());
             seek.extend_from_slice(&(b.min(65535) as u16).to_le_bytes());
@@ -234,6 +236,7 @@ pub fn encode(pcm: &[i16], rate: u32, channels: u16) -> Result<Vec<u8>, String> 
         let w = &mut Writer::default();
         w.write(mode as i64, mode_bits);
         for i in r.pos..p.len() * 8 { w.write(((p[i >> 3] >> (i & 7)) & 1) as i64, 1) }
+        b += 2 + w.bytes.len() as u32;
         stored.push(std::mem::take(&mut w.bytes));
     }
     let mut data = seek.clone();
@@ -257,7 +260,11 @@ pub fn encode(pcm: &[i16], rate: u32, channels: u16) -> Result<Vec<u8>, String> 
     put(0x0e, (data.len() - seek.len()) as u32);
     put(0x16, setup_at);
     put(0x1a, audio_at);
+    put(0x2a, setup.iter().fold(0x811c_9dc5, |h: u32, &x| h.wrapping_mul(0x0100_0193) ^ x as u32)); // FNV-1: the game tells codebooks apart by it
     ext[0x1e..0x20].copy_from_slice(&(max_packet as u16).to_le_bytes());
+    let drop = (decoded.saturating_sub(frames as u32) as u16).to_le_bytes(); // samples the decoder leaves out at the end
+    ext[0x14..0x16].copy_from_slice(&drop);
+    ext[0x20..0x22].copy_from_slice(&drop);
     ext[0x2e] = bs0;
     ext[0x2f] = bs1;
 
@@ -346,7 +353,42 @@ mod tests {
         }
         // the shortest built-in sound (Soft tick) is 0.05 s
         let tick: Vec<i16> = (0..2400).map(|i| ((i as f32 * 0.3).sin() * 9000.0) as i16).collect();
+        assert!(encode(&tick[..2399], 48000, 2).is_ok(), "half a frame at the end is left out");
         let wem = encode(&tick, 48000, 1).unwrap();
         assert_eq!(u32::from_le_bytes(wem[38 + 6..38 + 10].try_into().unwrap()), 2400, "total frames of a short sound");
+    }
+
+    /// The rules all of the game's own files follow, read back the way the game reads them.
+    #[test]
+    fn seek_table_codebook_hash_and_end_trim_follow_the_games_files() {
+        for (ch, hash) in [(1u16, 0x2f9c_bc1b_u32), (2, 0xf941_950d)] {
+            let pcm: Vec<i16> = (0..96000 * ch as usize).map(|i| ((i as f32 * 0.05).sin() * 12000.0) as i16).collect();
+            let wem = encode(&pcm, 48000, ch).unwrap();
+            let u16_at = |o: usize| u16::from_le_bytes(wem[o..o + 2].try_into().unwrap()) as usize;
+            let u32_at = |o: usize| u32::from_le_bytes(wem[o..o + 4].try_into().unwrap());
+            assert_eq!(u32_at(38 + 0x2a), hash, "FNV-1 of the setup packet, {ch} channels");
+
+            let data = 118; // RIFF, fmt, hash and data headers
+            let audio = data + u32_at(38 + 0x1a) as usize;
+            let (mut at, mut samples, mut prev, mut starts) = (audio, 0usize, 0usize, vec![]);
+            while at < wem.len() {
+                let size = 1usize << wem[38 + if wem[at + 2] & 1 == 1 { 0x2f } else { 0x2e }];
+                if prev != 0 { samples += (prev + size) / 4 }
+                prev = size;
+                starts.push((samples, at));
+                at += 2 + u16_at(at);
+            }
+            assert_eq!([u16_at(38 + 0x14), u16_at(38 + 0x20)], [samples - 96000; 2], "samples to drop at the end");
+
+            let setup = data + u32_at(38 + 0x16) as usize;
+            let (mut sample, mut byte, mut entries) = (0, setup, 0);
+            for entry in (data..setup).step_by(4) {
+                sample += u16_at(entry);
+                byte += u16_at(entry + 2);
+                assert!(starts.contains(&(sample, byte)), "seek entry {entries} is not the start of its packet");
+                entries += 1;
+            }
+            assert!(entries >= 5, "2 seconds hold 5 seek blocks, got {entries}");
+        }
     }
 }

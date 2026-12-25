@@ -406,6 +406,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
     if (document.activeElement === document.body) b.focus({ preventScroll: true })
   }, [reading])
   const put = async (slot: Slot, name: string, load: () => Promise<{ wav: Uint8Array; cut: boolean }>, seq: number, { restoring = false, edit, replaced }: { restoring?: boolean; edit?: Edit; replaced?: Reverted[] } = {}): Promise<boolean> => {
+    name = [...name].slice(0, 200).join('') // all sounds_set keeps, Undo compares the two
     const lost: Reverted[] = replaced ?? [] // an upload this one takes the place of, for Undo
     const cancelled = () => (!restoring && seq < lastClearAll.current) || seq < (newest.current[slot.id] ?? 0)
     if (clearingRef.current || cancelled()) return false
@@ -569,7 +570,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
     }
   }
   const edited = useRef(0)
-  const lastEdit = useRef<Promise<unknown>>(Promise.resolve()) // a play waits for this alone, never for a whole mod being made
+  const lastEdit = useRef<Promise<unknown>>(Promise.resolve()) // a play waits for the newest change to be saved
   const saveEdit = async (slot: Slot, edit: Edit | null) => {
     if (reading[slot.id] || unsetting[slot.id] || clearingRef.current) return // the sound this was made for is being replaced
     revision.current++ // a mod being made without it is not installed

@@ -164,6 +164,7 @@ export default function SoundTrim({ slot, label, whole, inGame, saved, head, hel
   const press = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button || failed || held) return
     e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId) // a press let go outside the waveform never clicks the card
     const at = secondsAt(e), was = now.current
     let on = (e.target as HTMLElement).closest<HTMLElement>('[data-edge]')?.dataset.edge as Edge | undefined
     if (!on && at > was.start && at < was.end) {
@@ -178,7 +179,6 @@ export default function SoundTrim({ slot, label, whole, inGame, saved, head, hel
       area.current?.querySelector<HTMLElement>(`[data-edge="${edge}"]`)?.focus({ preventScroll: true })
       setMoving(edge)
     }
-    e.currentTarget.setPointerCapture(e.pointerId)
   }
   const edgeKey = (e: React.KeyboardEvent<HTMLElement>, edge: Edge) => {
     if (e.key === ' ') { e.preventDefault(); e.stopPropagation(); if (!e.repeat) onPlay(); return }
@@ -249,7 +249,7 @@ export default function SoundTrim({ slot, label, whole, inGame, saved, head, hel
           <input type="range" min={-48} max={48} step={1} value={toSlider(db)} disabled={failed || held} aria-label={`Volume of ${label}`} aria-valuetext={dbText(db)} title="Press the middle for 0 dB"
             onPointerDown={pressVolume} onChange={e => slideVolume(Number(e.target.value))} onKeyDown={volumeKey} />
         </span>
-        <output className="snd-db">{dbText(db)}</output>
+        <span className="snd-db" aria-hidden>{dbText(db)}</span>
         <button type="button" className={`snd-revert${edited || undo ? '' : ' is-off'}`} disabled={failed || held} onClick={reset} title={undo ? 'Bring back your trim and volume' : 'Use the whole file at its own volume'}>
           {undo ? <Undo2 size={14} aria-hidden /> : <RotateCcw size={14} aria-hidden />}{undo ? 'Undo' : 'Reset trim and volume'}
         </button>

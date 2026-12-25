@@ -550,7 +550,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         const names = { ...long, ...(mock.__soundNames ?? {}) }
         return { names, edits: mock.__soundEdits ?? {}, seconds: Object.fromEntries(Object.keys(names).map(id => [id, Number(mock.__soundSeconds) || 1.5])), can_play_original: !mock.__soundNoKit } // window.__soundNoKit: no preview kit
       }
-      case 'sounds_set': if (mock.__soundEdits) delete mock.__soundEdits[args?.slot]; return null
+      case 'sounds_set': return null
       case 'sounds_edit': mock.__soundEdits = { ...mock.__soundEdits, [args.slot]: args.edit }; if (!args.edit) delete mock.__soundEdits[args.slot]; return null
       // a slot's tone plays after window.__soundWait ms (700 by default), so the line's shimmer shows first, and the merge plan has three banks
       case 'sound_merge_plan': {
