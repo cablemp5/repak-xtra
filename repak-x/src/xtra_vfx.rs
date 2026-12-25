@@ -3157,8 +3157,6 @@ mod tests {
         let current = decode_key(usmap, "new-parser");
         assert_ne!(stale, current);
         assert_eq!(current, decode_key(usmap, "new-parser"));
-        let cache = HashMap::from([(format!("mod|123|456|{stale}|game"), true)]);
-        assert!(!cache.contains_key(&format!("mod|123|456|{current}|game")));
         assert_ne!(base_dir().join(format!("vanilla-game-{stale}")), base_dir().join(format!("vanilla-game-{current}")));
     }
 

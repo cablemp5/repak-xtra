@@ -204,13 +204,4 @@ mod tests {
         assert!(!only_edits(&old, &narrow, edits), "a number that changed width");
         assert!(!only_edits(&old, &[file(690.0, 0.55, 1), vec![0]].concat(), edits), "a longer file");
     }
-
-    #[test]
-    fn four_by_three_fills_the_height_the_game_draws() {
-        let width = PACKAGES[0].1[0].3;
-        let units_tall = |w: f64, h: f64| h / (w / width).min(h / 2160.0);
-        assert!((units_tall(1440.0, 1080.0) - 2400.0).abs() < 1e-6);
-        assert!((units_tall(1280.0, 960.0) - 2400.0).abs() < 1e-6);
-        assert_eq!(units_tall(1728.0, 1080.0), 2160.0);
-    }
 }

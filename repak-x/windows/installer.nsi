@@ -25,9 +25,6 @@ ManifestDPIAwareness PerMonitorV2
 !include "FileAssociation.nsh"
 !include "Win\COM.nsh"
 !include "Win\Propkey.nsh"
-!include "StrFunc.nsh"
-${StrCase}
-${StrLoc}
 
 ; repakxtra: whether this folder's exe is running (a running exe cannot be opened for writing). The template's own check
 ; kills every process of this user with the exe's name, which would close another copy (a zip copy, a test build). Asks
@@ -38,7 +35,8 @@ ${StrLoc}
   ${While} $R9 != ""
     ${If} $R9 != "${MAINBINARYNAME}.exe"
       FindClose $R8
-      MessageBox MB_ICONEXCLAMATION|MB_OK "Another copy may use this folder. Keep each edition in its own folder and try again." /SD IDOK
+      MessageBox MB_ICONEXCLAMATION|MB_YESNO "$R9 is in the folder ${PRODUCTNAME} uses:$\r$\n$INSTDIR$\r$\n$\r$\n${PRODUCTNAME} needs a folder of its own. Move $R9 to another folder, or delete it if you don't use it, then try again.$\r$\n$\r$\nOpen the folder now?" /SD IDNO IDNO +2
+        ExecShell "open" "$INSTDIR"
       SetErrorLevel 2
       Abort
     ${EndIf}
@@ -54,12 +52,20 @@ ${StrLoc}
     ${If} ${Errors}
       IfSilent 0 +2
         Abort
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${PRODUCTNAME} is open. Close it, then click Retry." IDRETRY retry_${RepakxtraID}
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Windows won't let ${MAINBINARYNAME}.exe be changed in this folder:$\r$\n$INSTDIR$\r$\n$\r$\nClose ${PRODUCTNAME}, then click Retry. If it isn't open, restart your PC and try again." IDRETRY retry_${RepakxtraID}
       Abort
     ${EndIf}
     FileClose $R9
   ${EndIf}
   !undef RepakxtraID
+!macroend
+
+; repakxtra: stops the install when a file it wrote is gone. Retry looks again, after the user restores it
+!macro RepakxtraCheckFile file
+  ${IfNot} ${FileExists} "$INSTDIR\${file}"
+    StrCpy $R9 "${file}"
+    Call FileMissing
+  ${EndIf}
 !macroend
 
 !define WEBVIEW2APPGUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
@@ -97,7 +103,6 @@ ${StrLoc}
 Var PassiveMode
 Var UpdateMode
 Var NoShortcutMode
-Var WixMode
 Var OldMainBinaryName
 
 Name "${PRODUCTNAME}"
@@ -151,6 +156,10 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   !include MultiUser.nsh
 !endif
 
+; repakxtra: a file that cannot be written offers Retry or Cancel, never Ignore: skipping one leaves old and new files mixed
+AllowSkipFiles off
+FileErrorText "" "Setup can't write this file:$\r$\n$0$\r$\n$\r$\nClose ${PRODUCTNAME}, then click Retry. If that doesn't help, restart your PC and run setup again."
+
 ; Installer icon
 !if "${INSTALLERICON}" != ""
   !define MUI_ICON "${INSTALLERICON}"
@@ -194,216 +203,12 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   !insertmacro MULTIUSER_PAGE_INSTALLMODE
 !endif
 
-; 4. Custom page to ask user if he wants to reinstall/uninstall
-;    only if a previous installation was detected
-Var ReinstallPageCheck
-Page custom PageReinstall PageLeaveReinstall
-Function PageReinstall
-  Abort ; repakxtra: never shown, an install over an existing copy replaces it in place (as the silent update does)
-  ; Uninstall previous WiX installation if exists.
-  ;
-  ; A WiX installer stores the installation info in registry
-  ; using a UUID and so we have to loop through all keys under
-  ; `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`
-  ; and check if `DisplayName` and `Publisher` keys match ${PRODUCTNAME} and ${MANUFACTURER}
-  ;
-  ; This has a potential issue that there maybe another installation that matches
-  ; our ${PRODUCTNAME} and ${MANUFACTURER} but wasn't installed by our WiX installer,
-  ; however, this should be fine since the user will have to confirm the uninstallation
-  ; and they can chose to abort it if doesn't make sense.
-  StrCpy $0 0
-  wix_loop:
-    EnumRegKey $1 HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" $0
-    StrCmp $1 "" wix_loop_done ; Exit loop if there is no more keys to loop on
-    IntOp $0 $0 + 1
-    ReadRegStr $R0 HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$1" "DisplayName"
-    ReadRegStr $R1 HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$1" "Publisher"
-    StrCmp "$R0$R1" "${PRODUCTNAME}${MANUFACTURER}" 0 wix_loop
-    ReadRegStr $R0 HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$1" "UninstallString"
-    ${StrCase} $R1 $R0 "L"
-    ${StrLoc} $R0 $R1 "msiexec" ">"
-    StrCmp $R0 0 0 wix_loop_done
-    StrCpy $WixMode 1
-    StrCpy $R6 "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$1"
-    Goto compare_version
-  wix_loop_done:
-
-  ; Check if there is an existing installation, if not, abort the reinstall page
-  ReadRegStr $R0 SHCTX "${UNINSTKEY}" ""
-  ReadRegStr $R1 SHCTX "${UNINSTKEY}" "UninstallString"
-  ${IfThen} "$R0$R1" == "" ${|} Abort ${|}
-
-  ; Compare this installar version with the existing installation
-  ; and modify the messages presented to the user accordingly
-  compare_version:
-  StrCpy $R4 "$(older)"
-  ${If} $WixMode = 1
-    ReadRegStr $R0 HKLM "$R6" "DisplayVersion"
-  ${Else}
-    ReadRegStr $R0 SHCTX "${UNINSTKEY}" "DisplayVersion"
-  ${EndIf}
-  ${IfThen} $R0 == "" ${|} StrCpy $R4 "$(unknown)" ${|}
-
-  nsis_tauri_utils::SemverCompare "${VERSION}" $R0
-  Pop $R0
-  ; Reinstalling the same version
-  ${If} $R0 = 0
-    StrCpy $R1 "$(alreadyInstalledLong)"
-    StrCpy $R2 "$(addOrReinstall)"
-    StrCpy $R3 "$(uninstallApp)"
-    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(chooseMaintenanceOption)"
-  ; Upgrading
-  ${ElseIf} $R0 = 1
-    StrCpy $R1 "$(olderOrUnknownVersionInstalled)"
-    StrCpy $R2 "$(uninstallBeforeInstalling)"
-    StrCpy $R3 "$(dontUninstall)"
-    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(choowHowToInstall)"
-  ; Downgrading
-  ${ElseIf} $R0 = -1
-    StrCpy $R1 "$(newerVersionInstalled)"
-    StrCpy $R2 "$(uninstallBeforeInstalling)"
-    !if "${ALLOWDOWNGRADES}" == "true"
-      StrCpy $R3 "$(dontUninstall)"
-    !else
-      StrCpy $R3 "$(dontUninstallDowngrade)"
-    !endif
-    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(choowHowToInstall)"
-  ${Else}
-    Abort
-  ${EndIf}
-
-  ; Skip showing the page if passive
-  ;
-  ; Note that we don't call this earlier at the begining
-  ; of this function because we need to populate some variables
-  ; related to current installed version if detected and whether
-  ; we are downgrading or not.
-  ${If} $PassiveMode = 1
-    Call PageLeaveReinstall
-  ${Else}
-    nsDialogs::Create 1018
-    Pop $R4
-    ${IfThen} $(^RTL) = 1 ${|} nsDialogs::SetRTL $(^RTL) ${|}
-
-    ${NSD_CreateLabel} 0 0 100% 24u $R1
-    Pop $R1
-
-    ${NSD_CreateRadioButton} 30u 50u -30u 8u $R2
-    Pop $R2
-    ${NSD_OnClick} $R2 PageReinstallUpdateSelection
-
-    ${NSD_CreateRadioButton} 30u 70u -30u 8u $R3
-    Pop $R3
-    ; Disable this radio button if downgrading and downgrades are disabled
-    !if "${ALLOWDOWNGRADES}" == "false"
-      ${IfThen} $R0 = -1 ${|} EnableWindow $R3 0 ${|}
-    !endif
-    ${NSD_OnClick} $R3 PageReinstallUpdateSelection
-
-    ; Check the first radio button if this the first time
-    ; we enter this page or if the second button wasn't
-    ; selected the last time we were on this page
-    ${If} $ReinstallPageCheck <> 2
-      SendMessage $R2 ${BM_SETCHECK} ${BST_CHECKED} 0
-    ${Else}
-      SendMessage $R3 ${BM_SETCHECK} ${BST_CHECKED} 0
-    ${EndIf}
-
-    ${NSD_SetFocus} $R2
-    nsDialogs::Show
-  ${EndIf}
-FunctionEnd
-Function PageReinstallUpdateSelection
-  ${NSD_GetState} $R2 $R1
-  ${If} $R1 == ${BST_CHECKED}
-    StrCpy $ReinstallPageCheck 1
-  ${Else}
-    StrCpy $ReinstallPageCheck 2
-  ${EndIf}
-FunctionEnd
-Function PageLeaveReinstall
-  ${NSD_GetState} $R2 $R1
-
-  ; If migrating from Wix, always uninstall
-  ${If} $WixMode = 1
-    Goto reinst_uninstall
-  ${EndIf}
-
-  ; In update mode, always proceeds without uninstalling
-  ${If} $UpdateMode = 1
-    Goto reinst_done
-  ${EndIf}
-
-  ; $R0 holds whether same(0)/upgrading(1)/downgrading(-1) version
-  ; $R1 holds the radio buttons state:
-  ;   1 => first choice was selected
-  ;   0 => second choice was selected
-  ${If} $R0 = 0 ; Same version, proceed
-    ${If} $R1 = 1              ; User chose to add/reinstall
-      Goto reinst_done
-    ${Else}                    ; User chose to uninstall
-      Goto reinst_uninstall
-    ${EndIf}
-  ${ElseIf} $R0 = 1 ; Upgrading
-    ${If} $R1 = 1              ; User chose to uninstall
-      Goto reinst_uninstall
-    ${Else}
-      Goto reinst_done         ; User chose NOT to uninstall
-    ${EndIf}
-  ${ElseIf} $R0 = -1 ; Downgrading
-    ${If} $R1 = 1              ; User chose to uninstall
-      Goto reinst_uninstall
-    ${Else}
-      Goto reinst_done         ; User chose NOT to uninstall
-    ${EndIf}
-  ${EndIf}
-
-  reinst_uninstall:
-    HideWindow
-    ClearErrors
-
-    ${If} $WixMode = 1
-      ReadRegStr $R1 HKLM "$R6" "UninstallString"
-      ExecWait '$R1' $0
-    ${Else}
-      ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
-      ReadRegStr $R1 SHCTX "${UNINSTKEY}" "UninstallString"
-      ${IfThen} $UpdateMode = 1 ${|} StrCpy $R1 "$R1 /UPDATE" ${|} ; append /UPDATE
-      ${IfThen} $PassiveMode = 1 ${|} StrCpy $R1 "$R1 /P" ${|} ; append /P
-      StrCpy $R1 "$R1 _?=$4" ; append uninstall directory
-      ExecWait '$R1' $0
-    ${EndIf}
-
-    BringToFront
-
-    ${IfThen} ${Errors} ${|} StrCpy $0 2 ${|} ; ExecWait failed, set fake exit code
-
-    ${If} $0 <> 0
-    ${OrIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
-      ; User cancelled wix uninstaller? return to select un/reinstall page
-      ${If} $WixMode = 1
-      ${AndIf} $0 = 1602
-        Abort
-      ${EndIf}
-
-      ; User cancelled NSIS uninstaller? return to select un/reinstall page
-      ${If} $0 = 1
-        Abort
-      ${EndIf}
-
-      ; Other erros? show generic error message and return to select un/reinstall page
-      MessageBox MB_ICONEXCLAMATION "$(unableToUninstall)"
-      Abort
-    ${EndIf}
-  reinst_done:
-FunctionEnd
-
-; 5. Choose install directory page
+; 4. Choose install directory page
 ; repakxtra: never shown, a per-user app goes where Windows puts them (/D= still sets it)
 !define MUI_PAGE_CUSTOMFUNCTION_PRE Skip
 !insertmacro MUI_PAGE_DIRECTORY
 
-; 6. Start menu shortcut page
+; 5. Start menu shortcut page
 Var AppStartMenuFolder
 !if "${STARTMENUFOLDER}" != ""
   !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
@@ -413,15 +218,12 @@ Var AppStartMenuFolder
 !endif
 !insertmacro MUI_PAGE_STARTMENU Application $AppStartMenuFolder
 
-; 7. Installation page
-!define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "Installation complete"
-!define MUI_INSTFILESPAGE_FINISHHEADER_SUBTEXT "${PRODUCTNAME} is installed. Click Next to finish."
+; 6. Installation page
+; repakxtra: it moves on to the finish page by itself (SetAutoClose in Section Install), a failed install stays on its log
 !insertmacro MUI_PAGE_INSTFILES
 
-; 8. Finish page
-;
-; Don't auto jump to finish page after installation page,
-; because the installation page has useful info that can be used debug any issues with the installer.
+; 7. Finish page
+; Keeps MUI from closing the uninstaller's page too
 !define MUI_FINISHPAGE_NOAUTOCLOSE
 ; repakxtra: two choices, both on: open the app, and a desktop shortcut (the same <product>.lnk the app's setup step
 ; counts, xtra_shortcut.rs). A passive or silent run never shows this page, so its Install section makes the shortcut
@@ -437,14 +239,12 @@ Var AppStartMenuFolder
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
 !insertmacro MUI_PAGE_FINISH
 
-; repakxtra: /UPDATE or /NS (outside an MSI migration) makes no desktop shortcut, so the box shows unticked and greyed
+; repakxtra: /UPDATE or /NS makes no desktop shortcut, so the box shows unticked and greyed
 Function FinishShow
-  ${If} $WixMode = 0
-    ${If} $UpdateMode = 1
-    ${OrIf} $NoShortcutMode = 1
-      ${NSD_Uncheck} $mui.FinishPage.ShowReadme
-      EnableWindow $mui.FinishPage.ShowReadme 0
-    ${EndIf}
+  ${If} $UpdateMode = 1
+  ${OrIf} $NoShortcutMode = 1
+    ${NSD_Uncheck} $mui.FinishPage.ShowReadme
+    EnableWindow $mui.FinishPage.ShowReadme 0
   ${EndIf}
 FunctionEnd
 
@@ -460,7 +260,7 @@ Function RunMainBinary
 FunctionEnd
 
 ; repakxtra: the finish page's checkbox asked for it. As stock CreateOrUpdateDesktopShortcut does, nothing happens in an
-; update (/UPDATE) or with /NS unless the install migrates from the MSI (the finish page unticks and greys the box then,
+; update (/UPDATE) or with /NS (the finish page unticks and greys the box then,
 ; FinishShow): an old link's move to the new exe is RetargetOldDesktopShortcut's job in the Install section. Otherwise an
 ; existing <product>.lnk is kept as it is (its arguments, icon, and hotkey are the user's): only its target moves to this
 ; exe when it points elsewhere. A new one is made only when none exists
@@ -469,11 +269,9 @@ Function FinishDesktopShortcut
     Return
   ${EndIf}
   StrCpy $DesktopShortcutDone 1
-  ${If} $WixMode = 0
-    ${If} $UpdateMode = 1
-    ${OrIf} $NoShortcutMode = 1
-      Return
-    ${EndIf}
+  ${If} $UpdateMode = 1
+  ${OrIf} $NoShortcutMode = 1
+    Return
   ${EndIf}
   ${If} ${FileExists} "$DESKTOP\${PRODUCTNAME}.lnk"
     !insertmacro IsShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
@@ -595,6 +393,7 @@ Section WebView2
     ;
     ; Skip if updating
     ${If} $UpdateMode <> 1
+      get_webview2:
       !if "${INSTALLWEBVIEW2MODE}" == "downloadBootstrapper"
         Delete "$TEMP\MicrosoftEdgeWebview2Setup.exe"
         DetailPrint "$(webview2Downloading)"
@@ -604,7 +403,7 @@ Section WebView2
           DetailPrint "$(webview2DownloadSuccess)"
         ${Else}
           DetailPrint "$(webview2DownloadError)"
-          Abort "$(webview2AbortError)"
+          Goto webview2_failed
         ${EndIf}
         StrCpy $6 "$TEMP\MicrosoftEdgeWebview2Setup.exe"
         Goto install_webview2
@@ -634,10 +433,16 @@ Section WebView2
         ExecWait "$6 ${WEBVIEW2INSTALLERARGS} /install" $1
         ${If} $1 = 0
           DetailPrint "$(webview2InstallSuccess)"
-        ${Else}
-          DetailPrint "$(webview2InstallError)"
-          Abort "$(webview2AbortError)"
+          Goto webview2_done
         ${EndIf}
+        DetailPrint "$(webview2InstallError)"
+      ; repakxtra: says what to do. Cancel offers the same Microsoft installer through the browser
+      webview2_failed:
+        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${PRODUCTNAME} needs Microsoft WebView2, and setup couldn't install it.$\r$\n$\r$\nCheck your internet connection, then click Retry." /SD IDCANCEL IDRETRY get_webview2
+        MessageBox MB_YESNO|MB_ICONQUESTION "Download WebView2 from Microsoft in your browser instead?$\r$\n$\r$\nOpen the file it downloads, then run this setup again." /SD IDNO IDNO +2
+          ExecShell "open" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+        SetErrorLevel 2
+        Abort "$(webview2AbortError)"
       webview2_done:
     ${EndIf}
   ${Else}
@@ -774,6 +579,12 @@ Section Install
     WriteRegStr SHCTX "${UNINSTKEY}" "HelpLink" "${HOMEPAGE}"
   !endif
 
+  ; repakxtra: an antivirus can take a file right after it is written, so setup never says ready without looking
+  !insertmacro RepakxtraCheckFile "${MAINBINARYNAME}.exe"
+  {{#each resources}}
+    !insertmacro RepakxtraCheckFile "{{this.[1]}}"
+  {{/each}}
+
   ; Create start menu shortcut
   !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
     Call CreateOrUpdateStartMenuShortcut
@@ -794,10 +605,7 @@ Section Install
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
 
-  ; Auto close this page for passive mode
-  ${If} $PassiveMode = 1
-    SetAutoClose true
-  ${EndIf}
+  SetAutoClose true
 SectionEnd
 
 Function .onInstSuccess
@@ -1056,6 +864,15 @@ Section Uninstall
   ${EndIf}
 SectionEnd
 
+; repakxtra: $R9 is the missing file's path inside $INSTDIR
+Function FileMissing
+  ${DoUntil} ${FileExists} "$INSTDIR\$R9"
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "This file disappeared right after setup wrote it:$\r$\n$INSTDIR\$R9$\r$\n$\r$\nAn antivirus most likely removed it. Open Windows Security > Virus & threat protection > Protection history, pick the file, choose Actions > Restore, then click Retry. If you use another antivirus, restore it there." /SD IDCANCEL IDRETRY +3
+      SetErrorLevel 2
+      Abort "Setup stopped because $R9 is missing."
+  ${Loop}
+FunctionEnd
+
 Function RestorePreviousInstallLocation
   ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
   StrCmp $4 "" +2 0
@@ -1094,12 +911,9 @@ Function CreateOrUpdateStartMenuShortcut
   ${EndIf}
 
   ; Skip creating shortcut if in update mode or no shortcut mode
-  ; but always create if migrating from wix
-  ${If} $WixMode = 0
-    ${If} $UpdateMode = 1
-    ${OrIf} $NoShortcutMode = 1
-      Return
-    ${EndIf}
+  ${If} $UpdateMode = 1
+  ${OrIf} $NoShortcutMode = 1
+    Return
   ${EndIf}
 
   !if "${STARTMENUFOLDER}" != ""
@@ -1132,12 +946,9 @@ Function CreateOrUpdateDesktopShortcut
   ${EndIf}
 
   ; Skip creating shortcut if in update mode or no shortcut mode
-  ; but always create if migrating from wix
-  ${If} $WixMode = 0
-    ${If} $UpdateMode = 1
-    ${OrIf} $NoShortcutMode = 1
-      Return
-    ${EndIf}
+  ${If} $UpdateMode = 1
+  ${OrIf} $NoShortcutMode = 1
+    Return
   ${EndIf}
 
   CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"

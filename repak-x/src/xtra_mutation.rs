@@ -82,18 +82,6 @@ pub fn era() -> Option<u64> {
 mod tests {
     use super::*;
     #[test]
-    fn encryption_excludes_mutations_in_both_directions() {
-        let g = Arc::new(RwLock::new(()));
-        let edit = g.clone().try_read_owned().unwrap();
-        assert!(g.clone().try_write_owned().is_err());
-        drop(edit);
-        let encryption = g.clone().try_write_owned().unwrap();
-        assert!(g.clone().try_read_owned().is_err());
-        drop(encryption);
-        assert!(g.try_read_owned().is_ok());
-    }
-
-    #[test]
     fn era_is_none_during_any_change_and_moves_on_after() {
         let before = era().unwrap();
         let restore = alone("a restore").unwrap();

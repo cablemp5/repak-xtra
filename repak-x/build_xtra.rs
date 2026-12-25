@@ -115,9 +115,13 @@ fn native_reader_text() -> String {
     for p in names {
         text.push_str(&std::fs::read_to_string(&p).unwrap_or_default());
     }
-    let head = Path::new("../.git/modules/UAssetToolRivals/HEAD");
-    println!("cargo:rerun-if-changed={}", head.display());
-    text.push_str(&std::fs::read_to_string(head).unwrap_or_else(|_| "none".into()));
+    // the submodule's own .git file says where its record is, in a worktree too. Cargo reruns this script on every build
+    // while a watched path is missing, so without a record the empty submodule folder is watched: filling it changes it
+    let submodule = Path::new("../UAssetToolRivals");
+    let head = std::fs::read_to_string(submodule.join(".git")).ok()
+        .and_then(|t| t.strip_prefix("gitdir:").map(|d| submodule.join(d.trim()).join("HEAD"))).filter(|h| h.is_file());
+    println!("cargo:rerun-if-changed={}", head.as_deref().unwrap_or(submodule).display());
+    text.push_str(&head.and_then(|h| std::fs::read_to_string(h).ok()).unwrap_or_else(|| "none".into()));
     text
 }
 

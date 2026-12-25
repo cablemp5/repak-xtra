@@ -63,30 +63,10 @@ export function toggleGroup(picked: Set<string>, paths: string[]): Set<string> {
   return next
 }
 
-/** an arrow key's target from line i: one line up or down, or one visual row in grid views, with headings counted as rows */
-export function stepItem(heads: boolean[], i: number, key: string, cols: number): number {
-  const last = heads.length - 1
+/** an arrow key's target from line i, headings counted as lines: sideways stays */
+export function stepItem(lines: number, i: number, key: string): number {
   if (i < 0) return 0
-  const clamp = (n: number) => Math.max(0, Math.min(last, n))
-  if (key === 'arrowleft') return cols > 1 && !heads[i] && !heads[i - 1] ? i - 1 : i
-  if (key === 'arrowright') return cols > 1 && !heads[i] && i < last && !heads[i + 1] ? i + 1 : i
-  if (cols <= 1 || heads[i]) {
-    if (key === 'arrowdown') return clamp(i + 1)
-    if (cols <= 1 || i === 0 || heads[i - 1]) return clamp(i - 1)
-    // up from a heading lands on the first card of the row above it
-    let head = i - 1
-    while (!heads[head]) head--
-    return i - 1 - ((i - 2 - head) % cols)
-  }
-  let head = i
-  while (!heads[head]) head--
-  let end = i
-  while (end < last && !heads[end + 1]) end++
-  const n = i - head - 1
-  if (key === 'arrowup') return n < cols ? head : i - cols
-  if (i + cols <= end) return i + cols
-  // the last row of cards may be shorter than the column
-  return Math.floor(n / cols) < Math.floor((end - head - 1) / cols) ? end : end < last ? end + 1 : i
+  return key === 'arrowdown' ? Math.min(lines - 1, i + 1) : key === 'arrowup' ? Math.max(0, i - 1) : i
 }
 
 // The folded sections, shared so a reveal from elsewhere can open one
@@ -142,7 +122,7 @@ export type Sections<M> = {
   rowAt: (path: string, section: string | undefined) => number
   /** The line of this mod's one row (sectionOf), -1 without one. */
   itemAt: (path: string | null | undefined) => number
-  step: (key: string, cols: number, viewed: string | null, view: (mod: M) => void) => void
+  step: (key: string, viewed: string | null, view: (mod: M) => void) => void
 }
 const NO_FOLDS: Set<string> = new Set()
 const asKey = (section: string, path: string) => `${section}\n${path}`
@@ -177,7 +157,7 @@ export function useLibrarySections<M extends HasPath>(mods: M[], query: string):
     const fold = (id: string) => { if (q) setInSearch(s => ({ q, closed: toggled(s.q === q ? s.closed : NO_FOLDS, id) })); else setClosed(toggled(closed, id)) }
     const sectionOf = (path: string) => (rowIndex.has(asKey(at, path)) ? at : first.get(path))
     const itemAt = (path: string | null | undefined) => (path ? itemIndex.get(asKey(sectionOf(path) ?? '', path)) ?? -1 : -1)
-    const step: Sections<M>['step'] = (key, cols, viewed, view) => {
+    const step: Sections<M>['step'] = (key, viewed, view) => {
       if (!items.length) return
       const headId = document.activeElement?.closest<HTMLElement>('.lib-head')?.dataset.section
       const head = headId === undefined ? -1 : items.findIndex(it => it.head && it.section === headId)
@@ -186,7 +166,7 @@ export function useLibrarySections<M extends HasPath>(mods: M[], query: string):
         return
       }
       const from = head >= 0 ? head : itemAt(viewed)
-      let to = stepItem(heads, from, key, cols)
+      let to = stepItem(items.length, from, key)
       // never a built-in: on to the line beside it, the same way (sideways never to a heading)
       const way = key === 'arrowdown' || key === 'arrowright' ? 1 : -1
       while (items[to]?.mod && isBuiltin(items[to].mod!.path)) to += way
@@ -249,12 +229,8 @@ if (import.meta.env.DEV) {
   const grp = ['C:/g/~mods/a.pak', 'C:/g/~mods/b.pak']
   console.assert(toggleGroup(sel, grp).size === 2 && toggleGroup(toggleGroup(sel, grp), grp).size === 0 && toggleGroup(sel, []).size === 1, 'sections: Select all checks the group, then unchecks it, and an empty group changes nothing')
   console.assert(toggleGroup(new Set(['z', ...grp]), grp).has('z') && !allPicked([], sel), 'sections: Deselect all keeps checked mods outside the group')
-  const H = true, r = false
-  const heads = [H, r, r, r, r, H, H, r] // a section of 4, one folded, one of 1
-  const walk = (from: number[], key: string, cols: number) => from.map(i => stepItem(heads, i, key, cols)).join()
-  console.assert(walk([0, 1, 4, 5, 6, 7], 'arrowdown', 1) === '1,2,5,6,7,7' && walk([7, 6, 5, 1, 0], 'arrowup', 1) === '6,5,4,0,0', 'arrows in a list: every line, headings too')
-  console.assert(walk([0, 1, 2, 3, 4, 5], 'arrowdown', 3) === '1,4,4,4,5,6', 'arrows in a grid: down a visual row, into a shorter last one, then the next heading')
-  console.assert(walk([4, 3, 2, 5, 6, 7], 'arrowup', 3) === '1,0,0,4,5,6', 'arrows in a grid: up a visual row, to the heading from the first one')
-  console.assert(walk([1, 2, 4, 5, 7], 'arrowleft', 3) === '1,1,3,5,7' && walk([1, 4, 5, 7], 'arrowright', 3) === '2,4,5,7', `arrows in a grid: sideways inside the section: ${walk([1, 2, 4, 5, 7], 'arrowleft', 3)}`)
-  console.assert(stepItem(heads, -1, 'arrowdown', 1) === 0, 'arrows: from nowhere to the first line')
+  const walk = (from: number[], key: string) => from.map(i => stepItem(8, i, key)).join()
+  console.assert(walk([0, 1, 4, 7], 'arrowdown') === '1,2,5,7' && walk([7, 6, 1, 0], 'arrowup') === '6,5,0,0', 'arrows: every line, stopping at both ends')
+  console.assert(walk([0, 3, 7], 'arrowleft') === '0,3,7' && walk([0, 3, 7], 'arrowright') === '0,3,7', 'arrows: sideways stays on the line')
+  console.assert(stepItem(8, -1, 'arrowdown') === 0, 'arrows: from nowhere to the first line')
 }

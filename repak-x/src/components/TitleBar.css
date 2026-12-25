@@ -29,14 +29,6 @@
     /* Electron/Tauri drag property */
 }
 
-/* Branding in titlebar */
-.titlebar-icon {
-    width: 24px;
-    height: 24px;
-    margin-right: 8px;
-    opacity: 0.8;
-}
-
 .titlebar-title {
     font-size: 12px;
     font-weight: 600;

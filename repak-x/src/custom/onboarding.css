@@ -144,11 +144,10 @@ html[data-motion="off"] :is(.ob-tree li, .ob-spin, .ob-pop) { animation: none !i
 .fr-modal { isolation: isolate; overflow: hidden; }
 .fr-cover { min-height: min(430px, 63vh); position: relative; display: flex; align-items: center; overflow: auto; }
 .fr-art { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-.fr-art img { position: absolute; height: 132%; width: 47%; object-fit: contain; object-position: center top; top: 9%; left: 34%; mask-image: linear-gradient(90deg, transparent 4%, black 27%); filter: brightness(.78); }
-.fr-art img:first-child { left: 29%; }
-.fr-art img:nth-child(2) { left: 65%; top: 4%; }
-.fr-art img:nth-child(3) { height: 145%; left: 47%; top: 16%; filter: none; }
-.fr-art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(0deg, var(--bg-dark), transparent 23%); }
+.fr-art img { position: absolute; height: 126%; width: 43%; object-fit: contain; object-position: center top; top: 7%; }
+.fr-art img:first-child { left: 32%; }
+.fr-art img:nth-child(2) { left: 67%; }
+.fr-art img:nth-child(3) { left: 46%; width: 49%; height: 142%; top: 8%; }
 .fr-copy { width: 43%; padding: 38px; position: relative; box-sizing: border-box; }
 .fr-copy h2 { margin: 0; font-size: var(--fs-page); letter-spacing: -.035em; font-weight: 600; }
 .fr-copy h2 > :first-child { display: block; margin-top: 7px; max-width: 100%; }
@@ -222,7 +221,7 @@ html[data-motion="off"] :is(.ob-tree li, .ob-spin, .ob-pop) { animation: none !i
 .fr-nav > button:first-child { margin-right: auto; }
 .fr-copy { z-index: 3; }
 .fr-modal .fr-body { min-height: 0; }
-.fr-modal .ob-stage { background: radial-gradient(ellipse at 50% 100%, color-mix(in srgb, var(--accent-primary) 21%, transparent), transparent 76%), var(--bg-dark); }
+.fr-modal .ob-stage { background: var(--bg-dark); }
 .ob-nexus { width: 100%; height: 100%; position: absolute; inset: 0; object-fit: cover; }
 .ob-choice .ob-stage > .ob-upload.lucide { width: 38px !important; height: 38px !important; color: var(--accent-primary); }
 .fr-modal .ob-smart { gap: 8px; }

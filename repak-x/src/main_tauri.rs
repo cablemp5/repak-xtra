@@ -15,8 +15,6 @@ mod xtra_ops; // repakxtra: game open, file in use, and name taken, one dialog e
 mod xtra_made; // repakxtra: installed mods keep when they were made (the Needs VFX update check)
 mod xtra_vfx_check; // repakxtra: Check for VFX update (built for this game version or an older one)
 mod xtra_edition;
-#[cfg(test)]
-mod xtra_details_lock_bench; // repakxtra: by hand, the details wait on the native tool lock
 mod xtra_launch; // repakxtra: one pending launch_record restore at a time
 #[cfg(windows)]
 mod xtra_stretch;
@@ -148,9 +146,6 @@ fn default_theme() -> String {
 fn default_accent() -> String {
     "red".to_string()
 }
-fn default_view_mode() -> String {
-    "list".to_string()
-}
 fn default_true() -> bool {
     true
 }
@@ -202,16 +197,12 @@ struct AppState {
         default = "default_accent"
     )]
     accent_color: String,
-    #[serde(default = "default_view_mode")]
-    view_mode: String,
     #[serde(default = "default_true")] // repakxtra: on by default
     hide_suffix: bool,
     #[serde(default)] // repakxtra: off by default
     auto_open_details: bool,
     #[serde(default = "default_true")]
     show_hero_icons: bool,
-    #[serde(default = "default_true")]
-    show_hero_bg: bool,
     #[serde(default = "default_true")]
     show_mod_type: bool,
     #[serde(default)]
@@ -334,11 +325,9 @@ impl Default for AppState {
             game_path: PathBuf::new(),
             theme: default_theme(),
             accent_color: default_accent(),
-            view_mode: default_view_mode(),
             hide_suffix: default_true(),
             auto_open_details: false, // repakxtra
             show_hero_icons: default_true(),
-            show_hero_bg: default_true(),
             show_mod_type: default_true(),
             show_experimental: false,
             auto_check_updates: default_true(),
@@ -468,11 +457,9 @@ struct AccentColorPreset {
 struct AppSettings {
     theme: String,
     accent_color: String,
-    view_mode: String,
     hide_suffix: bool,
     auto_open_details: bool,
     show_hero_icons: bool,
-    show_hero_bg: bool,
     show_mod_type: bool,
     show_experimental: bool,
     auto_check_updates: bool,
@@ -512,11 +499,9 @@ fn app_settings(state: &AppState) -> AppSettings {
     AppSettings {
         theme: state.theme.clone(),
         accent_color: state.accent_color.clone(),
-        view_mode: state.view_mode.clone(),
         hide_suffix: state.hide_suffix,
         auto_open_details: state.auto_open_details,
         show_hero_icons: state.show_hero_icons,
-        show_hero_bg: state.show_hero_bg,
         show_mod_type: state.show_mod_type,
         show_experimental: state.show_experimental,
         auto_check_updates: state.auto_check_updates,
@@ -545,11 +530,9 @@ async fn save_app_settings(
 
     state.theme = settings.theme;
     state.accent_color = resolve_accent_name(&settings.accent_color);
-    state.view_mode = settings.view_mode;
     state.hide_suffix = settings.hide_suffix;
     state.auto_open_details = settings.auto_open_details;
     state.show_hero_icons = settings.show_hero_icons;
-    state.show_hero_bg = settings.show_hero_bg;
     state.show_mod_type = settings.show_mod_type;
     state.show_experimental = settings.show_experimental;
     state.auto_check_updates = settings.auto_check_updates;
@@ -4819,6 +4802,20 @@ mod state_file_tests {
         assert_eq!(std::fs::read(&path).unwrap(), serde_json::to_vec_pretty(&s).unwrap());
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1, "swapped in, nothing left beside it, and no .bad copy");
         assert_eq!(serde_json::to_value(load_state_from(&path, d.path()).unwrap()).unwrap(), serde_json::to_value(&s).unwrap());
+    }
+
+    #[test]
+    fn a_saved_setting_the_app_no_longer_has_is_skipped() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("repakxtra-state.json");
+        let now = serde_json::to_value(large()).unwrap();
+        let mut old = now.clone();
+        for (key, value) in [("view_mode", "grid".into()), ("show_hero_bg", serde_json::Value::Bool(true))] {
+            assert!(old.as_object_mut().unwrap().insert(key.into(), value).is_none(), "{key} is still saved");
+        }
+        std::fs::write(&path, serde_json::to_vec_pretty(&old).unwrap()).unwrap();
+        assert_eq!(serde_json::to_value(load_state_from(&path, d.path())).unwrap(), now);
+        assert!(!d.path().join("repakxtra-state.json.bad").exists());
     }
 
     #[test]
@@ -9832,7 +9829,7 @@ fn main() {
             xtra_viewer::get_viewer_file, xtra_viewer::viewer_state, xtra_viewer::generate_mod_viewer, xtra_viewer::prepare_mod_viewer, xtra_viewer::generate_default_viewer, xtra_viewer::run_texcheck, // repakxtra: Rotate in 3D, texture check
             xtra_soundmerge::sound_merge_plan, xtra_soundmerge::sound_merge_play, xtra_soundmerge::sound_merge_make, xtra_soundmerge::sound_merge_info, xtra_soundmerge::sound_merge_cleanup, xtra_soundmerge::sound_merge_done, xtra_soundmerge::sound_bank_clashes, // repakxtra: Merge sounds, and the toast that offers it
             xtra_sounds::sounds_installed,
-            xtra_sounds::sounds_state, xtra_sounds::sounds_set, xtra_sounds::sounds_clear, xtra_sounds::sounds_get, xtra_sounds::sounds_read, xtra_sounds::sounds_folder, xtra_sounds::sounds_original, xtra_sounds::sounds_make, // repakxtra: Sounds tab
+            xtra_sounds::sounds_state, xtra_sounds::sounds_set, xtra_sounds::sounds_clear, xtra_sounds::sounds_get, xtra_sounds::sounds_source, xtra_sounds::sounds_edit, xtra_sounds::sounds_read, xtra_sounds::sounds_folder, xtra_sounds::sounds_original, xtra_sounds::sounds_make, // repakxtra: Sounds tab
             xtra_previews::get_preview_covers,
             xtra_previews::generate_mod_previews,
             xtra_previews::previews_available, // repakxtra: hide Generate where there is no generator

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Pause, FileArchive, FileMusic, Image, Layers, Play, RefreshCw, RotateCcw, Crosshair } from 'lucide-react'
+import { Maximize2, FileArchive, FileMusic, Image, Layers, RefreshCw, Crosshair } from 'lucide-react'
 import { useDialogFocus } from './dialogFocus'
+import CustomDropdown from '../components/CustomDropdown'
 import './guides.css'
 
 const guides = {
@@ -37,7 +38,7 @@ const guides = {
   sounds: { title: 'Sound Editor', icon: FileMusic,
     steps: [
       ['Search', 'sound', 'Search for a sound, like Bodyshot hit. Click the play button to hear the original.'],
-      ['Replace', 'upload', 'Click Built in to pick a preset, or Upload to choose your own audio file.'],
+      ['Replace', 'upload', 'Click Swap sound to upload your own audio file or pick a built-in sound. Click Adjust to trim your file or change its volume.'],
       ['Listen', 'listen', 'Play your replacement to check it. Name the mod and click Install to save all your sound changes.'],
     ] },
 } as const
@@ -45,55 +46,56 @@ type Topic = keyof typeof guides
 
 type GuideContext = { hasMods?: boolean }
 
-function Demo({ topic, hasMods }: { topic: Topic } & GuideContext) {
+const topics = (Object.keys(guides) as Topic[]).map(value => {
+  const { title, icon: Icon } = guides[value]
+  return { value, label: title, glyph: <Icon size={16} /> }
+})
+
+const headings: Record<Topic, string> = {
+  install: 'From download to loadout',
+  preview: 'Get a preview for your mod',
+  smart: 'Build loadouts from your library',
+  updater: 'Update a mod',
+  ko: 'Design a KO graphic',
+  sounds: 'Change an in-game sound',
+}
+
+function Demo({ topic, hasMods, large, enlarge }: GuideContext & { topic: Topic; large: number | null; enlarge: (step: number | null) => void }) {
   const { steps } = guides[topic]
-  const [frame, setFrame] = useState(0)
-  const [playing, setPlaying] = useState(false)
-  const last = frame === steps.length - 1
-  const [stepName, image, instruction] = steps[frame] ?? steps[0]
+  const closeUp = useRef<HTMLButtonElement>(null)
+  const opener = useRef<HTMLButtonElement | null>(null)
+  useEffect(() => {
+    if (large !== null) closeUp.current?.focus()
+    else opener.current?.focus()
+  }, [large])
   const start = hasMods === false && topic === 'updater' ? 'Install a mod first. Mod Updater can repair certain effects and materials after a game update.'
     : hasMods === false && topic === 'smart' ? 'Install mods first. Only mods outside a loadout can be grouped here.'
     : hasMods === false && topic === 'preview' ? 'Start by installing a skin. Leave Generate preview on to see it in Loadouts.'
     : hasMods && topic === 'install' ? 'To add another mod, drop the downloaded archive into the app. You can leave it zipped.'
     : undefined
-  const playback = useRef<HTMLButtonElement>(null)
-  function move(delta: number) {
-    const next = frame + delta
-    if (next === 0 || next === steps.length - 1) playback.current?.focus()
-    setPlaying(false)
-    setFrame(next)
-  }
-  const action = playing ? 'Pause' : last ? 'Replay' : 'Play'
-  const Icon = playing ? Pause : last ? RotateCcw : Play
-  useEffect(() => {
-    if (!playing || last) return
-    // oxlint-disable-next-line no-restricted-globals -- leave time to read each screenshot during playback
-    const timer = setTimeout(() => {
-      setFrame(frame + 1)
-      if (frame + 2 === steps.length) setPlaying(false)
-    }, 5500)
-    return () => clearTimeout(timer)
-  }, [playing, frame, last, steps.length])
-  return (
-    <div className="guide-demo">
-      <div className="guide-caption">
-        <h3>{guides[topic].title}</h3>
-        <div className="guide-controls" role="group" aria-label="Guide playback">
-          <button className="guide-skip" title="Previous screenshot" aria-label="Previous screenshot" disabled={frame === 0} onClick={() => move(-1)}><ChevronLeft size={16} /></button>
-          <button ref={playback} className="lo-text-btn guide-replay" onClick={() => { if (last) setFrame(0); setPlaying(!playing) }}><Icon size={14} />{action}</button>
-          <button className="guide-skip" title="Next screenshot" aria-label="Next screenshot" disabled={last} onClick={() => move(1)}><ChevronRight size={16} /></button>
-        </div>
-      </div>
-      <p aria-live="polite">{frame === 0 && start ? start : instruction}</p>
-      <div className="guide-stage">
-        <span>Example</span>
-        <img key={image} src={new URL(`./guides/${image}.webp`, import.meta.url).href} alt={`${guides[topic].title}, step ${frame + 1}: ${stepName}`} />
-      </div>
-    </div>
-  )
+  return <section className="guide-demo">
+    <h3>{headings[topic]}</h3>
+    <ol>
+      {steps.map(([name, image, instruction], i) =>
+        <li key={image} className={large === i ? 'guide-zoomed' : undefined} hidden={large !== null && large !== i}>
+          <button className="guide-stage" ref={large === i ? closeUp : undefined}
+            aria-label={large === i ? 'Back to guide' : `Enlarge screenshot for ${name}`}
+            onClick={e => {
+              if (large === null) opener.current = e.currentTarget
+              enlarge(large === null ? i : null)
+            }}>
+            <img src={new URL(`./guides/${image}.webp`, import.meta.url).href} alt={name} />
+            {large === i ? <span>Back to guide</span> : <Maximize2 size={16} />}
+          </button>
+          <h4><span>{i + 1}</span>{name}</h4>
+          <p>{i === 0 && start ? start : instruction}</p>
+        </li>)}
+    </ol>
+  </section>
 }
 
 export function Guides(context: GuideContext) {
+  const [large, enlarge] = useState<number | null>(null)
   const [open, show] = useState(false)
   const [topic, choose] = useState<Topic>('install')
   const close = () => show(false)
@@ -101,6 +103,7 @@ export function Guides(context: GuideContext) {
   useEffect(() => {
     const launch = (event: Event) => {
       choose(event instanceof CustomEvent && Object.keys(guides).includes(event.detail) ? event.detail : 'install')
+      enlarge(null)
       show(true)
     }
     window.addEventListener('repakxtra-guides', launch)
@@ -108,17 +111,17 @@ export function Guides(context: GuideContext) {
   }, [])
   if (!open) return null
   return <div className="modal-overlay" onClick={close}>
-    <div className="modal-content guide-dialog" role="dialog" aria-modal="true" aria-labelledby="guide-heading" tabIndex={-1} ref={focus.ref} onKeyDown={focus.onKeyDown} onClick={e => e.stopPropagation()}>
+    <div className="modal-content guide-dialog" role="dialog" aria-modal="true" aria-labelledby="guide-heading" tabIndex={-1} ref={focus.ref} onKeyDown={e => {
+      if (large !== null && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); enlarge(null); return }
+      focus.onKeyDown(e)
+    }} onClick={e => e.stopPropagation()}>
       <button className="modal-close" onClick={close} title="Close Guides" aria-label="Close Guides">×</button>
       <div className="modal-body guide-body">
-        <nav aria-label="Guides">
+        <div className="modal-header guide-head">
           <h2 id="guide-heading">Guides</h2>
-          {(Object.keys(guides) as Topic[]).map(id => {
-            const { title, icon: Icon } = guides[id]
-            return <button key={id} className="guide-topic" aria-current={topic === id ? 'page' : undefined} onClick={() => choose(id)}><Icon size={16} />{title}</button>
-          })}
-        </nav>
-        <Demo key={topic} topic={topic} {...context} />
+          <CustomDropdown ariaLabel="Guide topic" options={topics} value={topic} onChange={id => { enlarge(null); choose(id as Topic) }} />
+        </div>
+        <Demo key={topic} topic={topic} large={large} enlarge={enlarge} {...context} />
       </div>
     </div>
   </div>

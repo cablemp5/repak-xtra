@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { AnimatedThemeToggler } from './ui/AnimatedThemeToggler'
 import Checkbox from './ui/Checkbox'
 import { WindowOpacitySection } from '../custom/WindowOpacity' // repakxtra
 import { UiScaleSection, MotionSection, InstallingSection, HeaderButtonsSection, SearchSection, ModPrefs, WarningPrefs, SectionsPref, AutoUpdatePref, resetUiPrefs } from '../custom/uiPrefs' // repakxtra
@@ -29,15 +28,6 @@ import { invoke } from '@tauri-apps/api/core'
 import { useAlert } from './AlertHandler'
 import { motion } from 'framer-motion'
 
-const ACCENT_COLORS = {
-  repakRed: '#be1c1c',
-  blue: '#4a9eff',
-  purple: '#9c27b0',
-  green: '#4CAF50',
-  orange: '#ff9800',
-  pink: '#FF96BC'
-};
-
 const CATEGORIES = [
   { id: 'general', label: 'General', icon: Settings2 },
   { id: 'interface', label: 'Interface', icon: Palette },
@@ -54,7 +44,6 @@ type SettingsPayload = {
   hideSuffix: boolean;
   autoOpenDetails: boolean;
   showHeroIcons: boolean;
-  showHeroBg: boolean;
   showModType: boolean;
   showExperimental: boolean;
   autoCheckUpdates: boolean;
@@ -74,10 +63,6 @@ type SettingsPanelProps = {
   settings: Partial<SettingsPayload>;
   onSave: (settings: Partial<SettingsPayload>) => void; // repakxtra: one changed setting at a time
   onClose: () => void;
-  theme: string;
-  setTheme: (theme: string) => void;
-  accentColor: string;
-  setAccentColor: (accent: string) => void;
   gamePath?: string;
   foundGamePath?: string | null; // repakxtra: what Auto-detect found while the saved folder still exists, asked before it replaces it
   onUseFoundGamePath?: () => void;
@@ -86,7 +71,6 @@ type SettingsPanelProps = {
   onBrowseGamePath: () => void;
   onSetGamePath?: (path: string) => void | Promise<void>;
   isGamePathLoading: boolean;
-  setParallelProcessing: (enabled: boolean) => void;
   onCheckForUpdates: () => void;
   onViewChangelog: () => void;
   isCheckingUpdates: boolean;
@@ -97,7 +81,7 @@ type SettingsPanelProps = {
 };
 
 
-export default function SettingsPanel({ page, settings, onSave, onClose, theme, setTheme, accentColor, setAccentColor, gamePath, foundGamePath, onUseFoundGamePath, onKeepGamePath, onAutoDetectGamePath, onBrowseGamePath, onSetGamePath, isGamePathLoading, setParallelProcessing, onCheckForUpdates, onViewChangelog, isCheckingUpdates, onGuides, onOpenShortcuts, gameRunning }: SettingsPanelProps) {
+export default function SettingsPanel({ page, settings, onSave, onClose, gamePath, foundGamePath, onUseFoundGamePath, onKeepGamePath, onAutoDetectGamePath, onBrowseGamePath, onSetGamePath, isGamePathLoading, onCheckForUpdates, onViewChangelog, isCheckingUpdates, onGuides, onOpenShortcuts, gameRunning }: SettingsPanelProps) {
   const alert = useAlert();
   const [activeCategory, setActiveCategory] = useState<CategoryId>(page ?? 'general');
   const focus = useDialogFocus(); // repakxtra
@@ -136,7 +120,6 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
   const [hideSuffix, setHideSuffix] = useState(settings.hideSuffix || false);
   const [autoOpenDetails, setAutoOpenDetails] = useState(settings.autoOpenDetails || false);
   const [showHeroIcons, setShowHeroIcons] = useState(settings.showHeroIcons || false);
-  const [showHeroBg, setShowHeroBg] = useState(settings.showHeroBg || false);
   const [showModType, setShowModType] = useState(settings.showModType || false);
   const [showExperimental, setShowExperimental] = useState(settings.showExperimental || false);
   const [autoCheckUpdates, setAutoCheckUpdates] = useState(settings.autoCheckUpdates || false);
@@ -151,16 +134,6 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
   const [enableDrp, setEnableDrp] = useState(settings.enableDrp !== false);
   const [launcherType, setLauncherType] = useState<'steam' | 'epic' | 'loadingbay'>(settings.launcherType || 'steam');
   const [enableAnimations, setEnableAnimations] = useState(settings.enableAnimations !== false);
-  const [showRatMode, setShowRatMode] = useState(false);
-
-  // Easter egg: briefly show "Rat Mode" when switching to light theme
-  const handleThemeToggle = (newTheme: string) => {
-    if (newTheme === 'light') {
-      setShowRatMode(true);
-      setTimeout(() => setShowRatMode(false), 300);
-    }
-    setTheme(newTheme);
-  };
 
   // repakxtra: every change applies and saves at once, like the rest of the app, so there is no Cancel or Save
   const live = <K extends keyof SettingsPayload>(key: K, set: (v: SettingsPayload[K]) => void) => (v: SettingsPayload[K]) => {
@@ -171,9 +144,9 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
   // repakxtra: one Reset for the Interface and Library pages, at the end of Interface (it resets both)
   const resetSection = <ResetInterface onReset={() => {
     resetUiPrefs()
-    onSave({ hideSuffix: true, autoOpenDetails: false, showHeroIcons: true, showHeroBg: true, showModType: true,
+    onSave({ hideSuffix: true, autoOpenDetails: false, showHeroIcons: true, showModType: true,
       showSubfolderMods: true, enableAnimations: true, holdToDelete: false, bypassGameRunningLock: false, galactaMode: false, allowModOverwrite: false, windowOpacity: 100 })
-    setHideSuffix(true); setAutoOpenDetails(false); setShowHeroIcons(true); setShowHeroBg(true); setShowModType(true)
+    setHideSuffix(true); setAutoOpenDetails(false); setShowHeroIcons(true); setShowModType(true)
     setShowSubfolderMods(true); setEnableAnimations(true); setHoldToDelete(false); setBypassGameRunningLock(false); setGalactaMode(false); setAllowModOverwrite(false)
   }} />
 
@@ -410,7 +383,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                       checked={enableAnimations}
                       onChange={(checked: boolean) => live('enableAnimations', setEnableAnimations)(checked)}
                     >
-                      <span>Animate hero art and drop zones</span>
+                      <span>Animate panels and drop zones</span>
                     </Checkbox>
                   </div>
                 } />
@@ -433,11 +406,6 @@ export default function SettingsPanel({ page, settings, onSave, onClose, theme, 
                     <div className="setting-item">
                       <Checkbox checked={showHeroIcons} onChange={(checked: boolean) => live('showHeroIcons', setShowHeroIcons)(checked)}>
                         <span>Hero icon</span>
-                      </Checkbox>
-                    </div>
-                    <div className="setting-item">
-                      <Checkbox checked={showHeroBg} onChange={(checked: boolean) => live('showHeroBg', setShowHeroBg)(checked)}>
-                        <span>Hero art behind the mod</span>
                       </Checkbox>
                     </div>
                     <div className="setting-item">

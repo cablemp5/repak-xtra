@@ -946,44 +946,6 @@ mod tests {
         println!("[ko gate] {} identical files", expected.len());
     }
 
-    /// what a mod needs from the game, against UAssetTool's with-dependencies extract of it (REPAKXTRA_BENCH_PAKS, REPAKXTRA_BENCH_MOD, REPAKXTRA_BENCH_EXTRACT)
-    #[test]
-    #[ignore = "reads the installed game"]
-    fn ko_needs_match_the_dependency_extract() {
-        let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
-        let (Some(paks), Some(m), Some(ex)) = (var("REPAKXTRA_BENCH_PAKS"), var("REPAKXTRA_BENCH_MOD"), var("REPAKXTRA_BENCH_EXTRACT")) else { return };
-        let g = crate::xtra_iostore_read::generation_hash(&crate::xtra_iostore_read::game_stamps(&paks));
-        let index = game_index(&paks, g).expect("index");
-        let t = std::time::Instant::now();
-        let n = needs(&index, &m).expect("needs");
-        println!("[ko needs] {:.2} s, {} packages, containers {:?}", t.elapsed().as_secs_f32(), n.packages.len(), n.containers.iter().map(|c| c.file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>());
-        let mut files = Vec::new();
-        uassets(&ex, &mut files);
-        let theirs: std::collections::BTreeSet<String> = files.iter().map(|f| rel(&ex, f)).collect();
-        let ours: std::collections::BTreeSet<String> = n.packages.iter().cloned().collect();
-        println!("[ko needs] extract {} files; only extract: {:?}; only ours: {:?}", theirs.len(), theirs.difference(&ours).take(8).collect::<Vec<_>>(), ours.difference(&theirs).take(8).collect::<Vec<_>>());
-    }
-
-    #[test]
-    #[ignore = "reads the installed game"]
-    fn ko_mod_bench() {
-        let (Some(paks), Ok(usmap), Ok(m)) = (std::env::var_os("REPAKXTRA_BENCH_PAKS").map(PathBuf::from), std::env::var("REPAKXTRA_BENCH_USMAP"), std::env::var("REPAKXTRA_BENCH_MOD")) else { return };
-        crate::xtra_vfx::tune_dotnet_gc();
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        // a click after intent: warm_preview_reader readied the converter (the app's saved mappings, not REPAKXTRA_BENCH_USMAP)
-        if std::env::var_os("REPAKXTRA_BENCH_READY").is_some() {
-            rt.block_on(ready_converter(&paks));
-        }
-        for _ in 0..std::env::var("REPAKXTRA_BENCH_TIMES").ok().and_then(|n| n.parse().ok()).unwrap_or(1) {
-            let t = std::time::Instant::now();
-            // the app lists the heroes beside the mod read, and both open the game index
-            let (h, r) = rt.block_on(async { tokio::join!(list_heroes(&paks, &usmap), read_mod(Ok(paks.clone()), &usmap, &m, None)) });
-            h.unwrap();
-            let r = r.unwrap();
-            println!("[ko mod] {} ms {:?}", t.elapsed().as_millis(), r.map(|k| (k.hero, k.materials.len(), k.textures.len(), k.game.len())));
-        }
-    }
-
     /// times a cold KO prompt load's three steps, run by hand with the REPAKXTRA_BENCH_PAKS and REPAKXTRA_BENCH_USMAP variables
     #[test]
     #[ignore]

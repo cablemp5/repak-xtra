@@ -1,12 +1,17 @@
+import re
+
+FACE_SLOT = re.compile(r"(?i)(^|_)(head|face|eye\w*|teeth|tooth|lash\w*|brow\w*|tongue|mouth)(_|\d|$)")
+
+
 def layer_kind(name, info, chain):
     """'layer' for a see-through hair layer (a Translucent master with a color and an opacity mask), 'highlight' for the eye
     glass that carries the catch light (M_SimpleGlass_EyesHighLight: clear, with one small white ellipse in HighlightMask),
-    else None. The kit hides every translucent slot. Other eye and face slots stay hidden (RIM_SKIP names)."""
+    else None. The kit hides every translucent slot. Other eye and face slots stay hidden (FACE_SLOT names)."""
     master = (chain or {}).get("chain", [""])[-1].split("/")[-1]
     tex = {**(chain or {}).get("textures", {}), **info.get("Textures", {})}
     if master == "M_SimpleGlass_EyesHighLight" and "HighlightMask" in tex:
         return "highlight"
-    return "layer" if not RIM_SKIP.search(name) and "Translucent" in master and "BaseColor" in tex and "OpacityMask" in tex else None
+    return "layer" if not FACE_SLOT.search(name) and "Translucent" in master and "BaseColor" in tex and "OpacityMask" in tex else None
 
 
 def layer_material(name, info, chain, kind):

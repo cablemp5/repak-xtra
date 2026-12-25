@@ -110,8 +110,8 @@ fn move_between(old: &Path, new: &Path) -> io::Result<Option<Vec<String>>> {
     if m.pending.is_empty() {
         return Ok(None);
     }
-    // only a retry skips late files: on the first run nothing is late (a file dated ahead still moves)
-    let since = (!first).then(|| UNIX_EPOCH + Duration::from_millis(m.started));
+    // only a retry skips late files (a first run moves one dated ahead too), and one made in the start's own millisecond is not late
+    let since = (!first).then(|| UNIX_EPOCH + Duration::from_millis(m.started.saturating_add(1)));
     // the trash first: a swap journal's path into it is rewritten only once its entry is in the new folder
     m.pending.sort_by_key(|n| !n.eq_ignore_ascii_case("trash"));
     m.pending.retain(|n| !move_name(old, new, n, since));
@@ -704,6 +704,18 @@ mod tests {
             assert!(new.join("trash").join(f).exists() && !left(f), "{f}");
         }
         assert!(!left("split"));
+    }
+
+    #[test]
+    fn what_was_made_in_the_millisecond_the_move_started_still_moves() {
+        let (_t, old, new) = dirs();
+        put(&old.join(r"trash\held\a.pak"), "mod");
+        put(&old.join(r"trash\held\a.pak.from"), r"C:\mods\a.pak");
+        let made = fs::metadata(old.join(r"trash\held")).unwrap().created().unwrap();
+        let started = made.duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+        put(&new.join(MARKER), &serde_json::to_string(&Marker { started, pending: vec!["trash".into()] }).unwrap());
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(read(&new.join(r"trash\held\a.pak")), "mod");
     }
 
     #[cfg(windows)]

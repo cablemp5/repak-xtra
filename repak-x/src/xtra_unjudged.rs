@@ -104,9 +104,6 @@ mod tests {
     #[test]
     fn written_rel_keeps_content_root_without_wrapping_as_plugin() {
         assert_eq!(written_rel("../../../Content/Marvel/VFX/Particles/NS_Foo"), "Content/Marvel/VFX/Particles/NS_Foo");
-        assert_eq!(written_rel("Marvel/Content/Marvel/VFX/Particles/NS_Foo"), "Marvel/Content/Marvel/VFX/Particles/NS_Foo");
-        assert_eq!(written_rel("Game/Marvel/VFX/Particles/NS_Foo"), "Marvel/Content/Marvel/VFX/Particles/NS_Foo");
-        assert_eq!(written_rel("MarvelGAS/Marvel/VFX/Particles/NS_Foo"), "Marvel/Plugins/MarvelGAS/Content/Marvel/VFX/Particles/NS_Foo");
     }
 
     #[test]

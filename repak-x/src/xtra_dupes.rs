@@ -513,27 +513,3 @@ pub fn record_installed(root: &Path, left: LeftOut, mods: &[crate::install_mod::
         }
     }
 }
-
-#[cfg(test)]
-mod bench {
-    /// times the already-installed check of one mod against a real mods folder; reads only; needs REPAKXTRA_BENCH_MOD and REPAKXTRA_BENCH_ROOT
-    #[test]
-    #[ignore]
-    fn dupes_bench() {
-        let (Some(m), Some(root)) = (std::env::var_os("REPAKXTRA_BENCH_MOD"), std::env::var_os("REPAKXTRA_BENCH_ROOT")) else { return };
-        let root = std::path::PathBuf::from(root);
-        let m = crate::install_mod::InstallableMod { mod_path: m.into(), iostore: true, enabled: true, ..Default::default() };
-        let t = std::time::Instant::now();
-        let n = super::installed(&root).len();
-        println!("[dupes timing] library walk ({n} mods): {:.3} s", t.elapsed().as_secs_f32());
-        let t = std::time::Instant::now();
-        let (files, base) = super::source_files(&m);
-        let _ = super::hash_files(&files, base.as_deref());
-        println!("[dupes timing] source hash: {:.3} s", t.elapsed().as_secs_f32());
-        for i in 0..3 {
-            let t = std::time::Instant::now();
-            let c = super::check(&root, &super::installed(&root), &m);
-            println!("[dupes timing] check {i}: {:.3} s (same: {:?})", t.elapsed().as_secs_f32(), c.same);
-        }
-    }
-}

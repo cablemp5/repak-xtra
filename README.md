@@ -115,7 +115,6 @@ cd repak-x
 npm install
 npm run build
 cd ..
-$env:SKIP_UASSET_TOOL_BUILD = '1'
 cargo build --profile testcopy --target x86_64-pc-windows-msvc --features custom-protocol
 ```
 
@@ -136,7 +135,6 @@ npm run test:unit   # the interface's self-checks
 npm run test:release-notes
 npm run build
 cd ..
-$env:SKIP_UASSET_TOOL_BUILD = '1'
 cargo test --locked -p repak-x --bin REPAK-X
 cargo test --locked -p uasset_app --lib
 ```

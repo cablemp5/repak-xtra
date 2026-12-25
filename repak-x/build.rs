@@ -5,8 +5,8 @@ fn main() {
     xtra::cache_stamps(); // repakxtra
     println!("cargo:rerun-if-env-changed=REPAKXTRA_BUILD");
     // A direct Cargo build must not embed a frontend built for another edition (edition.json is checked by installed updaters).
-    println!("cargo:rerun-if-changed=dist/edition.json");
     if std::env::var_os("CARGO_FEATURE_CUSTOM_PROTOCOL").is_some() {
+        println!("cargo:rerun-if-changed=dist/edition.json"); // only here: missing or rebuilt, it made every other build stale
         let actual = std::fs::read_to_string("dist/edition.json").unwrap_or_default();
         assert_eq!(actual.trim(), "{\"edition\":\"standard\"}", "Build the frontend first: use build.ps1");
     }

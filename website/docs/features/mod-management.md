@@ -15,7 +15,7 @@ Organize and manage your mod library with powerful tools.
 
 ## View Modes
 
-Switch between **Card view** and **List view** for your mod library.
+Show your mod library as one **List**, or **By loadout** with each mod under the loadouts that use it.
 
 ## Mod Details Panel
 

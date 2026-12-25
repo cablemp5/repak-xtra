@@ -76,23 +76,6 @@ function Invoke-VersionBump {
         return @{ RunCI = $false; Version = $null }
     }
     
-    # Check if CHANGELOG.md has an entry for this version
-    $changelogPath = Join-Path $RepoRoot "CHANGELOG.md"
-    if (Test-Path $changelogPath) {
-        $changelogContent = Get-Content $changelogPath -Raw
-        if ($changelogContent -notmatch "\[$newVersion\]") {
-            Write-Host ""
-            Write-Host "WARNING: No CHANGELOG.md entry found for version $newVersion" -ForegroundColor Yellow
-            $continueAnyway = Read-Host "Continue anyway? (y/N)"
-            if ($continueAnyway -ne "y" -and $continueAnyway -ne "Y") {
-                Write-Host "Aborted. Please update CHANGELOG.md first." -ForegroundColor Red
-                return @{ RunCI = $false; Version = $null }
-            }
-        } else {
-            Write-Host "CHANGELOG.md entry found for v$newVersion" -ForegroundColor Green
-        }
-    }
-    
     Write-Host ""
     Write-Host "Updating version $currentVersion -> $newVersion ..." -ForegroundColor Cyan
     

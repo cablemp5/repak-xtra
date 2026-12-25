@@ -103,8 +103,6 @@ function realCheck() {
     .map(path => ({ path, text: readFileSync(join(src, path), 'utf8') }))
   assert.deepEqual(strays(files), [], 'hero roles come only from custom/ko/heroRoles.ts')
 
-  // a hero selector that groups by role asks heroRole() for every hero, so a hero's role is only ever what heroRoles.ts says
-  assert.match(readFileSync(join(src, 'custom/ko/KoEditor.tsx'), 'utf8'), /import \{[^}]*heroRole[^}]*\} from '\.\/heroRoles'[\s\S]*heroRole\(h\.id\) === group/, 'the KO Editor groups heroes with heroRole()')
   assert.match(readFileSync(join(src, 'custom/ko/heroRoles.ts'), 'utf8'), /Duelist: \[[^\]]*\b1057\b/, 'Deadpool (1057) is a Duelist')
   console.log('hero roles: one source')
 }

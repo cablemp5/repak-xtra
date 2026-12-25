@@ -279,21 +279,6 @@ mod tests {
         assert_eq!(find(&mods).len(), 5 * (25 * 24 / 2));
     }
 
-    /// cargo test -p repak-x --bin REPAK-X five_hundred -- --ignored --nocapture
-    #[test]
-    #[ignore]
-    fn five_hundred_mods_timing() {
-        let mods = library(500);
-        let t = std::time::Instant::now();
-        let new = find(&mods);
-        let new_ms = t.elapsed().as_millis();
-        let t = std::time::Instant::now();
-        let old = old_pairwise(&mods);
-        let old_ms = t.elapsed().as_millis();
-        println!("500 mods: owner map {new_ms} ms, pairwise sets {old_ms} ms, {} clashing pairs", new.len());
-        assert_eq!(new, old);
-    }
-
     #[test]
     fn a_priority_rename_reuses_the_cached_list() {
         let d = std::env::temp_dir().join(format!("repakxtra-conflicts-{}", std::process::id()));

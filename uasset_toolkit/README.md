@@ -12,7 +12,6 @@ This is one Cargo workspace member, `uasset_app`:
 uasset_toolkit/
 └── uasset_app/
     ├── Cargo.toml      # lib name = "uasset_toolkit", bin name = "uasset_app"
-    ├── build.rs        # publishes/copies UAssetTool into <target>/uassettool/
     └── src/
         ├── lib.rs      # SyncToolkit + JSON protocol + module-level helper fns
         └── main.rs     # small interactive/CLI binary for manual testing
@@ -33,20 +32,11 @@ The actual asset logic lives in the C# tool at `UAssetToolRivals/src/UAssetTool`
 
 ## Build
 
-`uasset_app/build.rs` provisions the C# tool automatically on `cargo build`:
-
-1. If `dotnet` is available, it runs
-   `dotnet publish UAssetToolRivals/src/UAssetTool -c Release -r <rid> --self-contained true -o <target>/uassettool`
-   (`<rid>` = `win-x64` / `linux-x64` / `osx-x64`, chosen from the build target).
-2. Otherwise it falls back to copying a precompiled `UAssetTool(.exe)` from the submodule's
-   `bin/Release/net8.0/<rid>/publish/` (or `bin/Release|Debug/net8.0/<rid>/`).
-3. If neither succeeds it **panics** — UAssetTool is required.
-
-Set `SKIP_UASSET_TOOL_BUILD=1` to skip provisioning when the executable already exists (e.g. a CI step built it).
+Cargo builds only the Rust side. `build.ps1` and `dev.ps1` in the repo root publish `UAssetTool.dll` and put it beside the app.
 
 **Prerequisites:** .NET 8 SDK (to publish from source) and the initialized `UAssetToolRivals` submodule. Initialize it with `scripts/Init-Submodule.ps1` from the repo root.
 
-> Note: `repak-x/build.rs` separately copies the published tool (plus `character_data.json`) next to the final app binary for packaging. This crate's `build.rs` only produces `<target>/uassettool/`.
+> Note: `repak-x/build.rs` separately copies the published tool (plus `character_data.json`) next to the final app binary for packaging.
 
 ## Library usage
 

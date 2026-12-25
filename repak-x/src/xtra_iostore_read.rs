@@ -1822,22 +1822,6 @@ pub(crate) mod tests {
 
     #[test]
     #[ignore = "reads the installed game"]
-    fn real_game_lists_every_container() {
-        let Some(index) = game() else { return };
-        let start = std::time::Instant::now();
-        let mut total = 0;
-        for c in index.containers() {
-            let files = c.files().expect("a readable file list");
-            total += files.len();
-            eprintln!("{}: {} files", c.utoc().file_name().unwrap().to_string_lossy(), files.len());
-        }
-        eprintln!("{} containers, {total} files, listed in {:?}", index.containers().len(), start.elapsed());
-        assert!(index.containers().len() >= 25);
-        assert!(total > 100_000);
-    }
-
-    #[test]
-    #[ignore = "reads the installed game"]
     fn real_game_reads_a_texture_to_png() {
         let Some(index) = game() else { return };
         let mut done = 0;

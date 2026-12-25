@@ -1,6 +1,6 @@
 # repakxtra: the checks every pull request into main must pass before it can merge (typecheck, frontend build,
 # self-checks, Rust tests). Also runs on pushes to main so the branch's own state stays visible.
-# The frontend and Rust halves run side by side, and a pull request that only touches the frontend skips Rust
+# The frontend and Rust halves run side by side, and a change that only touches the frontend skips Rust
 # (.github/scripts/needs-rust.mjs decides, and checks its own rules on every run). The last job keeps the name branch
 # protection requires, and fails unless every half that had to run passed.
 name: Checks
@@ -29,12 +29,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # main and manual runs always test everything; a pull request lists its files from the API (no history needed)
+      # Manual runs always test everything. A pull request lists its files from the API (no history needed). A push to main
+      # lists what changed since the last main commit whose checks passed, so a Rust change whose run was cancelled by the
+      # next push still gets tested. An empty list (no such commit, or the API failed) means Rust runs.
       - name: Does it need the Rust tests
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
         run: |
           if [ -n "$PR" ]; then
             gh api "repos/${{ github.repository }}/pulls/$PR/files" --paginate --jq '.[].filename' > changed.txt || : > changed.txt
@@ -42,6 +45,14 @@ jobs:
             if [ "$(wc -l < changed.txt)" -ge 3000 ]; then : > changed.txt; fi
           else
             : > changed.txt
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              passed=$(gh api "repos/$REPO/actions/workflows/checks.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty') || passed=
+              if [ -n "$passed" ]; then
+                gh api "repos/$REPO/compare/$passed...$GITHUB_SHA" --jq 'select(.status == "ahead") | .files[] | .filename, (.previous_filename // empty)' > changed.txt || : > changed.txt
+                # the API lists at most 300 files: a list that long may be cut short, so Rust runs
+                if [ "$(wc -l < changed.txt)" -ge 300 ]; then : > changed.txt; fi
+              fi
+            fi
           fi
           echo "rust=$(node .github/scripts/needs-rust.mjs < changed.txt)" >> "$GITHUB_OUTPUT"
 
@@ -86,12 +97,14 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     env:
-      SKIP_UASSET_TOOL_BUILD: '1'   # the .NET asset tool is only needed to package, not to test (so no submodule)
       # The stable compiler rust-toolchain.toml pins for local and release builds too (it used to ask for nightly, which
       # changes daily, so the cached build never matched)
       RUSTUP_TOOLCHAIN: stable
       CARGO_INCREMENTAL: '0'        # incremental files only bloat the cache on a fresh runner
       CARGO_PROFILE_DEV_DEBUG: '0'  # no debug info: the app crate's test build is about a quarter faster
+      # Only the app's own crates: optimizing them took 193 s of every run against 43 s without, and the tests ran no
+      # slower. Dependencies keep the level Cargo.toml gives them, so main's cache still fits
+      CARGO_PROFILE_DEV_OPT_LEVEL: '0'
     steps:
       # The tests build without the frontend (no custom-protocol feature: nothing embeds dist/)
       - uses: actions/checkout@v4

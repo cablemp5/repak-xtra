@@ -37,10 +37,7 @@ function useFolded(tabs: React.RefObject<HTMLDivElement | null>) {
       const pad = parseFloat(getComputedStyle(head).paddingLeft) + parseFloat(getComputedStyle(head).paddingRight)
       if (title && title.textContent !== seen.text) { seen.text = title.textContent ?? ''; seen.width = 0 }
       seen.width = Math.max(seen.width, title?.scrollWidth ?? 0)
-      // view buttons are measured as they rest, since a hover-opened switcher is wider for a moment
-      const sw = actions?.querySelector<HTMLElement>('.view-switcher-slot .view-switcher')
-      const opened = sw && sw.matches(':hover, :focus-within') ? sw.offsetWidth - (sw.querySelector<HTMLElement>('.active')?.offsetWidth ?? sw.offsetWidth) - 4 : 0
-      const room = head.clientWidth - pad - seen.width - 14 - ((actions?.offsetWidth ?? 0) - Math.max(0, opened)) - 12
+      const room = head.clientWidth - pad - seen.width - 14 - (actions?.offsetWidth ?? 0) - 12
       const need = tabs.current?.scrollWidth ?? 0
       // 24px of slack before unfolding, so a panel sliding open or shut flips it once, not back and forth
       setFolded(was => (was ? room < need + 24 : room < need))

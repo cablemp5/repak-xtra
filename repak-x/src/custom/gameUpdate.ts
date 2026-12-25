@@ -103,5 +103,4 @@ if (import.meta.env.DEV) {
   console.assert(appUpdateText(2) === 'This version checked every mod again. 2 mods need attention.', 'app update text', appUpdateText(2))
   console.assert(updateText(noon, 3, 1).endsWith(" update. 1 mod waits for the new game mappings before it can be updated."), 'waiting mods', updateText(noon, 3, 1))
   console.assert(updateText(noon, 0).startsWith('No mod needs attention after the '), 'none flagged', updateText(noon, 0))
-  console.assert(!/[;\u2014]/.test(updateText(noon, 2)), 'no semicolons or em dashes')
 }

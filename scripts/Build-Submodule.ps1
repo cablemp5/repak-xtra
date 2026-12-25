@@ -25,6 +25,10 @@ if (-not (Get-Command "dotnet" -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
+# The native link step calls vswhere.exe by bare name, and the Visual Studio Installer folder is normally not on PATH
+$vsInstaller = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer"
+if (Test-Path (Join-Path $vsInstaller "vswhere.exe")) { $env:PATH = "$vsInstaller;$env:PATH" }
+
 # Build and Publish
 # We use 'dotnet publish' to create a single-file, self-contained executable
 Write-Host "`nRunning dotnet publish..." -ForegroundColor Cyan

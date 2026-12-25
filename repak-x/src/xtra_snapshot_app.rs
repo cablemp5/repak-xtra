@@ -153,11 +153,11 @@ mod tests {
         assert!(!text.contains("Somebody") && !text.contains("crash"), "nothing of this PC: {text}");
 
         // reset since, then two settings picked again
-        let now = crate::app_settings(&crate::AppState { accent_color: "green".into(), show_hero_bg: false, ..Default::default() });
+        let now = crate::app_settings(&crate::AppState { accent_color: "green".into(), show_hero_icons: false, ..Default::default() });
         let (next, mut changed) = refill(&now, &saved.settings).unwrap();
         changed.sort();
         assert_eq!(changed, ["hideSuffix", "windowOpacity"]);
-        assert_eq!((next.accent_color.as_str(), next.window_opacity, next.hide_suffix, next.show_hero_bg), ("green", 80, false, false));
+        assert_eq!((next.accent_color.as_str(), next.window_opacity, next.hide_suffix, next.show_hero_icons), ("green", 80, false, false));
         assert!(refill(&next, &saved.settings).unwrap().1.is_empty(), "a second restore changes nothing");
     }
 

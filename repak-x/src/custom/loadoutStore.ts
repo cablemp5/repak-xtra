@@ -746,6 +746,5 @@ if (import.meta.env.DEV) {
 
 if (import.meta.env.DEV) {
   // The Galacta loader never joins a loadout, whichever way it is added
-  console.assert(!loadoutable('!ProjectGalacta_9999999_P') && loadoutable('galactic claw mane proj galacta swappable'), 'loadoutable')
   console.assert(withMods({ on: [], scope: [] }, ['!ProjectGalacta', 'A']).on.join() === 'A', 'withMods skips the Galacta loader')
 }

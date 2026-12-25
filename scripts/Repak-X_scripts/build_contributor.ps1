@@ -135,7 +135,7 @@ try {
         # Build UAssetToolNative AOT library from submodule
         Write-Info "Building UAssetToolNative (AOT DLL) from submodule..."
         # The AOT link step calls vswhere.exe by bare name; it lives in the VS
-        # Installer folder, which is normally not on PATH (same fix as uasset_app/build.rs)
+        # Installer folder, which is normally not on PATH
         $vsInstaller = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer"
         if (Test-Path (Join-Path $vsInstaller "vswhere.exe")) {
             $env:PATH = "$vsInstaller;$env:PATH"
@@ -224,14 +224,8 @@ try {
         Write-Info "Pre-seeded UAssetTool binaries for rust build"
     }
     
-    # Tell build.rs to skip building UAssetTool
-    $env:SKIP_UASSET_TOOL_BUILD = "1"
-
     & npx tauri @tauriArgs
     $tauriExitCode = $LASTEXITCODE
-
-    # Clean up env var
-    Remove-Item Env:\SKIP_UASSET_TOOL_BUILD
 
     Pop-Location
 

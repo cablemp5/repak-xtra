@@ -3,22 +3,20 @@ import type React from 'react'
 import { useEffect, useRef } from 'react'
 import { cue } from './sounds'
 
-const START = 6        // px a card press moves before it becomes a drag (less stays a click)
 const SWIPE = 10       // SwipeDelete's own start: past this sideways first, the press is its swipe
 const RELEASED = ['pointerup', 'pointercancel', 'pointerdown'] // what ends the wait for a held button's release (a new press: it was missed)
 const OPEN_AFTER = 600 // ms resting on a closed folder before it opens
-// Controls on a row keep their own job (SwipeDelete's list, plus the Library's own fields and hold buttons)
-const NO_DRAG = 'input, textarea, select, a, [role="switch"], [role="checkbox"], button:not(.mod-name-button), [contenteditable="true"], .mod-checkbox-wrapper, .mod-switch-wrapper, .hold-delete, .number-input-container'
+// Controls on a row keep their own job (SwipeDelete's list, plus the Library's own fields)
+const NO_DRAG = 'input, textarea, select, a, [role="switch"], [role="checkbox"], button:not(.mod-name-button), [contenteditable="true"], .mod-checkbox-wrapper, .mod-switch-wrapper, .number-input-container'
 
 /** true when a press is a drag, false not yet, null when it is a swipe: sideways past 10px first is SwipeDelete's */
-export const dragStart = (dx: number, dy: number, swipeRow: boolean): boolean | null =>
-  swipeRow ? (dy > SWIPE && dy >= dx ? true : dx >= SWIPE ? null : false) : Math.hypot(dx, dy) >= START
+export const dragStart = (dx: number, dy: number): boolean | null =>
+  dy > SWIPE && dy >= dx ? true : dx >= SWIPE ? null : false
 
 if (import.meta.env.DEV) {
-  console.assert(dragStart(0, 11, true) === true && dragStart(11, 11, true) === true, 'modDrag: a list row drags on an up or down first move')
-  console.assert(dragStart(10, 4, true) === null && dragStart(12, 11, true) === null, 'modDrag: a sideways first move on a list row is the swipe')
-  console.assert(dragStart(3, 9, true) === false, 'modDrag: a list row waits until a move picks a side')
-  console.assert(dragStart(5, 0, false) === false && dragStart(6, 0, false) === true, 'modDrag: a card drags after 6px any way')
+  console.assert(dragStart(0, 11) === true && dragStart(11, 11) === true, 'modDrag: a list row drags on an up or down first move')
+  console.assert(dragStart(10, 4) === null && dragStart(12, 11) === null, 'modDrag: a sideways first move on a list row is the swipe')
+  console.assert(dragStart(3, 9) === false, 'modDrag: a list row waits until a move picks a side')
 }
 
 /** countFor: how many mods a drag from this one moves (0: it cannot be dragged, a built-in row). */
@@ -36,7 +34,6 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
     const path = card?.dataset.modPath
     if (!card || !path || !live.current.countFor(path) || card.querySelector('.mod-rename-input')) return // a rename in progress keeps the row
     const list = e.currentTarget
-    const swipeRow = Boolean(card.closest('.view-list, .view-list-compact'))
     const sx = e.clientX, sy = e.clientY, pointerId = e.pointerId
     let x = sx, y = sy, frame = 0, openTimer = 0, buttons = 1
     let ghost: HTMLDivElement | null = null, target: HTMLElement | null = null, moving = -1
@@ -136,7 +133,7 @@ export function useModDrag(onDrop: (path: string, folderId: string) => void, cou
       y = ev.clientY
       if (!(buttons & 1)) { end(true); return } // left let go while another button is held: a move, no pointerup
       if (!ghost) {
-        const go = dragStart(Math.abs(x - sx), Math.abs(y - sy), swipeRow)
+        const go = dragStart(Math.abs(x - sx), Math.abs(y - sy))
         if (go === null) detach()
         if (!go) return
         begin()

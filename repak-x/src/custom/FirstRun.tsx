@@ -55,11 +55,11 @@ const realMods = (mods: Mod[]) => mods.filter(m => loadoutable(modKey(m.path)) &
 const openUrl = (url: string) => import('@tauri-apps/plugin-shell').then(m => m.open(url)).catch(() => window.open(url, '_blank'))
 
 type Flow = { smart: Proposal[]; shots: { l: Proposal; path: string }[] }
-export function Choice({ stage, title, text, icon, onClick, disabled, hint }: { stage: React.ReactNode; title: string; text: string; icon?: React.ReactNode; onClick: () => void; disabled?: boolean; hint?: string }) {
+export function Choice({ stage, title, text, icon, onClick, disabled, hint }: { stage: React.ReactNode; title: string; text?: string; icon?: React.ReactNode; onClick: () => void; disabled?: boolean; hint?: string }) {
   return (
     <button type="button" className="ob-choice" onClick={onClick} disabled={disabled} title={hint}>
       <span className="wi-stage ob-stage" aria-hidden="true">{stage}</span>
-      <span className="ob-choice-text"><b>{icon}{title}</b><span>{text}</span></span>
+      <span className="ob-choice-text"><b>{icon}{title}</b>{text && <span>{text}</span>}</span>
     </button>
   )
 }
@@ -129,15 +129,15 @@ function FirstMod({ mods, details, addFiles, finish }: { mods: Mod[]; details?: 
     <>
       <div className="wi-head">
         <h2 className="wi-title" id="fr-title">{count ? `${plural(count, 'mod')} found` : 'Add your first mod'}</h2>
-        <p className="wi-lede">{count ? (canGroup ? 'We found mods you can switch on together. Review the suggested groups or go straight to Loadouts.' : 'Your mods are already in Library. Open Loadouts to switch between saved sets, or add another mod below.') : 'Drop your download here or choose a file below. Review the mod, then select “Install and save loadout”.'}</p>
+        <p className="wi-lede">{count && !available ? 'Previews are unavailable. You can still install mods and switch loadouts.' : count ? (canGroup ? 'We found mods you can switch on together. Review the suggested groups or go straight to Loadouts.' : 'Your mods are already in Library. Open Loadouts to switch between saved sets, or add another mod below.') : 'Drop your download here or choose a file below. Review the mod, then select “Install and save loadout”.'}</p>
       </div>
       <div className="modal-body fr-body ob-choices">
-        {canGroup ? <Choice onClick={sort} stage={<Smart f={{ smart, shots }} />} title="Smart loadouts" text="Review suggested groups and keep the ones you want." />
-          : <Choice onClick={() => void openUrl(NEXUS)} stage={<img className="ob-nexus" src={nexusBanner} alt="" />} title="Browse Nexus Mods" text="Download a Marvel Rivals mod, then drag it here from Downloads." />}
-        <Choice onClick={addFiles} stage={<Upload className="ob-upload" size={38} strokeWidth={1.5} />} title="Choose a file" text="Pick a .zip, .rar, .7z or .pak file. No need to unzip it." />
-        <p className="fr-hint">{!available ? 'Previews are unavailable. You can still install and use mods.' : auto
+        {canGroup ? <Choice onClick={sort} stage={<Smart f={{ smart, shots }} />} title="Smart loadouts" />
+          : <Choice onClick={() => void openUrl(NEXUS)} stage={<img className="ob-nexus" src={nexusBanner} alt="" />} title="Browse Nexus Mods" text={count ? undefined : "Download a Marvel Rivals mod, then drag it here from Downloads."} />}
+        <Choice onClick={addFiles} stage={<Upload className="ob-upload" size={38} strokeWidth={1.5} />} title="Choose a file" text={count ? undefined : "Pick a .zip, .rar, .7z or .pak file. No need to unzip it."} />
+        {!count && <p className="fr-hint">{!available ? 'Previews are unavailable. You can still install and use mods.' : auto
           ? 'Save a loadout to switch the mod on or off and see its preview when available.'
-          : 'Automatic previews are off. You can generate previews in Loadouts.'}</p>
+          : 'Automatic previews are off. You can generate previews in Loadouts.'}</p>}
       </div>
     </>
   )

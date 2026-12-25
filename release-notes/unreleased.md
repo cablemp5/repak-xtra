@@ -1,3 +1,25 @@
+- Removed the Library's Grid and Compact grid views, leaving List and By loadout
+- Removed the Hero art behind the mod setting, which no longer changed anything
+- Changed the Welcome page to show solid hero portraits on a plain background
+- Changed the setup choice cards to a plain background
+- Removed the sound that played on each step of Mod setup
+- Added the missing rarity for four Nightcrawler costumes
+- Changed Guides to show all three steps together, with larger screenshots on click
+- Removed the preview renderer icon from loadout cards, so it only shows on the loadout's own page
+- Changed the example loadouts in Mod setup to light up as each step finishes
+- Removed extra text from the setup choice cards when you already have mods
+- Fixed sound mods from the Sound Editor staying silent in game, so install yours again and replace the old copy
+- Added trim and volume for the sounds you upload to the Sound Editor, under Adjust
+- Added one Swap sound button in place of Built in and Upload, with Upload at the top of its menu
+- Added Undo when a new sound takes the place of one you uploaded
+- Removed the built-in sounds the app generated, and kept the ones you already picked
+- Fixed the swapped names of the ultimate voice line groups, now Your and Enemy Ultimate and Ally Ultimate
+- Changed the installer's messages to name the file in the way, show its folder, and say how to fix it
+- Fixed the app not opening on PCs without Microsoft's Visual C++ files
+- Changed the installer to offer Retry and a Microsoft download link when WebView2 cannot be installed
+- Added a check that names any file an antivirus removed before the installer says the app is ready
+- Removed the option to skip a locked file during setup, which could leave old and new files mixed
+- Changed the installer to go to its last page on its own when it finishes
 - Fixed settings, tags, and the mods folder going back to defaults when another program held the settings file as the app opened
 - Fixed the app removing its own files at the next start when it had undone a cut-off update but could not delete the leftover update folder
 - Fixed deleted tags staying on mods
@@ -11,7 +33,6 @@
 - Fixed the Asset Explorer crashing or showing another mod's details after a refresh
 - Fixed the Asset Explorer listing a file as a conflict when the other mod with it is hidden
 - Fixed the mod filter in the Asset Explorer opening to a blank list after scrolling it
-- Fixed the V key not switching the Library view
 - Fixed the newest heroes not being recognized from file names
 - Fixed the Future Foundation costumes of Invisible Woman and The Thing having the ID of another costume
 - Fixed the Galacta tag, the Nexus tag, and the ban risk warning not showing on mods with no other tag

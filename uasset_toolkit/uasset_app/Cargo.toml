@@ -20,5 +20,3 @@ tokio.workspace = true
 anyhow.workspace = true
 log = "0.4"
 libloading = "0.8"
-
-[build-dependencies]

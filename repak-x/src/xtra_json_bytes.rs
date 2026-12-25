@@ -102,53 +102,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Bench of the Rust half of one round trip (REPAKXTRA_JSON), no IPC: the webview half is bench-json-frontend.mjs.
-    #[test]
-    #[ignore]
-    fn bench_json_round_trip() {
-        let src = std::env::var("REPAKXTRA_JSON").expect("REPAKXTRA_JSON: a material JSON file");
-        let out = std::env::temp_dir().join(format!("xtra-json-bench-{}.json", std::process::id()));
-        // the body the webview would send, made before the clock starts
-        let text = String::from_utf8(read_json_file(&src).unwrap()).unwrap();
-        let body: Vec<u8> = text.as_bytes().to_vec();
-        let t = std::time::Instant::now();
-        let answer = read_json_file(&src).unwrap(); // the response body, as is
-        let ms_read = t.elapsed().as_secs_f64() * 1000.0;
-        let t = std::time::Instant::now();
-        let owned = body.clone(); // the request body crossing the blocking call
-        write_json_file(out.to_str().unwrap(), &owned).unwrap();
-        let ms_write = t.elapsed().as_secs_f64() * 1000.0;
-        assert_eq!(std::fs::read(&out).unwrap(), answer);
-        let _ = std::fs::remove_file(&out);
-        println!("BENCH_RUST read_ms={ms_read:.2} write_ms={ms_write:.2} total_ms={:.2} bytes={}", ms_read + ms_write, answer.len());
-    }
-
-    /// Bench materials via the Updater's steps: REPAKXTRA_PAKS, REPAKXTRA_USMAP, REPAKXTRA_MODS (.utocs joined by ;), REPAKXTRA_OUT.
-    #[test]
-    #[ignore]
-    fn make_bench_materials() {
-        use crate::vfx_updater::{pipeline, progress::NoOpProgressSink};
-        let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
-        let (paks, usmap, out) = (env("REPAKXTRA_PAKS"), env("REPAKXTRA_USMAP"), std::path::PathBuf::from(env("REPAKXTRA_OUT")));
-        crate::xtra_vfx::tune_dotnet_gc();
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        let tool = std::path::PathBuf::from(uasset_toolkit::native_library_path().unwrap());
-        let sink = &NoOpProgressSink;
-        rt.block_on(async {
-            crate::vfx_updater::uasset_tool::ensure_vfx_uat_session(&tool).await.unwrap();
-            for (i, m) in env("REPAKXTRA_MODS").split(';').filter(|m| !m.is_empty()).enumerate() {
-                let (ex, js) = (out.join(format!("m{i}-uasset")), out.join(format!("m{i}-json")));
-                let got = pipeline::step_extract_mod_assets(&tool, &paks, m, ex.to_str().unwrap(), sink).await;
-                println!("MOD {m}: extracted {:?}", got.as_ref().map(|g| g.len()));
-                if got.is_err() { continue; }
-                let json = pipeline::step_convert_mod_to_json(&tool, &usmap, ex.to_str().unwrap(), js.to_str().unwrap(), sink).await;
-                for f in json.unwrap_or_default() {
-                    println!("JSON {} {}", std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0), f);
-                }
-            }
-        });
-    }
-
     #[test]
     fn a_write_makes_its_folder() {
         let d = dir("mk");
