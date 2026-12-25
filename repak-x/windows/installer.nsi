@@ -35,7 +35,8 @@ ManifestDPIAwareness PerMonitorV2
   ${While} $R9 != ""
     ${If} $R9 != "${MAINBINARYNAME}.exe"
       FindClose $R8
-      MessageBox MB_ICONEXCLAMATION|MB_OK "Another copy may use this folder. Keep each edition in its own folder and try again." /SD IDOK
+      MessageBox MB_ICONEXCLAMATION|MB_YESNO "$R9 is in the folder ${PRODUCTNAME} uses:$\r$\n$INSTDIR$\r$\n$\r$\n${PRODUCTNAME} needs a folder of its own. Move $R9 to another folder, or delete it if you don't use it, then try again.$\r$\n$\r$\nOpen the folder now?" /SD IDNO IDNO +2
+        ExecShell "open" "$INSTDIR"
       SetErrorLevel 2
       Abort
     ${EndIf}
@@ -51,12 +52,20 @@ ManifestDPIAwareness PerMonitorV2
     ${If} ${Errors}
       IfSilent 0 +2
         Abort
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${PRODUCTNAME} is open. Close it, then click Retry." IDRETRY retry_${RepakxtraID}
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Windows won't let ${MAINBINARYNAME}.exe be changed in this folder:$\r$\n$INSTDIR$\r$\n$\r$\nClose ${PRODUCTNAME}, then click Retry. If it isn't open, restart your PC and try again." IDRETRY retry_${RepakxtraID}
       Abort
     ${EndIf}
     FileClose $R9
   ${EndIf}
   !undef RepakxtraID
+!macroend
+
+; repakxtra: stops the install when a file it wrote is gone. Retry looks again, after the user restores it
+!macro RepakxtraCheckFile file
+  ${IfNot} ${FileExists} "$INSTDIR\${file}"
+    StrCpy $R9 "${file}"
+    Call FileMissing
+  ${EndIf}
 !macroend
 
 !define WEBVIEW2APPGUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
@@ -147,6 +156,10 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   !include MultiUser.nsh
 !endif
 
+; repakxtra: a file that cannot be written offers Retry or Cancel, never Ignore: skipping one leaves old and new files mixed
+AllowSkipFiles off
+FileErrorText "" "Setup can't write this file:$\r$\n$0$\r$\n$\r$\nClose ${PRODUCTNAME}, then click Retry. If that doesn't help, restart your PC and run setup again."
+
 ; Installer icon
 !if "${INSTALLERICON}" != ""
   !define MUI_ICON "${INSTALLERICON}"
@@ -206,14 +219,11 @@ Var AppStartMenuFolder
 !insertmacro MUI_PAGE_STARTMENU Application $AppStartMenuFolder
 
 ; 6. Installation page
-!define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "Installation complete"
-!define MUI_INSTFILESPAGE_FINISHHEADER_SUBTEXT "${PRODUCTNAME} is installed. Click Next to finish."
+; repakxtra: it moves on to the finish page by itself (SetAutoClose in Section Install), a failed install stays on its log
 !insertmacro MUI_PAGE_INSTFILES
 
 ; 7. Finish page
-;
-; Don't auto jump to finish page after installation page,
-; because the installation page has useful info that can be used debug any issues with the installer.
+; Keeps MUI from closing the uninstaller's page too
 !define MUI_FINISHPAGE_NOAUTOCLOSE
 ; repakxtra: two choices, both on: open the app, and a desktop shortcut (the same <product>.lnk the app's setup step
 ; counts, xtra_shortcut.rs). A passive or silent run never shows this page, so its Install section makes the shortcut
@@ -383,6 +393,7 @@ Section WebView2
     ;
     ; Skip if updating
     ${If} $UpdateMode <> 1
+      get_webview2:
       !if "${INSTALLWEBVIEW2MODE}" == "downloadBootstrapper"
         Delete "$TEMP\MicrosoftEdgeWebview2Setup.exe"
         DetailPrint "$(webview2Downloading)"
@@ -392,7 +403,7 @@ Section WebView2
           DetailPrint "$(webview2DownloadSuccess)"
         ${Else}
           DetailPrint "$(webview2DownloadError)"
-          Abort "$(webview2AbortError)"
+          Goto webview2_failed
         ${EndIf}
         StrCpy $6 "$TEMP\MicrosoftEdgeWebview2Setup.exe"
         Goto install_webview2
@@ -422,10 +433,16 @@ Section WebView2
         ExecWait "$6 ${WEBVIEW2INSTALLERARGS} /install" $1
         ${If} $1 = 0
           DetailPrint "$(webview2InstallSuccess)"
-        ${Else}
-          DetailPrint "$(webview2InstallError)"
-          Abort "$(webview2AbortError)"
+          Goto webview2_done
         ${EndIf}
+        DetailPrint "$(webview2InstallError)"
+      ; repakxtra: says what to do. Cancel offers the same Microsoft installer through the browser
+      webview2_failed:
+        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${PRODUCTNAME} needs Microsoft WebView2, and setup couldn't install it.$\r$\n$\r$\nCheck your internet connection, then click Retry." /SD IDCANCEL IDRETRY get_webview2
+        MessageBox MB_YESNO|MB_ICONQUESTION "Download WebView2 from Microsoft in your browser instead?$\r$\n$\r$\nOpen the file it downloads, then run this setup again." /SD IDNO IDNO +2
+          ExecShell "open" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+        SetErrorLevel 2
+        Abort "$(webview2AbortError)"
       webview2_done:
     ${EndIf}
   ${Else}
@@ -562,6 +579,12 @@ Section Install
     WriteRegStr SHCTX "${UNINSTKEY}" "HelpLink" "${HOMEPAGE}"
   !endif
 
+  ; repakxtra: an antivirus can take a file right after it is written, so setup never says ready without looking
+  !insertmacro RepakxtraCheckFile "${MAINBINARYNAME}.exe"
+  {{#each resources}}
+    !insertmacro RepakxtraCheckFile "{{this.[1]}}"
+  {{/each}}
+
   ; Create start menu shortcut
   !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
     Call CreateOrUpdateStartMenuShortcut
@@ -582,10 +605,7 @@ Section Install
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
 
-  ; Auto close this page for passive mode
-  ${If} $PassiveMode = 1
-    SetAutoClose true
-  ${EndIf}
+  SetAutoClose true
 SectionEnd
 
 Function .onInstSuccess
@@ -843,6 +863,15 @@ Section Uninstall
     SetAutoClose true
   ${EndIf}
 SectionEnd
+
+; repakxtra: $R9 is the missing file's path inside $INSTDIR
+Function FileMissing
+  ${DoUntil} ${FileExists} "$INSTDIR\$R9"
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "This file disappeared right after setup wrote it:$\r$\n$INSTDIR\$R9$\r$\n$\r$\nAn antivirus most likely removed it. Open Windows Security > Virus & threat protection > Protection history, pick the file, choose Actions > Restore, then click Retry. If you use another antivirus, restore it there." /SD IDCANCEL IDRETRY +3
+      SetErrorLevel 2
+      Abort "Setup stopped because $R9 is missing."
+  ${Loop}
+FunctionEnd
 
 Function RestorePreviousInstallLocation
   ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""

@@ -14,3 +14,9 @@
 - Added Undo when a new sound takes the place of one you uploaded
 - Removed the built-in sounds the app generated, and kept the ones you already picked
 - Fixed the swapped names of the ultimate voice line groups, now Your and Enemy Ultimate and Ally Ultimate
+- Changed the installer's messages to name the file in the way, show its folder, and say how to fix it
+- Fixed the app not opening on PCs without Microsoft's Visual C++ files
+- Changed the installer to offer Retry and a Microsoft download link when WebView2 cannot be installed
+- Added a check that names any file an antivirus removed before the installer says the app is ready
+- Removed the option to skip a locked file during setup, which could leave old and new files mixed
+- Changed the installer to go to its last page on its own when it finishes

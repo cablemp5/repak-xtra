@@ -317,7 +317,8 @@ function Fail([string]$msg) {
 }
 $waitFor = [int]$env:RX_PID
 while (Get-Process -Id $waitFor -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 300 }
-$shipped = @((Split-Path $exe -Leaf), 'uassettool-cli.exe')
+# The preview reader's programs too: one still running holds a file setup must replace
+$shipped = @((Split-Path $exe -Leaf), 'uassettool-cli.exe', 'python.exe', 'Cue4Export.exe', 'vgmstream-cli.exe')
 "#, stop_left_tools!(), r#"
 $full = { param($p) try { (Get-Item -LiteralPath $p -ErrorAction Stop).FullName.TrimEnd('\') } catch { $p.TrimEnd('\') } }
 try { $roots += @((& $full $target) + '\') } catch { } # Left also finds what a failed new copy left running
@@ -1531,6 +1532,22 @@ mod tests {
         drop(lock);
         assert_eq!(code, Some(0));
         assert_eq!(fs::read(app.join("run.cmd")).unwrap(), says_edition());
+        let _ = fs::remove_dir_all(app.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn a_preview_still_running_from_an_installed_copy_is_stopped_before_setup() {
+        let (mut script, app, _, mut busy) = install_start_with("inst-busy", &says_edition(), crate::xtra_edition::NAME, "exit /b 0", true, &[], |temp| {
+            let dir = temp.parent().unwrap().join("app").join(r"data\preview-reader\python");
+            fs::create_dir_all(&dir).unwrap();
+            fs::copy(r"C:\Windows\System32\PING.EXE", dir.join("python.exe")).unwrap();
+            crate::hidden_command(dir.join("python.exe")).args(["-n", "600", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap()
+        });
+        let code = script.wait().unwrap().code();
+        let stopped = busy.try_wait().unwrap().is_some();
+        let _ = busy.kill();
+        assert_eq!(code, Some(0));
+        assert!(stopped, "the preview was stopped");
         let _ = fs::remove_dir_all(app.parent().unwrap().parent().unwrap());
     }
 
