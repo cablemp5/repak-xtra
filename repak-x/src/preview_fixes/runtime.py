@@ -7,7 +7,6 @@ import sys
 from pathlib import Path
 
 kit = Path(os.environ["REPAKXTRA_KIT"])
-rim_on = os.environ.get("REPAKXTRA_RIM", "0") == "1"   # Settings > Previews, off unless switched on
 runtime = Path(__file__).resolve().parent
 # --prepare (xtra_viewer.rs prepare_mod_viewer): the kit's own arguments do not know it, a --viewer run then only unpacks
 prepare = "--prepare" in sys.argv
@@ -42,7 +41,7 @@ def _fingerprint():
             if rp.is_file():
                 rs = rp.stat()
                 h.update(f"kit_{name}:{rs.st_size}:{rs.st_mtime_ns}\0".encode())
-    h.update(f"flags:{int(rim_on)}:{int(draw_three)}:{int(skip_blender_patch)}:{int(viewer_mode)}:{int(prepare)}:{int(has_repak)}".encode())
+    h.update(f"flags:{int(draw_three)}:{int(skip_blender_patch)}:{int(viewer_mode)}:{int(prepare)}:{int(has_repak)}".encode())
     return h.hexdigest()[:16]
 
 
@@ -69,7 +68,7 @@ def _build_patched():
         marker = "# Lobby and gameplay materials share names"
         if marker not in source or mesh_path not in source:
             raise RuntimeError("This preview kit needs an update before the renderer fixes can be applied.")
-        hooks = [   # (the kit's line, with the fix added): the slot's material, which translucent slots stay hidden, the glow pass, the rim light and its panels, the final result, each saved render
+        hooks = [   # (the kit's line, with the fix added): the slot's material, which translucent slots stay hidden, the glow pass, the final result, each saved render
             ('{"galaxy": galaxy_material, "torch": torch_body_material}.get(kind, game_material)(name, info, chain)', "fix_material(kind, name, info, chain)"),
             ("if translucent or empty or effect or", "if (translucent and not layer_kind(name, info, chain)) or empty or effect or"),
             ("# Emission only: every surface black and matte", "drop_added_glow()\n# Emission only: every surface black and matte"),
@@ -88,17 +87,14 @@ def _build_patched():
             ('        tinted = mix(sparkle, vec(chain, key + "_Color", (0.6, 0.8, 1.0)), 1.0, "MULTIPLY")', '        tinted = mix(sparse_cells(N, L, win, mix, sparkle, key, tile, chain), vec(chain, key + "_Color", (0.6, 0.8, 1.0)), 1.0, "MULTIPLY")'),
             ('            stars = mix(stars, layer, 0.45, "ADD")', '            stars = mix(stars, dust_color(mix, layer, chain), 0.45 * dust_gain(chain), "ADD")'),
             ('        stars = mix(stars, tinted, 0.9, "ADD")', '        stars = mix(stars, tinted, 0.9 * sparkle_gain(chain), "ADD")'),
-            ('rim = sun("rim", 7.0, (0.75, 0.92, 1.0), 2)', 'rim = sun("rim", RIM_SUN if RIM_ON else 7.0, RIM_SUN_COLOR if RIM_ON else (0.75, 0.92, 1.0), 2)\nif RIM_ON:\n    studio_lights()'),
-            ('    rim.rotation_euler = aim(-d * 0.9 + rt * 0.75 + Vector((0, 0, 0.25)))\n', '    rim.rotation_euler = aim(-d * 0.9 + rt * 0.75 + Vector((0, 0, 0.25)))\n    place_studio(STUDIO, d, rt)\n'),
             # A painted jelly skin (King of the Cosmos, Cosmic Kumiho's body): unlit, as Rotate in 3D draws it (cosmic_tuning.py viewer_jelly)
             ('        bsdf.inputs["Coat Tint"].default_value = (0.75 + 0.25 * rim[0] * k, 0.75 + 0.25 * rim[1] * k, 0.75 + 0.25 * rim[2] * k, 1)\n',
              '        bsdf.inputs["Coat Tint"].default_value = (0.75 + 0.25 * rim[0] * k, 0.75 + 0.25 * rim[1] * k, 0.75 + 0.25 * rim[2] * k, 1)\n        viewer_jelly(m, bsdf, N, L, mix, screen, tiles, base_col, stars, mask, chain)\n'),
-            # the glow's frames first: interior_rim turns every material into a depth mask in Raw colour and never puts them
-            # back. flow_frames leaves the size and format at its frames' (FLOW_SCALE, TGA): the depth render must match the still
-            ('print("RESULT " + json.dumps({"ok": True, "renders"', '_pct = sc.render.resolution_percentage\nflow_frames(job, glowing)\nsc.render.resolution_percentage = _pct; sc.render.image_settings.file_format = "PNG"\ninterior_rim(renders)\nprint("RESULT " + json.dumps({"ok": True, "renders"'),
+            # last: it leaves every material's glow and the render size and format at its frames'
+            ('print("RESULT " + json.dumps({"ok": True, "renders"', 'flow_frames(job, glowing)\nprint("RESULT " + json.dumps({"ok": True, "renders"'),
             # the idle the action really came from (borrowed_pose.py): a later clip that fails to load leaves the loop's `path` on it
             ('        A.animation_data.action = act\n', '        A.animation_data.action = act\n        posed_from = path\n'),
-            ('    renders[view["name"]] = sc.render.filepath\n', '    renders[view["name"]] = sc.render.filepath\n    constellations(sc.render.filepath)\n    screen_rim(sc.render.filepath)\n    flow_still(sc.render.filepath)\n'),
+            ('    renders[view["name"]] = sc.render.filepath\n', '    renders[view["name"]] = sc.render.filepath\n    constellations(sc.render.filepath)\n    flow_still(sc.render.filepath)\n'),
         ]
         if any(old not in source for old, _ in hooks):
             raise RuntimeError("This preview kit needs an update before the material fixes can be applied.")
@@ -133,9 +129,9 @@ def _build_patched():
         finally:
             _da.read_track = whole
 ''' + pose_loop, 1)
-        fix = f"RIM_ON = {rim_on}\n" + "\n".join(
+        fix = "\n".join(
             (runtime / f).read_text(encoding="utf-8")
-            for f in ("galactic_mane.py", "material_rim.py", "translucent_layers.py", "screen_rim.py", "studio_lights.py", "cosmic_tuning.py", "flow_anim.py", "borrowed_pose.py"))
+            for f in ("galactic_mane.py", "material_fixes.py", "translucent_layers.py", "cosmic_tuning.py", "flow_anim.py", "borrowed_pose.py"))
         # A skin on another skin's mesh (skin_blueprint.py): its blueprint's material in each slot, by name (an empty entry keeps
         # the mesh's). M_Hide, the game's invisible material, hides its slot: drawn, it was a plain gray shape
         slots = ('_names = job.get("slot_materials") or []\n'
@@ -321,13 +317,11 @@ def _build_patched():
         raise RuntimeError("This preview kit does not support the app's animated glow. Update it in Setup.")
     for old, new in cleanup:
         source = source.replace(old, new, 1)
-    # The "before" pictures (<key>.vanilla.png) are cached per look: the rim setting is part of that look, so a vanilla made under
-    # the other setting is rendered again the next time a preview of that hero is generated. Mod previews keep their fingerprint,
-    # so nothing else is rendered again by the setting.
+    # The "before" pictures (<key>.vanilla.png) are cached per renderer
     vanilla_dir = 'f"v{VERSION}-{game_stamp(cfg)}"'
     if source.count(vanilla_dir) != 2:
         raise RuntimeError("This preview kit does not support the app's before pictures. Update it in Setup.")
-    source = source.replace(vanilla_dir, 'f"v{VERSION}' + ("t" if os.environ.get("REPAKXTRA_DRAW") == "three" else "") + ("r" if rim_on else "") + '-{game_stamp(cfg)}"')
+    source = source.replace(vanilla_dir, 'f"v{VERSION}' + ("t" if os.environ.get("REPAKXTRA_DRAW") == "three" else "") + '-{game_stamp(cfg)}"')
     # VFX palette cards use smaller labels and matching spacing. ANIM 9 retries cached empty results now that stripped
     # sound PAKs can be read. ANIM 10 renders animation previews again, one per emote and the
     # mod's UI after them (emote_split.py). ANIM 11 retries "nothing to show" once (skin_blueprint.py). ANIM 12 retries it once
@@ -498,8 +492,7 @@ def _build_patched():
 '''
     if source.count(open_blender) == 1:
         source = source.replace(open_blender, '        cls.proc = kept([str(bl), "-b", "--factory-startup", "--python", str(BLENDER_SERVER)], {"REPAKXTRA_STAGES": "1"})\n', 1)
-    # A different fingerprint regenerates cached renders as they are requested. The rim setting is not part of it: changing
-    # the setting must not render every preview again
+    # A different fingerprint regenerates cached renders as they are requested
     # (10001: painted galaxy skins, flow lines and their animation. 10002: blueprint skins, galaxy masks and sprites, borrowed
     # idles, no shell outline: cached previews and before pictures render again once. 10003: mesh swaps fitted to another
     # body keep their own proportions in the lobby pose, borrowed_pose.py. Three.js 10009: metal trims reflect as in game,

@@ -1039,14 +1039,12 @@ fn reader_command(paks: Option<PathBuf>, optional_kit: bool, blender: Option<Pat
     }
     let runtime = previews_dir().join("runtime");
     std::fs::create_dir_all(&runtime).map_err(|e| format!("Could not prepare preview fixes: {e}"))?;
-    const FIXES: [(&str, &str); 19] = [
+    const FIXES: [(&str, &str); 17] = [
         ("runtime.py", include_str!("preview_fixes/runtime.py")),
         ("three_preview.py", include_str!("preview_fixes/three_preview.py")),
         ("galactic_mane.py", include_str!("preview_fixes/galactic_mane.py")),
-        ("material_rim.py", include_str!("preview_fixes/material_rim.py")),
+        ("material_fixes.py", include_str!("preview_fixes/material_fixes.py")),
         ("translucent_layers.py", include_str!("preview_fixes/translucent_layers.py")),
-        ("screen_rim.py", include_str!("preview_fixes/screen_rim.py")),
-        ("studio_lights.py", include_str!("preview_fixes/studio_lights.py")),
         ("cosmic_tuning.py", include_str!("preview_fixes/cosmic_tuning.py")),
         ("flow_anim.py", include_str!("preview_fixes/flow_anim.py")),
         ("flow_compose.py", include_str!("preview_fixes/flow_compose.py")),
@@ -1103,7 +1101,6 @@ fn reader_command(paks: Option<PathBuf>, optional_kit: bool, blender: Option<Pat
         cmd.env("REPAKXTRA_BLENDER", b);
     }
     // The game's key comes from the app (the same one it installs mods with), so the kit carries none
-    cmd.env("REPAKXTRA_RIM", "0");
     cmd.env("REPAKXTRA_KEEP_IDLE", if faster_on() { "300" } else { "60" });
     cmd.env("REPAKXTRA_AES", format!("0x{}", crate::install_mod::AES_KEY_HEX.trim_start_matches("0x")));
     #[cfg(windows)]

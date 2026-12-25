@@ -241,6 +241,16 @@ def constellation_lines(w, h, inside, seed=7):
     return out
 
 
+def box_blur(a, r):
+    """A (2r+1) square mean of a 2D array, edges repeated."""
+    k = 2 * r + 1
+    for axis in (0, 1):
+        pad = [(0, 0), (0, 0)]; pad[axis] = (r + 1, r)
+        c = np.cumsum(np.pad(a, pad, mode="edge"), axis=axis, dtype=np.float64)
+        a = (np.take(c, range(k, c.shape[axis]), axis=axis) - np.take(c, range(0, c.shape[axis] - k), axis=axis)) / k
+    return a
+
+
 def constellations(path):
     """Thin blue constellation lines with a brighter star at each end, over a jelly skin in the saved render: the game draws
     them from its Dynamic* line parameters, the kit had none."""

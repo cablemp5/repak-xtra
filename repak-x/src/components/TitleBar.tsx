@@ -5,7 +5,6 @@ import { CgMaximizeAlt } from "react-icons/cg";
 import { MdMinimize } from "react-icons/md";
 import { GrClose } from 'react-icons/gr';
 import './TitleBar.css';
-import ModularLogo from './ui/ModularLogo';
 import { APP_NAME } from '../custom/edition' // repakxtra
 
 interface TitleBarProps {
@@ -78,8 +77,6 @@ const TitleBar = ({ title = APP_NAME, hideMaximize = false }: TitleBarProps) => 
     return (
         <div className={`titlebar ${isFocused ? 'focused' : 'blurred'}`}>
             <div className="titlebar-drag-region" data-tauri-drag-region>
-                {/* Icon and Title */}
-                <ModularLogo size={16} className="titlebar-icon" />
                 <span className="titlebar-title">{title}</span>
             </div>
 

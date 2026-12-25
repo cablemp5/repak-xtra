@@ -4,40 +4,34 @@ import { focusPending } from './libraryFocus'
 
 /** Below this many mods every row is mounted, as before (small libraries pay nothing). */
 export const WINDOW_FROM = 150
-const OVERSCAN = 6 // visual rows above and below the viewport
+const OVERSCAN = 6 // rows above and below the viewport
 const FIRST = 60 // rows mounted before the first measurement
 
-export type Metrics = { cols: number; pitch: number; gap: number; offset: number; viewport: number }
+export type Metrics = { pitch: number; gap: number; offset: number; viewport: number }
 
 /** the slice grows to keep every index in `pins` mounted */
 export function rowWindow(count: number, m: Metrics, scrollTop: number, pins: number[] = []) {
-  const rows = Math.ceil(count / m.cols)
   let first = Math.max(0, Math.floor((scrollTop - m.offset) / m.pitch) - OVERSCAN)
-  let last = Math.min(rows, Math.ceil((scrollTop - m.offset + m.viewport) / m.pitch) + OVERSCAN)
+  let last = Math.min(count, Math.ceil((scrollTop - m.offset + m.viewport) / m.pitch) + OVERSCAN)
   for (const i of pins) {
     if (i < 0 || i >= count) continue
-    first = Math.min(first, Math.floor(i / m.cols))
-    last = Math.max(last, Math.floor(i / m.cols) + 1)
+    first = Math.min(first, i)
+    last = Math.max(last, i + 1)
   }
-  first = Math.min(first, Math.max(0, rows - 1)) // scrolled past a list that just got shorter: its last row still mounts
-  last = Math.max(last, Math.min(rows, first + 1))
+  first = Math.min(first, Math.max(0, count - 1)) // scrolled past a list that just got shorter: its last row still mounts
+  last = Math.max(last, Math.min(count, first + 1))
   // a spacer is itself an item of the flow: it takes one gap after it, so it is one gap shorter than its rows
   const space = (n: number) => (n > 0 ? n * m.pitch - m.gap : 0)
-  return { start: first * m.cols, end: Math.min(count, last * m.cols), top: space(first), bottom: space(rows - last) }
+  return { start: first, end: last, top: space(first), bottom: space(count - last) }
 }
 
-/** headings are rows of their own and each section starts a new row, `row` and `head` include the gap */
-export type SectionMetrics = { cols: number; row: number; head: number; gap: number; offset: number; viewport: number }
-/** Pure: the visual rows of a sectioned list: each one's first item, and its top (one past the last: the full height). */
-export function sectionLines(heads: boolean[], m: Pick<SectionMetrics, 'cols' | 'row' | 'head'>) {
-  const first: number[] = [], top: number[] = [0]
-  for (let i = 0, n = 0; i < heads.length; i++) {
-    if (heads[i]) n = 0
-    else if (n++ % m.cols) continue
-    first.push(i)
-    top.push(top[top.length - 1] + (heads[i] ? m.head : m.row))
-  }
-  return { first, top }
+/** headings are lines of their own, `row` and `head` include the gap */
+export type SectionMetrics = { row: number; head: number; gap: number; offset: number; viewport: number }
+/** Pure: the top of each line of a sectioned list (one past the last: the full height). */
+export function sectionTops(heads: boolean[], m: Pick<SectionMetrics, 'row' | 'head'>) {
+  const top = [0]
+  for (const head of heads) top.push(top[top.length - 1] + (head ? m.head : m.row))
+  return top
 }
 /** The last entry of a rising list that is at most `v`, among its first `n`. */
 const lastUpTo = (list: number[], v: number, n: number) => {
@@ -47,48 +41,44 @@ const lastUpTo = (list: number[], v: number, n: number) => {
 }
 /** Pure: rowWindow for a sectioned list. */
 export function sectionWindow(heads: boolean[], m: SectionMetrics, scrollTop: number, pins: number[] = []) {
-  const { first, top } = sectionLines(heads, m)
-  const n = first.length
+  const top = sectionTops(heads, m), n = heads.length
   if (!n) return { start: 0, end: 0, top: 0, bottom: 0 }
   let a = Math.max(0, lastUpTo(top, scrollTop - m.offset, n) - OVERSCAN)
   let b = Math.min(n - 1, lastUpTo(top, scrollTop - m.offset + m.viewport, n) + OVERSCAN)
-  for (const i of pins) if (i >= 0 && i < heads.length) { const line = lastUpTo(first, i, n); a = Math.min(a, line); b = Math.max(b, line) }
+  for (const i of pins) if (i >= 0 && i < n) { a = Math.min(a, i); b = Math.max(b, i) }
   const space = (px: number) => (px > 0 ? px - m.gap : 0) // the spacer takes one gap itself
-  return { start: first[a], end: first[b + 1] ?? heads.length, top: space(top[a]), bottom: space(top[n] - top[b + 1]) }
+  return { start: a, end: b + 1, top: space(top[a]), bottom: space(top[n] - top[b + 1]) }
 }
 /** Pure: scrollToShow for a sectioned list. */
 export function sectionScrollToShow(heads: boolean[], i: number, m: SectionMetrics, scrollTop: number): number | null {
-  const { first, top } = sectionLines(heads, m)
-  const line = lastUpTo(first, i, first.length)
-  const from = m.offset + top[line], to = m.offset + top[line + 1] - m.gap
+  const top = sectionTops(heads, m)
+  const from = m.offset + top[i], to = m.offset + top[i + 1] - m.gap
   if (from < scrollTop) return from - m.offset
   return to > scrollTop + m.viewport ? to - m.viewport + m.offset : null
 }
 
 /** Pure: the scrollTop that brings item `i` fully into view (nearest edge), or null when it is in view already. */
 export function scrollToShow(i: number, m: Metrics, scrollTop: number): number | null {
-  const top = m.offset + Math.floor(i / m.cols) * m.pitch
+  const top = m.offset + i * m.pitch
   const bottom = top + m.pitch - m.gap
   if (top < scrollTop) return top - m.offset
   if (bottom > scrollTop + m.viewport) return bottom - m.viewport + m.offset
   return null
 }
 
-/** reads the layout from the rows on screen: columns from the grid template, the row step from the first and last mounted card; null while hidden */
+/** reads the layout from the rows on screen: the row step from the first and last mounted card; null while hidden */
 function measure(el: HTMLElement): Metrics | null {
   if (!el.clientHeight) return null
   const cards = el.querySelectorAll<HTMLElement>(':scope > .mod-card, :scope > .mod-swipe')
   if (cards.length < 2) return null
   const cs = getComputedStyle(el)
-  const cols = cs.display === 'grid' ? Math.max(1, cs.gridTemplateColumns.split(' ').filter(Boolean).length) : 1
   const a = cards[0], b = cards[cards.length - 1]
-  const rowsBetween = Math.floor((cards.length - 1) / cols) // the slice starts on a whole visual row
-  if (rowsBetween < 1 || b.offsetTop <= a.offsetTop) return null
-  const pitch = (b.offsetTop - a.offsetTop) / rowsBetween
-  return { cols, pitch, gap: parseFloat(cs.rowGap) || 0, offset: parseFloat(cs.paddingTop) || 0, viewport: el.clientHeight }
+  if (b.offsetTop <= a.offsetTop) return null
+  const pitch = (b.offsetTop - a.offsetTop) / (cards.length - 1)
+  return { pitch, gap: parseFloat(cs.rowGap) || 0, offset: parseFloat(cs.paddingTop) || 0, viewport: el.clientHeight }
 }
 
-/** reads a sectioned list's layout: every card of a view has one height, and so has every heading; a folded list keeps the last step */
+/** reads a sectioned list's layout: every row has one height, and so has every heading; a folded list keeps the last step */
 function measureSections(el: HTMLElement, was: SectionMetrics | null): SectionMetrics | null {
   if (!el.clientHeight) return null
   const cs = getComputedStyle(el)
@@ -97,19 +87,18 @@ function measureSections(el: HTMLElement, was: SectionMetrics | null): SectionMe
   const head = el.querySelector<HTMLElement>(':scope > .lib-head')
   if (!card && !head) return null
   return {
-    cols: cs.display === 'grid' ? Math.max(1, cs.gridTemplateColumns.split(' ').filter(Boolean).length) : 1,
     row: card ? card.offsetHeight + gap : was?.row ?? 40, head: head ? head.offsetHeight + gap : was?.head ?? 40,
     gap, offset: parseFloat(cs.paddingTop) || 0, viewport: el.clientHeight,
   }
 }
 
 const same = (a: Metrics | null, b: Metrics | null) =>
-  a === b || Boolean(a && b && a.cols === b.cols && Math.abs(a.pitch - b.pitch) < 0.5 && a.gap === b.gap && a.offset === b.offset && a.viewport === b.viewport)
+  a === b || Boolean(a && b && Math.abs(a.pitch - b.pitch) < 0.5 && a.gap === b.gap && a.offset === b.offset && a.viewport === b.viewport)
 const sameSections = (a: SectionMetrics | null, b: SectionMetrics | null) =>
-  a === b || Boolean(a && b && a.cols === b.cols && Math.abs(a.row - b.row) < 0.5 && Math.abs(a.head - b.head) < 0.5 && a.gap === b.gap && a.offset === b.offset && a.viewport === b.viewport)
+  a === b || Boolean(a && b && Math.abs(a.row - b.row) < 0.5 && Math.abs(a.head - b.head) < 0.5 && a.gap === b.gap && a.offset === b.offset && a.viewport === b.viewport)
 
-/** the mounted slice for the list: the viewed mod is scrolled into it when it changes or the view switches, never when a filter moves it */
-export function useRowWindow(wrap: RefObject<HTMLElement | null>, count: number, mode: string, viewed: number, viewedId: string, pins: number[], heads: boolean[] | null = null) {
+/** the mounted slice for the list: the viewed mod is scrolled into it when it changes, never when a filter moves it */
+export function useRowWindow(wrap: RefObject<HTMLElement | null>, count: number, viewed: number, viewedId: string, pins: number[], heads: boolean[] | null = null) {
   const on = count >= WINDOW_FROM
   const [sections, setSections] = useState<SectionMetrics | null>(null)
   const [metrics, setMetrics] = useState<Metrics | null>(null)
@@ -126,7 +115,7 @@ export function useRowWindow(wrap: RefObject<HTMLElement | null>, count: number,
   const reading = useRef(read)
   reading.current = read
 
-  // After every render: the layout may have changed (a resize, the UI scale, the details panel, a view switch)
+  // After every render: the layout may have changed (a resize, the UI scale, the details panel)
   useLayoutEffect(() => {
     focusPending() // a row that was to take focus may be mounted now
     const el = scroller()
@@ -143,16 +132,15 @@ export function useRowWindow(wrap: RefObject<HTMLElement | null>, count: number,
     el.addEventListener('scroll', onScroll, { passive: true })
     ro.observe(el)
     return () => { el.removeEventListener('scroll', onScroll); ro.disconnect(); cancelAnimationFrame(queued) }
-  }, [on, mode]) // the list element is remounted per view mode
-  // a viewed mod outside the slice is scrolled to here, measured now, since state may still hold the last view's layout
+  }, [on])
+  // a viewed mod outside the slice is scrolled to here, measured now, since state may still hold the last layout
   useLayoutEffect(() => {
     const el = scroller()
-    const key = `${mode}:${viewedId}`
-    if (key === lastViewed.current) return
-    if (!on || !el || viewed < 0) { lastViewed.current = key; return }
+    if (viewedId === lastViewed.current) return
+    if (!on || !el || viewed < 0) { lastViewed.current = viewedId; return }
     const m = heads ? null : measure(el), s = heads ? measureSections(el, sections) : null
     if (!m && !s) return // hidden (Home is showing) or not laid out yet: the next render tries again
-    lastViewed.current = key
+    lastViewed.current = viewedId
     const to = s ? sectionScrollToShow(heads!, viewed, s, el.scrollTop) : scrollToShow(viewed, m!, el.scrollTop)
     if (to !== null) { el.scrollTop = to; setScrollTop(el.scrollTop) }
   })
@@ -173,16 +161,16 @@ export function useRowWindow(wrap: RefObject<HTMLElement | null>, count: number,
 }
 
 if (import.meta.env.DEV) {
-  const list: Metrics = { cols: 1, pitch: 40, gap: 0, offset: 6, viewport: 400 }
+  const list: Metrics = { pitch: 40, gap: 0, offset: 6, viewport: 400 }
   const w = rowWindow(2000, list, 0)
   console.assert(w.start === 0 && w.end === 16 && w.top === 0, 'rowWindow: at the top, the viewport (10 rows) plus overscan below')
   console.assert(w.bottom === (2000 - 16) * 40, 'rowWindow: the bottom spacer stands in for every row below')
   const mid = rowWindow(2000, list, 4006)
   console.assert(mid.start === 94 && mid.end === 116 && mid.top === 94 * 40, 'rowWindow: in the middle, overscan both ways')
-  const grid: Metrics = { cols: 3, pitch: 128, gap: 8, offset: 12, viewport: 512 }
-  const g = rowWindow(500, grid, 1292)
-  console.assert(g.start % 3 === 0 && g.top === (g.start / 3) * 128 - 8, 'rowWindow: grids slice whole visual rows, spacer one gap short')
-  console.assert(g.top + ((g.end - g.start) / 3) * 128 + 8 + g.bottom === Math.ceil(500 / 3) * 128 - 8, 'rowWindow: spacers, rows and gaps add up to the full height')
+  const gapped: Metrics = { pitch: 128, gap: 8, offset: 12, viewport: 512 }
+  const g = rowWindow(500, gapped, 1292)
+  console.assert(g.top === g.start * 128 - 8, 'rowWindow: with a gap, the spacer is one gap short')
+  console.assert(g.top + 8 + (g.end - g.start) * 128 + g.bottom === 500 * 128 - 8, 'rowWindow: spacers, rows, and gaps add up to the full height')
   console.assert(rowWindow(2000, list, 0, [1500]).end === 1501, 'rowWindow: a pinned row (a rename) stays mounted')
   console.assert(rowWindow(5, list, 9999).end === 5 && rowWindow(5, list, 9999).start === 4, 'rowWindow: scrolled past a shortened list, the last rows still mount')
   console.assert(scrollToShow(3, list, 0) === null, 'scrollToShow: in view, no scroll')
@@ -190,21 +178,18 @@ if (import.meta.env.DEV) {
   console.assert(scrollToShow(2, list, 400) === 80, 'scrollToShow: above, its top at the viewport top')
   { // a sectioned list: a section of 4, a folded one, one of 3
     const heads = [true, false, false, false, false, true, true, false, false, false]
-    const one: SectionMetrics = { cols: 1, row: 40, head: 48, gap: 0, offset: 6, viewport: 100 }
-    const lines = sectionLines(heads, one)
-    console.assert(lines.first.length === 10 && lines.top[10] === 3 * 48 + 7 * 40, 'sectionLines: a list, one line per item')
-    const g: SectionMetrics = { cols: 3, row: 128, head: 40, gap: 8, offset: 12, viewport: 200 }
-    const grid = sectionLines(heads, g)
-    console.assert(grid.first.join() === '0,1,4,5,6,7' && grid.top.join() === '0,40,168,296,336,376,504', `sectionLines: a grid, each section's cards start a new visual row: ${grid.first} / ${grid.top}`)
+    const one: SectionMetrics = { row: 40, head: 48, gap: 0, offset: 6, viewport: 100 }
+    const tops = sectionTops(heads, one)
+    console.assert(tops.length === 11 && tops[10] === 3 * 48 + 7 * 40, 'sectionTops: one line per item')
+    const g: SectionMetrics = { row: 128, head: 40, gap: 8, offset: 12, viewport: 200 }
     const many = Array.from({ length: 1000 }, (_, i) => i % 10 === 0)
-    const full = sectionLines(many, g).top
+    const full = sectionTops(many, g)
     const all = full[full.length - 1]
     for (const y of [0, 333, 5000, 21000, all]) {
       const w = sectionWindow(many, g, y)
-      // the slice as it is laid out: one that starts inside a section has no heading of it
-      const inside = sectionLines(many.slice(w.start, w.end), g).top
+      const inside = sectionTops(many.slice(w.start, w.end), g)
       console.assert((w.top ? w.top + g.gap : 0) + inside[inside.length - 1] + (w.bottom ? w.bottom + g.gap : 0) === all, `sectionWindow: spacers and lines add up to the full height at ${y}`)
-      console.assert(w.start < w.end && (many[w.start] || (w.start % 10 - 1) % 3 === 0), `sectionWindow: starts on a whole visual row at ${y}`)
+      console.assert(w.start < w.end, `sectionWindow: mounts something at ${y}`)
     }
     console.assert(sectionWindow(many, g, 0, [777]).end > 777 && sectionWindow(many, g, 0, [-1]).end < 100, 'sectionWindow: a pinned row stays mounted')
     console.assert(sectionWindow(heads, one, 99999).end === 10 && sectionWindow([], one, 0).end === 0, 'sectionWindow: scrolled past a shorter list, and an empty one')

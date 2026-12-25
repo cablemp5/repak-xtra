@@ -1,3 +1,10 @@
+- Removed the Library's Grid and Compact grid views, leaving List and By loadout
+- Removed the Hero art behind the mod setting, which no longer changed anything
 - Changed the Welcome page to show solid hero portraits on a plain background
 - Changed the setup choice cards to a plain background
 - Removed the sound that played on each step of Mod setup
+- Added the missing rarity for four Nightcrawler costumes
+- Changed Guides to show all three steps together, with larger screenshots on click
+- Removed the preview renderer icon from loadout cards, so it only shows on the loadout's own page
+- Changed the example loadouts in Mod setup to light up as each step finishes
+- Removed extra text from the setup choice cards when you already have mods

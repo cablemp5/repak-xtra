@@ -25,7 +25,7 @@ const refuse = () => undefined
 export const savedActions = {
   onToggleMod: refuse, onDeleteMod: async () => false, onToggleSelection: refuse, onSelect: refuse, onSelectGroup: refuse,
   onContextMenu: refuse, onSetPriority: refuse, onRemoveTag: refuse, onRename: refuse, onCheckConflicts: refuse,
-  onDropToFolder: refuse, dragCount: () => 0, onDeleteBlocked: refuse, onRenameBlocked: refuse,
+  onDropToFolder: refuse, dragCount: () => 0, onRenameBlocked: refuse,
 }
 
 export function useSavedList(hideSplash: () => void) {

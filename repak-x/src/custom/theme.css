@@ -31,7 +31,6 @@
   --accent-primary: var(--accent-base) !important;
   --accent-secondary: var(--accent-base) !important;
   --accent-gradient: var(--accent-base) !important;
-  --logo-x-color: #ededed;
 }
 /* The one accent token, set by the build (custom/version.ts BUILD): blue, green in a test build. The dev copy keeps blue. */
 :root {
@@ -106,10 +105,7 @@ button, input, select, textarea, .MuiButton-root { font-family: inherit !importa
   letter-spacing: -0.03em !important;
   text-transform: none !important;
 }
-.titlebar .titlebar-icon { display: none !important; }
 .setting-subtext.is-danger { color: var(--text-secondary) !important; }
-/* shortcut: the Discord card banner is an inline red gradient; matched on its rendered color, recheck after upstream updates */
-[style*="190, 28, 28"] { background: var(--bg-lighter) !important; }
 .header .version { font-size: var(--fs-small); }   /* secondary beside the logo (its dimmer color is below) */
 /* a narrow window (1200px) shortens the version line ("…"), never wraps a button's label */
 .header-branding, .header-title-group, .header .version { min-width: 0; }
@@ -328,18 +324,12 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 @container modheader (max-width: 960px) {
   .center-header .header-actions .btn-label { display: none; }
 }
-/* with the details panel open, the view buttons fold into one menu so the row fits */
-.view-menu { position: relative; display: none; }
+/* the Library's views: one button with a menu */
+.view-menu { position: relative; }
 .center-header .view-menu-btn { gap: 2px !important; height: 36px !important; min-height: 0 !important; padding: 0 8px 0 8px !important; }
 .xtra-menu.view-menu-list { right: 0; width: 200px; }
 .view-menu-item { display: inline-flex; align-items: center; gap: 12px; }
 .view-menu-item svg { color: var(--text-secondary); }
-/* Group by loadout is switched off by pressing it again, unlike a picked view */
-.view-menu-list .xtra-item[role="menuitemcheckbox"][aria-checked="true"] { cursor: pointer; }
-@container modheader (max-width: 800px) {
-  .center-header .view-switcher { display: none; }
-  .center-header .view-menu { display: block; }
-}
 /* state tabs take the row under the title, so the buttons never wrap alone */
 @container modheader (max-width: 690px) {
   .center-header > .header-title { display: contents; }
@@ -404,10 +394,9 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .mod-state-count { font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .mod-state-filter button[aria-pressed="true"] .mod-state-count { color: var(--text-primary); }
 
-.mod-card .hold-delete { display: none; }
 .mod-list-grid.view-list { gap: 0 !important; }
 /* the heading spans the full row, so its caret lines up with the checkbox column */
-.lib-head { grid-column: 1 / -1; flex: none !important; box-sizing: border-box; height: 40px; padding: 6px 12px 2px 14px; }
+.lib-head { flex: none !important; box-sizing: border-box; height: 40px; padding: 6px 12px 2px 14px; }
 .lib-head .vf-grp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-head .vf-grp-count { flex: none; }
 /* Select all on a heading: Clear's quiet pill, at the end of the line */
@@ -416,8 +405,8 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
   background: transparent !important; color: var(--text-secondary) !important; font-size: var(--fs-small) !important; font-weight: 500 !important; line-height: 1 !important; white-space: nowrap; }
 .lib-head-pick:hover, .lib-head-pick[data-picked="true"] { color: var(--text-primary) !important; }
 .lib-head-pick:hover { background: var(--quiet-hover) !important; }
-/* Stands in for the rows a long list does not mount (custom/virtualRows.ts): a whole row of a grid */
-.mod-list-spacer { grid-column: 1 / -1; flex: none; pointer-events: none; }
+/* Stands in for the rows a long list does not mount (custom/virtualRows.ts) */
+.mod-list-spacer { flex: none; pointer-events: none; }
 /* the browser's scroll anchoring would move the list each time a spacer above the rows changes height */
 .mod-list-grid:has(> .mod-list-spacer) { overflow-anchor: none; }
 /* rows stay one height whatever the filter, since a flexible base stretched short lists and squeezed long ones */
@@ -447,15 +436,9 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .mod-name-button { font-size: var(--fs-body) !important; font-weight: 400 !important; }
 .mod-card:not(.mod-disabled) .mod-name-button { font-weight: 600 !important; }
 
-/* No gradient art on cards: hero backdrop, spotlight, beam and shine effects are off */
-.mod-card-hero-bg, .magic-card-gradient, .border-beam, .shine-border { display: none !important; }
-.mod-card.has-hero-bg > *:not(.mod-card-hero-bg) { text-shadow: none !important; }
-.magic-card, [class*="magic-card"] { background: var(--panel-bg) !important; background-image: none !important; }
 .mod-hero-icon-inline { width: 20px !important; height: 20px !important; border-radius: 50% !important; box-shadow: none !important; border: none !important; }
 .mod-name-button:hover { background: transparent !important; color: var(--text-primary); }
 .mod-name-text { text-shadow: none !important; }
-
-.mod-list-grid.view-list .mod-size { display: none; }
 
 /* Type badges: neutral chip, category hue kept only in a small dot */
 .character-badge, .iostore-badge, .badges-group > * {
@@ -588,8 +571,7 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 }
 .log-drawer-status-text { font-size: var(--fs-small); color: var(--text-secondary); }
 
-.header .repak-icon { display: none !important; }
-/* repak white, xtra in one solid color; the mesh version lives in wordmark-mesh.css */
+/* repak white, xtra in one solid color */
 .wm { display: block; flex: none; overflow: visible; --wm-xtra: var(--accent-base); }
 .wm-repak { fill: #ededed; }
 [data-theme="light"] .wm-repak { fill: #0a0a0a; }
@@ -1616,8 +1598,7 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 html[data-lite] { --page-blur: 0px; --icon-swap-blur: 0px; --stagger-blur: 0px; --reveal-blur: 0px; --digit-blur: 0px; --text-swap-blur: 0px; }
 html[data-lite] *, html[data-lite] *::before, html[data-lite] *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 html[data-lite] .t-acc-panel-inner, html[data-lite] .lo-media:is(.is-running, .is-queued) .lo-card-image :is(img, video),
-html[data-lite] .shine-border::after, html[data-lite] .toast-item { filter: none !important; }
-html[data-lite] .shine-border::after { animation: none !important; }
+html[data-lite] .toast-item { filter: none !important; }
 
 /* the text is the gradient itself, since an overlay copy of the text never lines up exactly */
 :root { --shimmer-dur: 2000ms; --shimmer-ease: linear; }
@@ -1691,7 +1672,7 @@ html[data-motion="off"] .t-shimmer-all { animation: none !important; -webkit-mas
 .xtra-menu { transform-origin: top right; animation: t-dropdown-open var(--dropdown-open-dur) var(--dropdown-ease) backwards; }
 
 /* the Library's upstream card entrance (ModsList.css) off too, for the same reason */
-.mod-list-grid .mod-card:not(.mod-leaving) { animation: none !important; }
+.mod-list-grid .mod-card { animation: none !important; }
 .xtra-fps { position: fixed; right: 8px; bottom: 52px; z-index: 99999; padding: 4px 8px; border-radius: 6px; pointer-events: none;
   font: 600 var(--fs-small) var(--font-mono); white-space: pre; color: var(--text-secondary); background: rgba(6, 7, 9, 0.8); }
 .xtra-fps.is-slow { color: #f2b155; }
@@ -2146,9 +2127,6 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .lo-row > .lo-hover { display: inline-flex; opacity: 0; transition: opacity 0.12s ease; } /* keeps its space: the numbers never shift */
 .lo-row:hover > .lo-hover, .lo-row > .lo-hover:focus-visible { opacity: 1; }
 
-/* Grid / compact / list: wider targets */
-.view-switcher .btn-icon-small { width: 40px !important; min-width: 40px !important; }
-
 /* Setup cards: the status line on the left, its buttons on the right, one row */
 .su-ok { color: #3ecf6e; }
 
@@ -2193,8 +2171,7 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .main-action-bar .search-wrapper > svg { width: 16px !important; height: 16px !important; color: var(--text-secondary) !important; opacity: 0.8; }
 .main-search-input { font-size: var(--fs-body) !important; }
 .main-search-input::placeholder { color: var(--text-secondary) !important; opacity: 0.8; }
-/* Mod file size: in the tags row, left of the type tag (ModsList.tsx sizeTag); the actions row's own size stays hidden */
-.mod-actions-row .mod-size { display: none !important; }
+/* Mod file size: in the tags row, left of the type tag (ModsList.tsx sizeTag) */
 .btn-check-conflicts { position: relative; }
 /* The button keeps its words at every header width ("Check Conflicts", or "2 conflicts" while there are any): never an icon alone */
 .center-header .header-actions .btn-check-conflicts { gap: 8px !important; height: 36px; padding-left: 12px !important; padding-right: 12px !important; }
@@ -2555,7 +2532,7 @@ input[data-clipped] { -webkit-mask-image: linear-gradient(to right, transparent 
 /* icon-only buttons are squares, past the app's 36px button floor */
 .modal-close, .install-mod-panel .close-btn { width: 32px !important; height: 32px !important; min-height: 0 !important; padding: 0 !important;
   display: inline-grid !important; place-items: center; flex: none; line-height: 1 !important; }
-button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { width: 36px !important; min-width: 36px !important; height: 36px !important;
+button.btn-icon, .copy-paths-btn.icon-only { width: 36px !important; min-width: 36px !important; height: 36px !important;
   min-height: 0 !important; padding: 0 !important; display: inline-flex !important; align-items: center; justify-content: center; }
 /* a class, not [title]: the custom tooltips take the title off while hovered, which let the button grow */
 .btn-ghost.btn-square { width: 36px !important; min-width: 36px !important;
@@ -2671,8 +2648,8 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
 .type-hint { margin: 12px 0 0; font-size: var(--fs-small); line-height: 1.5; color: var(--text-secondary); text-wrap: pretty; }
 
 /* the fill is the delete timer itself, so it shows even with animations off */
-.btn-ghost.danger, .context-menu-item.danger, .hold-delete { position: relative; overflow: hidden; isolation: isolate; }
-.btn-ghost.danger .danger-bg, .context-menu-item.danger .danger-bg, .hold-delete::after {
+.btn-ghost.danger, .context-menu-item.danger { position: relative; overflow: hidden; isolation: isolate; }
+.btn-ghost.danger .danger-bg, .context-menu-item.danger .danger-bg {
   content: ''; position: absolute !important; inset: 0 !important; width: auto !important; height: auto !important;
   border-radius: 0 !important; z-index: 0 !important; pointer-events: none;
   background: rgba(255, 255, 255, 0.14) !important; opacity: 1 !important;
@@ -2680,16 +2657,15 @@ button.btn-icon, .view-switcher .btn-icon-small, .copy-paths-btn.icon-only { wid
   transition: transform 150ms ease-out !important; animation: none !important;
 }
 .context-menu-item.danger .danger-bg { background: rgba(242, 85, 90, 0.24) !important; }
-.btn-ghost.danger.holding .danger-bg, .context-menu-item.danger.holding .danger-bg, .hold-delete.holding::after {
+.btn-ghost.danger.holding .danger-bg, .context-menu-item.danger.holding .danger-bg {
   transform: scaleX(1) !important; transition: transform 2s linear !important;
 }
-.hold-delete svg, .context-menu-item.danger > span { position: relative; z-index: 1; }
+.context-menu-item.danger > span { position: relative; z-index: 1; }
 /* Animations off (html[data-motion="off"] zeroes every transition) keeps these: the fill is the timer, not decoration */
-html[data-motion] .btn-ghost.danger .danger-bg, html[data-motion] .context-menu-item.danger .danger-bg, html[data-motion] .hold-delete::after {
+html[data-motion] .btn-ghost.danger .danger-bg, html[data-motion] .context-menu-item.danger .danger-bg {
   transition-duration: 150ms !important; transition-delay: 0s !important;
 }
-html[data-motion] .btn-ghost.danger.holding .danger-bg, html[data-motion] .context-menu-item.danger.holding .danger-bg,
-html[data-motion] .hold-delete.holding::after { transition-duration: 2s !important; }
+html[data-motion] .btn-ghost.danger.holding .danger-bg, html[data-motion] .context-menu-item.danger.holding .danger-bg { transition-duration: 2s !important; }
 
 /* Card size on Home (custom/cardZoom.tsx): the cards' own zoom, apart from the app's UI scale */
 .lo-screen .lo-grid { zoom: var(--lo-card-zoom, 1); }
@@ -3051,15 +3027,12 @@ html[data-motion="off"] .mod-list-grid.is-end-bounce { animation: none; }
 .content-wrapper { gap: 12px; }
 /* The mod list sits further left: its checkboxes line up under the panel title ("All Mods", 14px in), not 26px */
 .center-panel .mod-list-grid { padding-left: 4px !important; padding-right: 8px !important; padding-top: 8px !important; }   /* and close under the header */
-/* Settings: a setting that belongs to the one above it (Moving hero art under Animations), set in under it and dimmed while that one is off */
+/* Settings: a setting that belongs to the one above it, set in under it and dimmed while that one is off */
 .setting-sub { margin: 8px 0 0 32px; }   /* 8px above it, as the 8px gap under it to the next setting */
 .setting-sub.is-off { opacity: 0.45; pointer-events: none; }
 .setting-icon-label { display: inline-flex; align-items: center; gap: 8px; }
 .setting-icon-label svg { flex: none; width: 20px !important; height: 20px !important; color: var(--text-secondary) !important; }
 
-/* the four-button row stays in the page unseen, so the V key still reaches it */
-.center-header .view-switcher-slot { display: none !important; }
-.center-header .view-menu { display: block !important; }
 /* Reset to defaults: the one destructive button in Settings, in the danger red */
 .settings-reset-btn { color: #f2555a !important; border-color: color-mix(in srgb, #f2555a, transparent 60%) !important; }
 .settings-reset-btn:hover { background: color-mix(in srgb, #f2555a, transparent 90%) !important; }
@@ -3081,7 +3054,7 @@ html[data-motion="off"] .mod-list-grid.is-end-bounce { animation: none; }
 /* the silhouette fades in behind the status, and the note crosses over when the mode switches */
 .lo-skel-shape, .ip-cover-shape { animation: t-swap-in var(--reveal-dur) var(--reveal-ease) backwards; }
 .ip-cover-after, .ip-cover-note { animation: t-swap-in var(--icon-swap-dur) var(--icon-swap-ease) backwards; }
-/* A setting set in under another (Moving hero art) dims and brightens on the Toggle clock */
+/* A setting set in under another dims and brightens on the Toggle clock */
 .setting-sub { transition: opacity var(--toggle-dur) var(--tabs-ease); }
 html[data-motion="off"] .context-menu, html[data-motion="off"] .context-menu .submenu, html[data-motion="off"] .bulk-actions-toolbar, html[data-motion="off"] .fp-clear, html[data-motion="off"] .settings-reset-btn, html[data-motion="off"] .lo-skel-shape, html[data-motion="off"] .ip-cover-shape, html[data-motion="off"] .ip-cover-after, html[data-motion="off"] .ip-cover-note, html[data-motion="off"] .mod-state-btn, html[data-motion="off"] .mod-state-filter { animation: none !important; }
 html[data-motion="off"] .setting-sub, html[data-motion="off"] .bulk-actions-toolbar { transition: none !important; }
@@ -3232,7 +3205,7 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 .log-drawer-count, .folder-tree .node-label { padding-inline: 8px !important; }
 .log-drawer-btn, .settings-content .integrated-input { padding-inline: 12px !important; }
 .mod-list-grid .mod-main-row { gap: 12px !important; }
-.mod-list-grid:is(.view-list, .view-list-compact) .mod-main-row { min-width: min(45%, 240px); }   /* the name keeps room, the badges row yields and scrolls */
+.mod-list-grid.view-list .mod-main-row { min-width: min(45%, 240px); }   /* the name keeps room, the badges row yields and scrolls */
 .settings-nav-item, .mod-name-button, .mod-tags-row, .input-actions { gap: 8px !important; }
 
 /* Nested corners: an inner radius is the outer radius minus the gap between them, at least 4 */
@@ -3265,16 +3238,12 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 /* a quiet hairline strip with grey words, so it does not read as a warning */
 .beta-note { display: grid; grid-template-columns: 20px 1fr; column-gap: 12px; align-items: center; margin: 0; padding: 10px 14px; box-sizing: border-box;
   font-size: var(--fs-body); line-height: 1.5; color: var(--text-secondary); border: 1px solid var(--panel-border); border-radius: 10px; background: transparent; }
-.beta-note:has(> .beta-mark) { grid-template-columns: 32px 1fr; }   /* as tall as its words' two lines allow */
-/* the mark beside the note: its picture as a mask, in the note's grey */
-.beta-mark { display: block; width: 32px; height: 32px; background: currentColor; mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
 /* Galacta Mode (galactaLock.tsx): the strip is the Info strip, the row's lock a grey mark in the switch's line */
 .gl-notice { flex: none; margin: 0 0 10px; }
 .gl-notice > svg { color: var(--text-secondary); }
 .gl-notice .su-link { color: var(--text-primary) !important; text-decoration: underline; text-underline-offset: 2px; }
 .gl-lock { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; color: var(--text-secondary); cursor: help; }
 .beta-note a { color: var(--text-primary); text-decoration: underline; text-underline-offset: 2px; }
-.wi-beta { margin: 0 28px 20px; }
 
 .mod-type-badge.broken-badge.is-unknown { background: transparent !important; }
 /* rows it filters out carry hidden, which beats each row's own display rule */
@@ -3352,7 +3321,7 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 /* toasts about other things wait behind the test dialog instead of covering its buttons; its own problems show inside */
 body:has(.bs-modal) .toast-container:not(.has-modal-toast) { z-index: 1999; }
 /* toasts from before a dialog wait behind it, so they never cover its footer */
-body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick-organize-overlay, .extension-overlay)) .toast-container:not(.has-modal-toast) { z-index: 980; }
+body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay)) .toast-container:not(.has-modal-toast) { z-index: 980; }
 .bs-resumed { color: var(--text-secondary); }
 /* The answer icons keep their meaning on neutral buttons. */
 .bs-ans { display: inline-flex; align-items: center; gap: 6px; }
@@ -3380,7 +3349,6 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick
 .promise-transition-loader { background: color-mix(in srgb, var(--bg-darkest), transparent 60%) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 .promise-transition-loader__card { min-width: 0 !important; padding: 10px 14px !important; gap: 10px !important; border-radius: 10px !important;
   border: 1px solid var(--panel-border) !important; background: var(--bg-dark) !important; box-shadow: none !important; }
-.promise-transition-loader__logo-shell { display: none !important; }
 .promise-transition-loader__card::before { content: ""; width: 14px; height: 14px; flex-shrink: 0; border-radius: 50%;
   border: 2px solid color-mix(in srgb, var(--text-secondary), transparent 70%); border-top-color: var(--text-primary);
   animation: scan-status-spin 0.8s linear infinite; }
@@ -3677,7 +3645,7 @@ html[data-motion="off"] .ms-cell.is-picked .ms-check { animation: none; }
 .lo-close-label { padding-inline: 0; }
 
 /* starts under the 32px title bar, so the bar still drags, minimizes and closes the app */
-:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay, .quick-organize-overlay, .extension-overlay) { top: 32px !important; }
+:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay) { top: 32px !important; }
 /* scoped to their overlay so a stylesheet loaded later (install.css, capture.css) cannot undo it */
 :is(.modal-overlay, .install-mod-overlay) :is(.su-modal, .fr-modal, .ip-modal, .cp-modal, .install-mod-panel) { max-height: min(90vh, calc(100vh - 80px)); }
 .modal-overlay .ms-modal { max-height: min(88vh, calc(100vh - 80px)); }

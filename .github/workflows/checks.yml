@@ -97,7 +97,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     env:
-      SKIP_UASSET_TOOL_BUILD: '1'   # the .NET asset tool is only needed to package, not to test (so no submodule)
       # The stable compiler rust-toolchain.toml pins for local and release builds too (it used to ask for nightly, which
       # changes daily, so the cached build never matched)
       RUSTUP_TOOLCHAIN: stable

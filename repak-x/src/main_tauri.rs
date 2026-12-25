@@ -146,9 +146,6 @@ fn default_theme() -> String {
 fn default_accent() -> String {
     "red".to_string()
 }
-fn default_view_mode() -> String {
-    "list".to_string()
-}
 fn default_true() -> bool {
     true
 }
@@ -200,16 +197,12 @@ struct AppState {
         default = "default_accent"
     )]
     accent_color: String,
-    #[serde(default = "default_view_mode")]
-    view_mode: String,
     #[serde(default = "default_true")] // repakxtra: on by default
     hide_suffix: bool,
     #[serde(default)] // repakxtra: off by default
     auto_open_details: bool,
     #[serde(default = "default_true")]
     show_hero_icons: bool,
-    #[serde(default = "default_true")]
-    show_hero_bg: bool,
     #[serde(default = "default_true")]
     show_mod_type: bool,
     #[serde(default)]
@@ -332,11 +325,9 @@ impl Default for AppState {
             game_path: PathBuf::new(),
             theme: default_theme(),
             accent_color: default_accent(),
-            view_mode: default_view_mode(),
             hide_suffix: default_true(),
             auto_open_details: false, // repakxtra
             show_hero_icons: default_true(),
-            show_hero_bg: default_true(),
             show_mod_type: default_true(),
             show_experimental: false,
             auto_check_updates: default_true(),
@@ -466,11 +457,9 @@ struct AccentColorPreset {
 struct AppSettings {
     theme: String,
     accent_color: String,
-    view_mode: String,
     hide_suffix: bool,
     auto_open_details: bool,
     show_hero_icons: bool,
-    show_hero_bg: bool,
     show_mod_type: bool,
     show_experimental: bool,
     auto_check_updates: bool,
@@ -510,11 +499,9 @@ fn app_settings(state: &AppState) -> AppSettings {
     AppSettings {
         theme: state.theme.clone(),
         accent_color: state.accent_color.clone(),
-        view_mode: state.view_mode.clone(),
         hide_suffix: state.hide_suffix,
         auto_open_details: state.auto_open_details,
         show_hero_icons: state.show_hero_icons,
-        show_hero_bg: state.show_hero_bg,
         show_mod_type: state.show_mod_type,
         show_experimental: state.show_experimental,
         auto_check_updates: state.auto_check_updates,
@@ -543,11 +530,9 @@ async fn save_app_settings(
 
     state.theme = settings.theme;
     state.accent_color = resolve_accent_name(&settings.accent_color);
-    state.view_mode = settings.view_mode;
     state.hide_suffix = settings.hide_suffix;
     state.auto_open_details = settings.auto_open_details;
     state.show_hero_icons = settings.show_hero_icons;
-    state.show_hero_bg = settings.show_hero_bg;
     state.show_mod_type = settings.show_mod_type;
     state.show_experimental = settings.show_experimental;
     state.auto_check_updates = settings.auto_check_updates;
@@ -4795,6 +4780,20 @@ mod state_file_tests {
         assert_eq!(std::fs::read(&path).unwrap(), serde_json::to_vec_pretty(&s).unwrap());
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1, "swapped in, nothing left beside it, and no .bad copy");
         assert_eq!(serde_json::to_value(load_state_from(&path, d.path())).unwrap(), serde_json::to_value(&s).unwrap());
+    }
+
+    #[test]
+    fn a_saved_setting_the_app_no_longer_has_is_skipped() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("repakxtra-state.json");
+        let now = serde_json::to_value(large()).unwrap();
+        let mut old = now.clone();
+        for (key, value) in [("view_mode", "grid".into()), ("show_hero_bg", serde_json::Value::Bool(true))] {
+            assert!(old.as_object_mut().unwrap().insert(key.into(), value).is_none(), "{key} is still saved");
+        }
+        std::fs::write(&path, serde_json::to_vec_pretty(&old).unwrap()).unwrap();
+        assert_eq!(serde_json::to_value(load_state_from(&path, d.path())).unwrap(), now);
+        assert!(!d.path().join("repakxtra-state.json.bad").exists());
     }
 
     #[test]

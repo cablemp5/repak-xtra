@@ -7,7 +7,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { listen } from '@tauri-apps/api/event'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useDebouncedCallback } from 'use-debounce'
-import { ArrowUpDown, Atom, Check, FolderInput, FolderPlus, Grid3x3, Layers, LayoutGrid, List, ListTree, LoaderCircle, PanelRight, Play, RefreshCw, Search, Settings, Tag, ToggleLeft, ToggleRight, Toolbox, Trash2, TriangleAlert, X } from 'lucide-react' // repakxtra: one icon set
+import { ArrowUpDown, Atom, Check, FolderInput, FolderPlus, Layers, List, ListTree, LoaderCircle, PanelRight, Play, RefreshCw, Search, Settings, Tag, ToggleLeft, ToggleRight, Toolbox, Trash2, TriangleAlert, X } from 'lucide-react' // repakxtra: one icon set
 import Checkbox from './components/ui/Checkbox'
 import ModDetailsPanel from './components/ModDetailsPanel'
 import ModsList from './components/ModsList'
@@ -44,7 +44,7 @@ import LoadoutHotkeys, { AddToLoadoutField, LoadoutMenuItems } from './custom/Lo
 import LoadoutsScreen, { ViewTabs } from './custom/LoadoutsScreen'
 import KoEditor from './custom/ko/KoView' // repakxtra: the KO Editor view, its code loaded when it first opens
 import SoundsScreen, { type SoundStamp } from './custom/SoundsScreen' // repakxtra: the Sounds tab, a sound mod maker
-import ViewModeMenu from './custom/ViewModeMenu' // repakxtra: view buttons folded into one when narrow
+import ViewModeMenu from './custom/ViewModeMenu' // repakxtra
 import { loadoutable, modKey, nameKey, renameModKey, setView, syncLoadoutKeys, useLoadoutIndex } from './custom/loadoutStore'
 import { flippedPath, modBase, modStem, modsRoot, rowName, setModsRoot } from './custom/loadoutIdentity' // repakxtra
 import { acceptRename, changeRows, type ConfirmedToggle, dropRows, isPending, movedPath, moveFolderTree, renamedPath, markListing, setRowHooks, settleRow, someStayed, specialPath, underFolder, withPending } from './custom/optimisticRows' // repakxtra
@@ -114,7 +114,6 @@ import './styles/theme.css'
 import './styles/Badges.css'
 import './styles/Fonts.css'
 import './styles/GlobalTooltips.css'
-import ModularLogo from './components/ui/ModularLogo'
 import HeroFilterDropdown from './components/HeroFilterDropdown'
 import CustomDropdown from './components/CustomDropdown'
 import ShortcutsHelpModal from './components/ShortcutsHelpModal'
@@ -253,8 +252,6 @@ type CharacterDataEntry = {
   [key: string]: any
 }
 
-type ViewMode = 'grid' | 'compact' | 'list' | 'list-compact'
-
 /** Payload of the `hero_sync_progress` event (see hero_assets.rs). */
 type HeroSyncProgressEvent = {
   current: number
@@ -287,11 +284,9 @@ type InstallModPayload = ModRecord & {
 type AppSettings = {
   theme: string
   accentColor: string
-  viewMode: string
   hideSuffix: boolean
   autoOpenDetails: boolean
   showHeroIcons: boolean
-  showHeroBg: boolean
   showModType: boolean
   showExperimental: boolean
   enableDrp: boolean
@@ -331,7 +326,6 @@ function App() {
   const [hideSuffix, setHideSuffix] = useState(true); // repakxtra: on by default
   const [autoOpenDetails, setAutoOpenDetails] = useState(false); // repakxtra: off by default
   const [showHeroIcons, setShowHeroIcons] = useState(true);
-  const [showHeroBg, setShowHeroBg] = useState(true);
   const [showModType, setShowModType] = useState(true);
   const [showExperimental, setShowExperimental] = useState(false);
   const [showSubfolderMods, setShowSubfolderMods] = useState(true);
@@ -472,7 +466,6 @@ function App() {
   // Non-null only while hero portraits are downloading (see 'hero_sync_progress')
   const [heroSyncProgress, setHeroSyncProgress] = useState<{ percent: number; message: string } | null>(null)
   const [selectedFolderId, setSelectedFolderId] = useState('all')
-  const [viewMode, setViewMode] = useState<ViewMode>('list') // 'grid', 'compact', 'list'
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null) // { x, y, mod }
   const [isLogDrawerOpen, setIsLogDrawerOpen] = useState(false)
   useConflictWatch(mods) // repakxtra
@@ -3111,8 +3104,6 @@ function App() {
     lockNarrowed() ? alert.warning('Mod loaded', 'The game has this mod loaded. The lock on its row says how to unload it.') // repakxtra: Galacta Mode
       : alert.warning('Game running', 'Close the game, then rename it again. Mods cannot be renamed while it is running.')
   )
-  // repakxtra: a row's Delete while the game runs: the delete waits for the game to close (handleDeleteMod asks)
-  const stableDeleteBlocked = useStableCallback((path?: string) => { if (path) void handleDeleteMod(path) })
 
   const handleResizeStart = (e: React.MouseEvent<HTMLDivElement>) => {
     setIsResizing(true)
@@ -3364,7 +3355,7 @@ function App() {
   const sectioned = Boolean(sections)
   useEffect(() => { lastSelectedModIndex.current = null }, [sectioned]) // repakxtra: rows of another list are no range
   filteredModsRef.current = sections ? sections.rows : shownMods
-  useLibraryFocus(navMods, sectioned ? `${viewMode} sections` : viewMode, selectedMod?.path ?? null, setSelectedMod, sections && { ...sections, setSection }) // repakxtra: focus survives filters, sorts, deletes and view switches
+  useLibraryFocus(navMods, sectioned ? 'loadout' : 'list', selectedMod?.path ?? null, setSelectedMod, sections && { ...sections, setSection }) // repakxtra: focus survives filters, sorts, deletes and view switches
   useEffect(() => { // repakxtra: checked and viewed mods follow their files after a change made elsewhere (Home), removed ones drop
     const paths = [...mods.map(m => m.path), ...builtinList.map(b => b.path)] // repakxtra: and the built-in rows
     setSelectedMods(prev => { const now = relink(prev, paths); return now ? new Set(now) : prev })
@@ -3462,9 +3453,7 @@ function App() {
         if (navMods.length === 0) return
         e.preventDefault()
         if (sections) { // repakxtra: line by line, headings too (custom/librarySections.tsx)
-          const grid = modsGridRef.current && getComputedStyle(modsGridRef.current)
-          const cols = grid?.display === 'grid' ? grid.gridTemplateColumns.split(' ').filter(Boolean).length : 1
-          sections.step(key, cols, selectedMod?.path ?? null, setSelectedMod)
+          sections.step(key, selectedMod?.path ?? null, setSelectedMod)
           return
         }
 
@@ -3474,33 +3463,8 @@ function App() {
 
         let newIndex = currentIndex
 
-        if (viewMode === 'list' || viewMode === 'list-compact') {
-          // List view: only up/down
-          if (key === 'arrowup') newIndex = Math.max(0, currentIndex - 1)
-          else if (key === 'arrowdown') newIndex = Math.min(navMods.length - 1, currentIndex + 1)
-        } else {
-          // Grid/Card view: all 4 directions
-          // Calculate actual items per row by measuring the grid layout
-          let itemsPerRow = 1
-          const grid = modsGridRef.current
-          if (grid) {
-            const items = grid.querySelectorAll<HTMLElement>('.mod-card')
-            if (items.length >= 2) {
-              // Count how many items share the same top offset (are in the first row)
-              const firstTop = items[0].offsetTop
-              let count = 0
-              for (const item of items) {
-                if (item.offsetTop === firstTop) count++
-                else break
-              }
-              itemsPerRow = Math.max(1, count)
-            }
-          }
-          if (key === 'arrowup') newIndex = Math.max(0, currentIndex - itemsPerRow)
-          else if (key === 'arrowdown') newIndex = Math.min(navMods.length - 1, currentIndex + itemsPerRow)
-          else if (key === 'arrowleft') newIndex = Math.max(0, currentIndex - 1)
-          else if (key === 'arrowright') newIndex = Math.min(navMods.length - 1, currentIndex + 1)
-        }
+        if (key === 'arrowup') newIndex = Math.max(0, currentIndex - 1)
+        else if (key === 'arrowdown') newIndex = Math.min(navMods.length - 1, currentIndex + 1)
 
         // repakxtra: focus moves with the viewed mod, so Enter and Space act on the row on show (custom/libraryFocus.ts)
         const next = navMods[newIndex] ?? navMods[0]
@@ -3530,7 +3494,7 @@ function App() {
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [
-    selectedMod, selectedMods, panels, viewMode,
+    selectedMod, selectedMods, panels,
     navMods, sections, isRightPanelOpen, lastPanelWidth
   ])
 
@@ -3781,11 +3745,9 @@ function App() {
     // 1. Determine new values (merging overrides with current React state)
     const newTheme = overrides.theme !== undefined ? overrides.theme : theme;
     const newAccentColor = overrides.accentColor !== undefined ? overrides.accentColor : accentColor;
-    const newViewMode = (overrides.viewMode !== undefined ? overrides.viewMode : viewMode) as ViewMode;
     const newHideSuffix = overrides.hideSuffix !== undefined ? overrides.hideSuffix : hideSuffix;
     const newAutoOpenDetails = overrides.autoOpenDetails !== undefined ? overrides.autoOpenDetails : autoOpenDetails;
     const newShowHeroIcons = overrides.showHeroIcons !== undefined ? overrides.showHeroIcons : showHeroIcons;
-    const newShowHeroBg = overrides.showHeroBg !== undefined ? overrides.showHeroBg : showHeroBg;
     const newShowModType = overrides.showModType !== undefined ? overrides.showModType : showModType;
     const newShowExperimental = overrides.showExperimental !== undefined ? overrides.showExperimental : showExperimental;
     const newEnableDrp = overrides.enableDrp !== undefined ? overrides.enableDrp : enableDrp;
@@ -3807,11 +3769,9 @@ function App() {
     const payload: AppSettings = {
       theme: newTheme,
       accentColor: accentName,
-      viewMode: newViewMode,
       hideSuffix: newHideSuffix,
       autoOpenDetails: newAutoOpenDetails,
       showHeroIcons: newShowHeroIcons,
-      showHeroBg: newShowHeroBg,
       showModType: newShowModType,
       showExperimental: newShowExperimental,
       enableDrp: newEnableDrp,
@@ -3842,13 +3802,9 @@ function App() {
       document.documentElement.style.setProperty('--aurora-color-3', palette[2]);
       document.documentElement.style.setProperty('--aurora-color-4', palette[3]);
     }
-    if (overrides.viewMode !== undefined) {
-      setViewMode(newViewMode);
-    }
     if (overrides.hideSuffix !== undefined) setHideSuffix(newHideSuffix);
     if (overrides.autoOpenDetails !== undefined) setAutoOpenDetails(newAutoOpenDetails);
     if (overrides.showHeroIcons !== undefined) setShowHeroIcons(newShowHeroIcons);
-    if (overrides.showHeroBg !== undefined) setShowHeroBg(newShowHeroBg);
     if (overrides.showModType !== undefined) setShowModType(newShowModType);
     if (overrides.showExperimental !== undefined) setShowExperimental(newShowExperimental);
     if (overrides.enableDrp !== undefined) setEnableDrp(newEnableDrp);
@@ -3882,11 +3838,6 @@ function App() {
 
     if (overrides.parallelProcessing !== undefined && newParallelProcessing !== parallelProcessing) {
       handleSetParallelProcessing(newParallelProcessing);
-    }
-
-    if (newShowExperimental === false && newViewMode === 'list-compact') {
-      setViewMode('list');
-      await invoke('save_app_settings', { settings: { ...payload, viewMode: 'list' } }).catch(console.warn);
     }
   };
 
@@ -3930,18 +3881,10 @@ function App() {
         document.documentElement.style.setProperty('--aurora-color-3', palette[2]);
         document.documentElement.style.setProperty('--aurora-color-4', palette[3]);
 
-        // 3. Apply ViewMode
-        const parsedViewMode: ViewMode =
-          settings.viewMode === 'grid' || settings.viewMode === 'compact'
-            ? settings.viewMode
-            : 'list'; // repakxtra: Compact list is no longer offered, a saved one opens as List
-        setViewMode(parsedViewMode);
-
-        // 4. Apply all other settings
+        // 3. Apply all other settings
         setHideSuffix(settings.hideSuffix);
         setAutoOpenDetails(settings.autoOpenDetails);
         setShowHeroIcons(settings.showHeroIcons);
-        setShowHeroBg(settings.showHeroBg);
         setShowModType(settings.showModType);
         setShowExperimental(settings.showExperimental);
         setAutoCheckUpdates(settings.autoCheckUpdates);
@@ -3974,19 +3917,6 @@ function App() {
 
   }, []);
 
-
-  // Add these handlers
-  const handleThemeChange = (newTheme: string) => {
-    saveAllSettings({ theme: newTheme });
-  };
-
-  const handleAccentChange = (newAccent: string) => {
-    saveAllSettings({ accentColor: newAccent });
-  };
-
-  const handleViewModeChange = (newMode: ViewMode) => {
-    saveAllSettings({ viewMode: newMode });
-  };
 
   const handleGuides = () => {
     setPanel('settings', false)
@@ -4047,20 +3977,15 @@ function App() {
       {panels.settings && (
         <Suspense fallback={null}><SettingsPanel
           page={settingsPage} /* repakxtra */
-          settings={{ hideSuffix, autoOpenDetails, showHeroIcons, showHeroBg, showModType, showExperimental, enableDrp, parallelProcessing, autoCheckUpdates, holdToDelete, showSubfolderMods, bypassGameRunningLock, galactaMode, allowModOverwrite, launcherType, enableAnimations, windowOpacity }}
+          settings={{ hideSuffix, autoOpenDetails, showHeroIcons, showModType, showExperimental, enableDrp, parallelProcessing, autoCheckUpdates, holdToDelete, showSubfolderMods, bypassGameRunningLock, galactaMode, allowModOverwrite, launcherType, enableAnimations, windowOpacity }}
           onSave={handleSaveSettings}
           onClose={() => setPanel('settings', false)}
-          theme={theme}
-          setTheme={handleThemeChange}
-          accentColor={accentColor}
-          setAccentColor={handleAccentChange}
           gamePath={gamePath}
           foundGamePath={foundGamePath} onUseFoundGamePath={() => void handleAutoDetect(false, true)} onKeepGamePath={() => setFoundGamePath(null)}
           onAutoDetectGamePath={() => handleAutoDetect()}
           onBrowseGamePath={handleBrowseGamePath}
           onSetGamePath={async path => { await applyGamePath(path) }}
           isGamePathLoading={loading}
-          setParallelProcessing={handleSetParallelProcessing}
           onCheckForUpdates={() => void handleCheckForUpdates(false)} /* repakxtra: the click event was read as silent */
           onViewChangelog={handleViewChangelog}
           isCheckingUpdates={isCheckingUpdates}
@@ -4219,7 +4144,6 @@ function App() {
           onClick={() => setPanel('credits', true)}
           title="View credits"
         >
-          <ModularLogo size={50} className="repak-icon" />
           <div className="header-title-group">
             <h1 className="font-logo"><Wordmark height={22} /></h1>{/* repakxtra: the logo */}
             <span className="version">{versionTag()}</span>{/* repakxtra */}
@@ -4561,37 +4485,10 @@ function App() {
                     <span className="btn-label">Check conflicts</span>
                     {conflictCount > 0 && <span className="mod-state-count hdr-count is-red conflict-count" aria-label={`${conflictCount} ${conflictCount === 1 ? 'conflict' : 'conflicts'}`}>{conflictCount}</span>}{/* repakxtra */}
                   </button>
-                  <div className="view-switcher-slot">{/* repakxtra: holds one button's room, the views open over it on hover */}
-                  <div className="view-switcher">
-                    <button
-                      onClick={() => handleViewModeChange('grid')}
-                      className={`btn-icon-small ${viewMode === 'grid' ? 'active' : ''}`}
-                      title="Grid view"
-                    >
-                      <LayoutGrid size={20} />
-                    </button>
-                    <button
-                      onClick={() => handleViewModeChange('compact')}
-                      className={`btn-icon-small ${viewMode === 'compact' ? 'active' : ''}`}
-                      title="Compact grid view"
-                    >
-                      <Grid3x3 size={20} />
-                    </button>
-                    <button
-                      onClick={() => handleViewModeChange('list')}
-                      className={`btn-icon-small ${viewMode === 'list' ? 'active' : ''}`}
-                      title="List view"
-                    >
-                      <List size={20} />
-                    </button>
-                  </div>
-                  </div>
-                  {/* repakxtra: the view buttons as one menu when the header is narrow (theme.css swaps them) */}
-                  <ViewModeMenu value={viewMode} onChange={(m) => handleViewModeChange(m as typeof viewMode)} modes={[
-                    { id: 'grid', label: 'Grid', icon: <LayoutGrid size={20} /> },
-                    { id: 'compact', label: 'Compact grid', icon: <Grid3x3 size={20} /> },
+                  <ViewModeMenu value={sectioned ? 'loadout' : 'list'} onChange={id => setPref('library-sections', id === 'loadout')} modes={[
                     { id: 'list', label: 'List', icon: <List size={20} /> },
-                  ]} group={{ label: 'Group by loadout', icon: <ListTree size={20} />, on: sectioned, onToggle: () => setPref('library-sections', !sectioned) }} />
+                    { id: 'loadout', label: 'By loadout', icon: <ListTree size={20} /> },
+                  ]} />
                   <button
                     onClick={toggleRightPanel}
                     className={`btn-ghost btn-square ${isRightPanelOpen ? 'active' : ''}`} /* repakxtra: lit while the details panel is open */
@@ -4727,7 +4624,6 @@ function App() {
                 mods={saved.rows ?? shownMods}
                 sections={saved.rows ? null : sections} // repakxtra
                 onSelectGroup={selectGroup}
-                viewMode={viewMode}
                 selectedMod={selectedMod}
                 selectedMods={selectedMods}
                 onSelect={stableModSelect}
@@ -4739,7 +4635,6 @@ function App() {
                 onContextMenu={stableContextMenu}
                 hideSuffix={hideSuffix}
                 showHeroIcons={showHeroIcons}
-                showHeroBg={showHeroBg}
                 showModType={showModType}
                 modDetails={modDetails}
                 characterData={characterData}
@@ -4767,7 +4662,6 @@ function App() {
                     </div>
                   ) : undefined}
                 onRenameBlocked={stableRenameBlocked}
-                onDeleteBlocked={stableDeleteBlocked}
                 {...saved.actions} // repakxtra: even a programmatic click cannot act on a saved path
               />
             </div>

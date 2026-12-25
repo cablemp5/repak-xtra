@@ -1,5 +1,4 @@
-.mod-swipe { position: relative; flex-shrink: 0; min-width: 0; overflow: hidden; border-radius: 10px; touch-action: pan-y; }
-.view-list .mod-swipe, .view-list-compact .mod-swipe { border-radius: 6px; }
+.mod-swipe { position: relative; flex-shrink: 0; min-width: 0; overflow: hidden; border-radius: 6px; touch-action: pan-y; }
 .mod-swipe-surface { position: relative; z-index: 1; }
 /* opaque only while it moves or is open, so a row at rest matches the built-in rows on the panel */
 .mod-swipe:is([data-dragging], [data-open], [data-committing]) .mod-swipe-surface { background: var(--bg-dark); }

@@ -50,8 +50,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
       { keys: ['1'], action: 'Show all mods' },
       { keys: ['2'], action: 'Show mods that are on' },
       { keys: ['3'], action: 'Show mods that are off' },
-      { keys: ['V'], action: 'Cycle list / grid / compact grid' },
-      { keys: ['G'], action: 'Show / hide loadout sections in the Library' },
+      { keys: ['G'], action: 'Switch the Library between the List and By loadout views' },
       { keys: ['X'], action: 'Clear hero and type filters' },
       { keys: ['T'], action: 'Show / hide tags on mods' },
       { keys: ['P'], action: 'Show / hide the load priority counter' },
@@ -96,8 +95,6 @@ export const hoveredMod = () => document.querySelector<HTMLElement>('.mod-card:h
 
 /** a dialog is open, or Home or Nexus shows: the Library's plain-letter shortcuts pause */
 export const dialogOpen = () => modalOpen() || document.documentElement.dataset.view !== 'library'
-
-const VIEWS = ['List View', 'Grid View', 'Compact Grid View'] // the three view buttons, in the menu's order
 
 window.addEventListener('keydown', e => {
   // A dialog owns the keyboard, Ctrl+G and Ctrl+O included; an IME finishing a word is not a shortcut
@@ -168,7 +165,7 @@ window.addEventListener('keydown', e => {
       break
     case 'g':
       e.preventDefault()
-      togglePref('library-sections', 'Group by loadout')
+      togglePref('library-sections', 'By loadout view')
       break
     case 'p':
       e.preventDefault()
@@ -186,13 +183,6 @@ window.addEventListener('keydown', e => {
       e.preventDefault()
       togglePref('encrypted', 'Encrypted tag')
       break
-    case 'v': {
-      const buttons = VIEWS.map(t => document.querySelector<HTMLElement>(`[title="${t}"]`))
-      const current = buttons.findIndex(b => b?.classList.contains('active'))
-      e.preventDefault()
-      buttons[(current + 1) % VIEWS.length]?.click()
-      break
-    }
     case 'x':
       click('.filter-panel .fp-clear') // never the KO Editor's Reset all, which shares the class
       break
