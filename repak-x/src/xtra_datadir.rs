@@ -110,8 +110,7 @@ fn move_between(old: &Path, new: &Path) -> io::Result<Option<Vec<String>>> {
     if m.pending.is_empty() {
         return Ok(None);
     }
-    // only a retry skips late files: on the first run nothing is late (a file dated ahead still moves)
-    // rounded up: the start is saved in whole milliseconds, and a file made earlier in that same one is not late
+    // only a retry skips late files (a first run moves one dated ahead too), and one made in the start's own millisecond is not late
     let since = (!first).then(|| UNIX_EPOCH + Duration::from_millis(m.started.saturating_add(1)));
     // the trash first: a swap journal's path into it is rewritten only once its entry is in the new folder
     m.pending.sort_by_key(|n| !n.eq_ignore_ascii_case("trash"));
