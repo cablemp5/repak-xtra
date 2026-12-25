@@ -35,7 +35,8 @@ ManifestDPIAwareness PerMonitorV2
   ${While} $R9 != ""
     ${If} $R9 != "${MAINBINARYNAME}.exe"
       FindClose $R8
-      MessageBox MB_ICONEXCLAMATION|MB_OK "Another copy may use this folder. Keep each edition in its own folder and try again." /SD IDOK
+      MessageBox MB_ICONEXCLAMATION|MB_YESNO "$R9 is in the folder ${PRODUCTNAME} uses:$\r$\n$INSTDIR$\r$\n$\r$\n${PRODUCTNAME} needs a folder of its own. Move $R9 to another folder, or delete it if you don't use it, then try again.$\r$\n$\r$\nOpen the folder now?" /SD IDNO IDNO +2
+        ExecShell "open" "$INSTDIR"
       SetErrorLevel 2
       Abort
     ${EndIf}
@@ -51,7 +52,7 @@ ManifestDPIAwareness PerMonitorV2
     ${If} ${Errors}
       IfSilent 0 +2
         Abort
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${PRODUCTNAME} is open. Close it, then click Retry." IDRETRY retry_${RepakxtraID}
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Windows won't let ${MAINBINARYNAME}.exe be changed in this folder:$\r$\n$INSTDIR$\r$\n$\r$\nClose ${PRODUCTNAME}, then click Retry. If it isn't open, restart your PC and try again." IDRETRY retry_${RepakxtraID}
       Abort
     ${EndIf}
     FileClose $R9

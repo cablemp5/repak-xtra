@@ -8,3 +8,4 @@
 - Removed the preview renderer icon from loadout cards, so it only shows on the loadout's own page
 - Changed the example loadouts in Mod setup to light up as each step finishes
 - Removed extra text from the setup choice cards when you already have mods
+- Changed the installer's messages to name the file in the way, show its folder, and say how to fix it
