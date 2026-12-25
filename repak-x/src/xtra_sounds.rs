@@ -472,14 +472,6 @@ mod tests {
         }
     }
 
-    /// builds a mod from the slots saved on this PC; run by hand with REPAKXTRA_PAKS set
-    #[test]
-    #[ignore]
-    fn make_from_saved_sounds() {
-        let paks = PathBuf::from(std::env::var("REPAKXTRA_PAKS").expect("REPAKXTRA_PAKS"));
-        println!("{}", make(paks, &mod_stem("")).unwrap());
-    }
-
     #[test]
     fn mod_stem_keeps_safe_characters() {
         assert_eq!(mod_stem("  My  kill/sounds! v2 "), "My killsounds v2_9999999_P");

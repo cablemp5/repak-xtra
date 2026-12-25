@@ -16,7 +16,6 @@ mod xtra_made; // repakxtra: installed mods keep when they were made (the Needs 
 mod xtra_vfx_check; // repakxtra: Check for VFX update (built for this game version or an older one)
 mod xtra_edition;
 #[cfg(test)]
-mod xtra_details_lock_bench; // repakxtra: by hand, the details wait on the native tool lock
 mod xtra_launch; // repakxtra: one pending launch_record restore at a time
 #[cfg(windows)]
 mod xtra_stretch;

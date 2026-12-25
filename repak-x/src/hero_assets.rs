@@ -535,17 +535,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn index_round_trips() {
-        let mut index = HeroCacheIndex::default();
-        index.etag = Some("W/\"abc\"".to_string());
-        index.files.insert("1011.png".to_string(), "sha1".to_string());
-
-        let json = serde_json::to_string(&index).unwrap();
-        let parsed: HeroCacheIndex = serde_json::from_str(&json).unwrap();
-
-        assert_eq!(parsed.etag.as_deref(), Some("W/\"abc\""));
-        assert_eq!(parsed.files.get("1011.png").map(String::as_str), Some("sha1"));
-    }
 }

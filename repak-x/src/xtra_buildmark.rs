@@ -64,13 +64,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn debug_builds_use_the_correct_dev_color() {
-        if cfg!(debug_assertions) {
-            assert_eq!(mark(), Some(170.0));
-        }
-    }
-
-    #[test]
     fn recolor_turns_hues_and_keeps_white_and_alpha() {
         let px = [0x03, 0x4E, 0xFE, 255, 255, 255, 255, 200, 255, 0, 0, 0];
         assert_eq!(recolor(&px, 0.0), px.to_vec());

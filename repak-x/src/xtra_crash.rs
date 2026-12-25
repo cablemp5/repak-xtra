@@ -690,36 +690,6 @@ mod tests {
             "pak and IoStore spellings both hold the asset, an unreadable list and other heroes are left out, a file name never counts");
     }
 
-    /// runs the newest crash against the mods on now, before (exact asset) and after (tiers); needs REPAKXTRA_PAKS set
-    #[test]
-    #[ignore]
-    fn real_newest_crash() {
-        let paks = std::path::PathBuf::from(std::env::var("REPAKXTRA_PAKS").expect("REPAKXTRA_PAKS"));
-        let crash = newest_crash().expect("a crash");
-        let asset = crash.asset_path.clone().unwrap_or_default();
-        println!("newest crash: {:?} asset {asset:?}", crash.crash_type);
-        let on: Vec<String> = walkdir::WalkDir::new(paks.join("~mods"))
-            .into_iter()
-            .filter_entry(crate::xtra_bundle::not_staging)
-            .flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == "pak"))
-            .map(|e| e.path().to_string_lossy().to_string())
-            .collect();
-        println!("{} mods on", on.len());
-        let before: Vec<&String> = on.iter().filter(|p| holds_asset(&mod_files(std::path::Path::new(p)), &asset)).collect();
-        println!("before (exact asset): {}", before.len());
-        for p in before {
-            println!("   {p}");
-        }
-        let hero_id = crash_monitor::extract_character_id(&asset);
-        println!("crash hero: {:?} (id from the path: {hero_id:?})", crash_hero(&asset, hero_id.as_deref()));
-        let after = tiers(&asset, hero_id.as_deref(), &on, listed);
-        println!("after (tiers): {}", after.len());
-        for t in after {
-            println!("   {:?} {}", t.tier, t.path);
-        }
-    }
-
     #[test]
     fn crash_tiers_need_a_hero_beyond_the_asset() {
         let files = v(&["/Game/Marvel/Characters/1026/1026001/Textures/T_Body_D.uasset"]);
