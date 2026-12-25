@@ -10,3 +10,15 @@
 - Removed extra text from the setup choice cards when you already have mods
 - Added a built-in mod that replaces the map objective with ATTACK or DEFEND, made from your game files so new maps are covered
 - Added a built-in mod that keeps modded skins in their real colors in MVP scenes, made from your game files so new MVPs are covered
+- Fixed sound mods from the Sound Editor staying silent in game, so install yours again and replace the old copy
+- Added trim and volume for the sounds you upload to the Sound Editor, under Adjust
+- Added one Swap sound button in place of Built in and Upload, with Upload at the top of its menu
+- Added Undo when a new sound takes the place of one you uploaded
+- Removed the built-in sounds the app generated, and kept the ones you already picked
+- Fixed the swapped names of the ultimate voice line groups, now Your and Enemy Ultimate and Ally Ultimate
+- Changed the installer's messages to name the file in the way, show its folder, and say how to fix it
+- Fixed the app not opening on PCs without Microsoft's Visual C++ files
+- Changed the installer to offer Retry and a Microsoft download link when WebView2 cannot be installed
+- Added a check that names any file an antivirus removed before the installer says the app is ready
+- Removed the option to skip a locked file during setup, which could leave old and new files mixed
+- Changed the installer to go to its last page on its own when it finishes

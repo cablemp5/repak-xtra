@@ -126,7 +126,16 @@ $locked = @(if ($Release) { '--locked' }) # @(): an if returns a one-item array 
 # A test copy without an installer builds on the testcopy profile (Cargo.toml: no LTO, the app at opt-level 1 and
 # incremental, dependencies at 3), about 3 times faster after an edit. Releases and installers stay on release.
 $cargoProfile = if ($Test -and -not $Installer) { 'testcopy' } else { 'release' }
-Run { cargo build --profile $cargoProfile --target x86_64-pc-windows-msvc --features custom-protocol @locked }
+# The Visual C++ runtime goes inside the exe: a PC without Microsoft's redistributable could not open it
+$rustFlags = $env:RUSTFLAGS
+$env:RUSTFLAGS = "$rustFlags -C target-feature=+crt-static".Trim()
+try { Run { cargo build --profile $cargoProfile --target x86_64-pc-windows-msvc --features custom-protocol @locked } }
+finally { $env:RUSTFLAGS = $rustFlags }
+$readText = { param($file) [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($file)) }
+$exeText = & $readText "$PSScriptRoot\target\x86_64-pc-windows-msvc\$cargoProfile\REPAK-X.exe"
+# The game files the app carries inside it name their own DLLs, which the game loads, not the app
+Get-ChildItem repak-x\resources\utoc-bypass\* -Include *.asi, *.dll | ForEach-Object { $exeText = $exeText.Replace((& $readText $_.FullName), '') }
+if ($exeText -cmatch '(VCRUNTIME|MSVCP)\d+(_\d)?\.dll') { throw "The app needs $($Matches[0]), which not every PC has: something linked the Visual C++ runtime as a DLL." }
 
 if (-not (Test-BuildOutputAvailable $out)) { throw 'The selected copy was opened during the build. Close it and run the build again.' }
 New-Item -ItemType Directory -Force "$out\data" | Out-Null
@@ -141,7 +150,7 @@ Remove-Item "$out\*.pdb", "$out\UAssetTool.exe", "$out\REPAK-X.exe" -ErrorAction
 Copy-Item target\uassettool-cli\UAssetTool.exe "$out\uassettool-cli.exe" -Force
 Copy-Item repak-x\src\data\character_data.json "$out\data" -Force
 & "$PSScriptRoot\repak-x\scripts\stage-preview-reader.ps1" -DataDir "$out\data"
-Copy-Item repak-x\src\xtra_wem.NOTICE.md "$out\data\THIRD-PARTY-NOTICES.md" -Force # the Sounds tab's notice for the PCM .wem header it uses ships in the zip (data\ is packed)
+Copy-Item repak-x\src\xtra_wem.NOTICE.md "$out\data\THIRD-PARTY-NOTICES.md" -Force # the Sounds tab's notices for its Vorbis encoder ship in the zip (data\ is packed)
 if ($Release -or $Installer) {
     # The installer (Tauri's NSIS bundler with repak-x\windows\installer.nsi) holds every file staged above, so it always
     # ships what the zip ships, whatever this edition stages. A test's product is "<app> test": its own folder and Installed
@@ -249,8 +258,8 @@ if ($Release) {
     $url = "https://github.com/cablemp5/repak-xtra/releases/download/$tagPrefix$ver"
     $notes = "dist\release-notes-$editionName-v$ver.md"
     $scan = 'https://www.virustotal.com/gui/file/'
-    $body = @('## Downloads', '', '| File | | |', '| :---: | :---: | :---: |', "| [$setupName]($url/$setupName) | [checksum]($url/$setupName.sha256) | [VirusTotal]($scan$setupHash) |",
-        "| [$name]($url/$name) | [checksum]($url/$name.sha256) | [VirusTotal]($scan$hash) |", '',
+    $body = @('## Downloads', '', '| File | Use it to | | |', '| :---: | :---: | :---: | :---: |', "| [$setupName]($url/$setupName) | **Install repakxtra** | [checksum]($url/$setupName.sha256) | [VirusTotal]($scan$setupHash) |",
+        "| [$name]($url/$name) | Update 1.0.2 or older by hand | [checksum]($url/$name.sha256) | [VirusTotal]($scan$hash) |", '',
         '## Changelog', '') + $lines
     [IO.File]::WriteAllText((Join-Path $PWD $notes), ($body -join "`n") + "`n")
     Write-Host "Notes: $notes" -ForegroundColor Green
