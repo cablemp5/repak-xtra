@@ -35,8 +35,14 @@ pub(crate) fn change(s: &mut crate::AppState, changes: Vec<(std::path::PathBuf, 
     Ok(())
 }
 
+/// Where a deleted tag was, for Undo: its keys in both maps.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct DeletedTag { tag: String, keys: Vec<String>, names: Vec<String> }
+
 /// Deletes a tag from the catalog and from every mod, those of other installs and not migrated names too.
-pub(crate) fn delete_everywhere(s: &mut crate::AppState, tag: &str, save: impl FnOnce(&crate::AppState) -> std::io::Result<()>) -> std::io::Result<()> {
+pub(crate) fn delete_everywhere(s: &mut crate::AppState, tag: &str, save: impl FnOnce(&crate::AppState) -> std::io::Result<()>) -> std::io::Result<DeletedTag> {
+    let having = |map: &std::collections::HashMap<String, Vec<String>>| map.iter().filter(|(_, t)| t.iter().any(|t| t == tag)).map(|(k, _)| k.clone()).collect();
+    let deleted = DeletedTag { tag: tag.to_string(), keys: having(&s.mod_tags_by_key), names: having(&s.mod_tags) };
     let before = (s.custom_tag_catalog.clone(), s.mod_tags_by_key.clone(), s.mod_tags.clone());
     s.custom_tag_catalog.retain(|t| t != tag);
     s.mod_tags_by_key.values_mut().for_each(|tags| tags.retain(|t| t != tag)); // an emptied list stays: it can hold its key's place (`set`)
@@ -48,7 +54,24 @@ pub(crate) fn delete_everywhere(s: &mut crate::AppState, tag: &str, save: impl F
         (s.custom_tag_catalog, s.mod_tags_by_key, s.mod_tags) = before;
         return Err(e);
     }
-    Ok(())
+    Ok(deleted)
+}
+
+/// Undo of `delete_everywhere`: the tags go back where they were, beside any added since.
+#[tauri::command]
+pub async fn restore_deleted_tags(state: tauri::State<'_, std::sync::Arc<std::sync::Mutex<crate::AppState>>>, deleted: Vec<DeletedTag>) -> Result<(), String> {
+    let mut s = state.lock().unwrap();
+    put_back(&mut s, deleted);
+    crate::save_state(&s).map_err(|e| e.to_string())
+}
+
+fn put_back(s: &mut crate::AppState, deleted: Vec<DeletedTag>) {
+    let add = |list: &mut Vec<String>, tag: &String| if !list.contains(tag) { list.push(tag.clone()); list.sort(); };
+    for d in deleted {
+        add(&mut s.custom_tag_catalog, &d.tag);
+        for k in d.keys { add(s.mod_tags_by_key.entry(k).or_default(), &d.tag); }
+        for n in d.names { add(s.mod_tags.entry(n).or_default(), &d.tag); }
+    }
 }
 
 /// The tags key of a mod path: xtra_dupes::key under the mods folder.
@@ -265,6 +288,10 @@ mod tests {
         let before = serde_json::to_value(&s).unwrap();
         assert!(delete_everywhere(&mut s, "red", |_| Err(std::io::Error::other("full"))).is_err());
         assert_eq!(serde_json::to_value(&s).unwrap(), before);
+        let undo = delete_everywhere(&mut s, "red", |_| Ok(())).unwrap();
+        assert_ne!(serde_json::to_value(&s).unwrap(), before);
+        put_back(&mut s, vec![undo]);
+        assert_eq!(serde_json::to_value(&s).unwrap(), before, "Undo puts it back on every mod, listed or not");
         delete_everywhere(&mut s, "red", |_| Ok(())).unwrap();
         assert_eq!(s.custom_tag_catalog, tags(&["blue"]));
         assert_eq!(of(&s, &a), tags(&["blue"]));

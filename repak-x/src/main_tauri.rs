@@ -3881,6 +3881,9 @@ async fn update_mod(
 
     let paths = vec![new_source.clone()];
     let mut installable_mods = map_paths_to_mods(&paths);
+    // an update takes one of the paks that share a name: the rest would install over it, or beside it
+    let mut names = std::collections::HashSet::new();
+    installable_mods.retain(|m| names.insert(m.mod_name.clone()));
     if guard.is_some() && (installable_mods.len() != 1 || !old_path.starts_with(&mod_directory)) {
         return Err("The installed copy or its replacement changed. Check the Library and try again.".into());
     }
@@ -5700,7 +5703,7 @@ async fn add_tag_to_catalog(
 async fn delete_tag_from_all_mods(
     tag: String,
     state: State<'_, Arc<Mutex<AppState>>>,
-) -> Result<(), String> {
+) -> Result<xtra_tags::DeletedTag, String> {
     let mut state = state.lock().unwrap();
 
     xtra_tags::delete_everywhere(&mut state, &tag, save_state).map_err(|e| e.to_string())
@@ -8223,7 +8226,7 @@ fn save_state(state: &AppState) -> std::io::Result<()> {
         return Ok(()); // repakxtra: tests never touch the real settings
     }
     if SETTINGS_UNREAD.load(std::sync::atomic::Ordering::Relaxed) {
-        return Err(std::io::Error::other("Your settings could not be read when the app opened, so nothing is saved until you restart it."));
+        return Err(std::io::Error::other(UNREAD));
     }
     let mods = state.game_path.clone();
     save_state_in(&app_dir(), state)?;
@@ -8257,6 +8260,7 @@ fn read_state(from: &mut impl std::io::Read) -> Result<AppState, Box<dyn std::er
 
 /// The settings file is there but could not be read: this run shows defaults, which must never be saved over it.
 static SETTINGS_UNREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const UNREAD: &str = "Your settings could not be read when the app opened, so nothing is saved until you restart it.";
 
 fn load_state() -> AppState {
     // repakxtra: its own state file. Until it is in the new folder (it was in use when the folder moved), the old one.
@@ -9738,6 +9742,7 @@ fn main() {
             if let Some(done) = &recovered { ui_log::warn("Update", done.clone()) } // repakxtra: said once the log can show it
             xtra_zip_move::start(app.handle().clone()); // repakxtra
             emit_session_banner(app);
+            if SETTINGS_UNREAD.load(std::sync::atomic::Ordering::Relaxed) { ui_log::error("Startup", UNREAD) }
             // Plugin initialization has established that this is the primary instance. Secondary opens must not sweep live work.
             let mods = app.state::<Arc<Mutex<AppState>>>().lock().unwrap().game_path.clone();
             if let Some(paks) = crate::xtra_broken::paks_dir(&mods).filter(|_| !crate::is_game_process_running()) { tauri::async_runtime::spawn(async move { crate::xtra_ko::ready_converter(&paks).await }); } // repakxtra: a KO preview's read at launch takes the readied library too
@@ -9990,6 +9995,7 @@ fn main() {
             get_all_tags,
             add_tag_to_catalog,
             delete_tag_from_all_mods,
+            xtra_tags::restore_deleted_tags,
             toggle_mod,
             find_project_galacta_in_paks,
             quick_organize_locked,

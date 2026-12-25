@@ -100,6 +100,11 @@ macro_rules! stop_left_tools {
     () => {
         r#"
 # Swaps a side file in whole. Something else can hold the file for a moment (an antivirus reading state.json): a few tries
+# The record goes before the backups: with it left and the backups gone, the next start would undo the update into nothing
+function Clear-Update {
+    Remove-Item -LiteralPath "$state.next", $state -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path -LiteralPath $state) -and -not (Test-Path -LiteralPath "$state.next")) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+}
 function Swap-In([string]$from, [string]$to) {
     for ($i = 0; ; $i++) {
         try {
@@ -271,11 +276,7 @@ if ($env:RX_TEST -ne '1') {
             try { Save-State 'restoring' } catch { }
             $bad = Restore
             # the backups stay when a file could not be put back: the next start (opened below) tries again
-            # the record goes before the backups, so half a cleanup is never undone again at the next start
-            if (-not $bad) {
-                Remove-Item -LiteralPath "$state.next", $state -Force -ErrorAction SilentlyContinue
-                if (-not (Test-Path -LiteralPath $state)) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
-            } else { try { Save-State 'retry' } catch { Remove-Item -LiteralPath $state -Force -ErrorAction SilentlyContinue } }
+            if (-not $bad) { Clear-Update } else { try { Save-State 'retry' } catch { Remove-Item -LiteralPath $state -Force -ErrorAction SilentlyContinue } }
             try { Start-Process -FilePath $exe } catch { }
             if ($bad) { Say "The new version did not start, and $bad files of the previous one could not be put back. $broken" }
             else { Say 'The new version did not start, so repakxtra went back to the previous one.' }
@@ -298,7 +299,7 @@ if (-not $only.Count) {
     }
 }
 
-Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+Clear-Update
 "#);
 
 /// runs the installer silently once the app closed. RX_TARGET is this copy's folder if installed (backed up first), else the installed copy's
@@ -489,7 +490,7 @@ if ($env:RX_TEST -ne '1') {
     }
 }
 if ($resume -or -not $keep) { Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue }
-Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+Clear-Update
 "#);
 
 fn powershell(script: &str) -> std::process::Command {

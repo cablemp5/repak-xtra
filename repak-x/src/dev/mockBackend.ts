@@ -96,9 +96,17 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'discord_connect': case 'discord_disconnect': case 'discord_set_status': case 'discord_set_theme': case 'launch_game': return null
       case 'get_game_path': return new Promise(r => setTimeout(() => r(data.gamePath), 300)) // async like the real one: first-run setup must wait for it
       case 'get_all_tags': return data.tags
-      case 'delete_tag_from_all_mods':
+      case 'delete_tag_from_all_mods': {
+        const keys = data.mods.filter((m: any) => m.custom_tags?.includes(args?.tag)).map((m: any) => m.path)
         data.tags = data.tags.filter((t: string) => t !== args?.tag)
         data.mods.forEach((m: any) => { m.custom_tags = (m.custom_tags ?? []).filter((t: string) => t !== args?.tag) })
+        return { tag: args?.tag, keys, names: [] }
+      }
+      case 'restore_deleted_tags':
+        for (const d of args?.deleted ?? []) {
+          data.tags = [...data.tags, d.tag].sort()
+          data.mods.forEach((m: any) => { if (d.keys.includes(m.path)) m.custom_tags = [...(m.custom_tags ?? []), d.tag].sort() })
+        }
         return null
       case 'add_tag_to_catalog': if (!data.tags.includes(args?.tag)) data.tags = [...data.tags, args?.tag].sort(); return null
       case 'change_mod_tags':

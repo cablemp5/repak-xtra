@@ -837,7 +837,7 @@ pub fn extract_iostore(file_path: &str, output_path: &str, aes_key: Option<&str>
         .unwrap_or(0) as usize;
     let failed = data.get("failed_count").and_then(|v| v.as_u64()).unwrap_or(0); // stamp:skip
     if failed > 0 { // stamp:skip
-        anyhow::bail!("{failed} files could not be extracted. The {converted} that could are in the output folder."); // stamp:skip
+        anyhow::bail!("{failed} files could not be extracted, {converted} were"); // stamp:skip
     } // stamp:skip
     Ok(converted)
 }
