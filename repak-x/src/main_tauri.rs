@@ -4814,7 +4814,7 @@ mod state_file_tests {
             assert!(old.as_object_mut().unwrap().insert(key.into(), value).is_none(), "{key} is still saved");
         }
         std::fs::write(&path, serde_json::to_vec_pretty(&old).unwrap()).unwrap();
-        assert_eq!(serde_json::to_value(load_state_from(&path, d.path())).unwrap(), now);
+        assert_eq!(serde_json::to_value(load_state_from(&path, d.path()).unwrap()).unwrap(), now);
         assert!(!d.path().join("repakxtra-state.json.bad").exists());
     }
 
