@@ -38,7 +38,7 @@ const guides = {
   sounds: { title: 'Sound Editor', icon: FileMusic,
     steps: [
       ['Search', 'sound', 'Search for a sound, like Bodyshot hit. Click the play button to hear the original.'],
-      ['Replace', 'upload', 'Click Built in to pick a preset, or Upload to choose your own audio file.'],
+      ['Replace', 'upload', 'Click Swap sound to upload your own audio file or pick a built-in sound. Click Adjust to trim your file or change its volume.'],
       ['Listen', 'listen', 'Play your replacement to check it. Name the mod and click Install to save all your sound changes.'],
     ] },
 } as const

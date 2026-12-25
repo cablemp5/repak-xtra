@@ -547,9 +547,11 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'sounds_installed': return data.mods.map((m: { path: string }) => m.path)
       case 'sounds_state': {
         const long = localStorage.getItem('mock.soundsLong') ? Object.fromEntries(soundSlots.slots.map(sl => [sl.id, 'an extremely long file name for a sound someone downloaded from a site that names everything verbosely.wav'])) : {}
-        return { names: { ...long, ...(mock.__soundNames ?? {}) }, can_play_original: !mock.__soundNoKit } // window.__soundNoKit: no preview kit
+        const names = { ...long, ...(mock.__soundNames ?? {}) }
+        return { names, edits: mock.__soundEdits ?? {}, seconds: Object.fromEntries(Object.keys(names).map(id => [id, Number(mock.__soundSeconds) || 1.5])), can_play_original: !mock.__soundNoKit } // window.__soundNoKit: no preview kit
       }
-      case 'sounds_set': return null
+      case 'sounds_set': if (mock.__soundEdits) delete mock.__soundEdits[args?.slot]; return null
+      case 'sounds_edit': mock.__soundEdits = { ...mock.__soundEdits, [args.slot]: args.edit }; if (!args.edit) delete mock.__soundEdits[args.slot]; return null
       // a slot's tone plays after window.__soundWait ms (700 by default), so the line's shimmer shows first, and the merge plan has three banks
       case 'sound_merge_plan': {
         const mods = (args?.paths ?? []) as string[]
@@ -558,7 +560,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         return { mods, banks: [bank('Marvel/Content/WwiseAudio/Media/1011001.bnk', 5, 1), bank('Marvel/Content/WwiseAudio/Media/1033002.bnk', 3), bank('Marvel/Content/WwiseAudio/Media/Common.bnk', 2)], only_one: 4, skipped: [], notes: [], shared_files: 3 }
       }
       case 'sound_merge_make': return new Promise(r => setTimeout(() => r({ path: 'C:\\mods\\Merged_9999999_P.pak', turn_off: [] }), 1200))
-      case 'sound_merge_play': case 'sounds_get': case 'sounds_original': return new Promise(r => setTimeout(() => {
+      case 'sound_merge_play': case 'sounds_source': case 'sounds_get': case 'sounds_original': return new Promise(r => setTimeout(() => {
         const rate = 48000, n = rate * (Number(mock.__soundSeconds) || 1.5), wav = new DataView(new ArrayBuffer(44 + n * 2))
         const text = (o: number, t: string) => [...t].forEach((ch, i) => wav.setUint8(o + i, ch.charCodeAt(0)))
         text(0, 'RIFF'); wav.setUint32(4, 36 + n * 2, true); text(8, 'WAVEfmt '); wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true)
@@ -566,7 +568,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         for (let i = 0; i < n; i++) wav.setInt16(44 + i * 2, Math.sin(i / rate * 2 * Math.PI * 660) * 3000 * (1 - i / n), true)
         r(wav.buffer)
       }, mock.__soundWait ?? 700))
-      case 'sounds_clear': if (mock.__soundNames) delete mock.__soundNames[args.slot]; return null
+      case 'sounds_clear': if (mock.__soundNames) delete mock.__soundNames[args.slot]; if (mock.__soundEdits) delete mock.__soundEdits[args.slot]; return null
       case 'sounds_folder': return []
       case 'sounds_make': return new Promise(r => setTimeout(() => r(`C:\\Users\\you\\AppData\\Roaming\\repakxtra\\sounds\\out\\${args?.name?.trim() || 'Custom sounds'}_9999999_P.pak`), 1500))
       default: {

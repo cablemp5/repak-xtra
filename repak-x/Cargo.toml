@@ -81,6 +81,9 @@ chrono = "0.4"
 # Discord Rich Presence
 discord-rich-presence = "1.1.0"
 
+# Sound Editor: Vorbis compression for the game (xtra_wem.rs)
+vorbis_rs = { version = "0.5.6", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_Devices_Display"] }

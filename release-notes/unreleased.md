@@ -8,3 +8,9 @@
 - Removed the preview renderer icon from loadout cards, so it only shows on the loadout's own page
 - Changed the example loadouts in Mod setup to light up as each step finishes
 - Removed extra text from the setup choice cards when you already have mods
+- Fixed sound mods from the Sound Editor staying silent in game, so install yours again and replace the old copy
+- Added trim and volume for the sounds you upload to the Sound Editor, under Adjust
+- Added one Swap sound button in place of Built in and Upload, with Upload at the top of its menu
+- Added Undo when a new sound takes the place of one you uploaded
+- Removed the built-in sounds the app generated, and kept the ones you already picked
+- Fixed the swapped names of the ultimate voice line groups, now Your and Enemy Ultimate and Ally Ultimate

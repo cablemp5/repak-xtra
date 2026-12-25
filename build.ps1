@@ -141,7 +141,7 @@ Remove-Item "$out\*.pdb", "$out\UAssetTool.exe", "$out\REPAK-X.exe" -ErrorAction
 Copy-Item target\uassettool-cli\UAssetTool.exe "$out\uassettool-cli.exe" -Force
 Copy-Item repak-x\src\data\character_data.json "$out\data" -Force
 & "$PSScriptRoot\repak-x\scripts\stage-preview-reader.ps1" -DataDir "$out\data"
-Copy-Item repak-x\src\xtra_wem.NOTICE.md "$out\data\THIRD-PARTY-NOTICES.md" -Force # the Sounds tab's notice for the PCM .wem header it uses ships in the zip (data\ is packed)
+Copy-Item repak-x\src\xtra_wem.NOTICE.md "$out\data\THIRD-PARTY-NOTICES.md" -Force # the Sounds tab's notices for its Vorbis encoder ship in the zip (data\ is packed)
 if ($Release -or $Installer) {
     # The installer (Tauri's NSIS bundler with repak-x\windows\installer.nsi) holds every file staged above, so it always
     # ships what the zip ships, whatever this edition stages. A test's product is "<app> test": its own folder and Installed
