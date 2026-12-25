@@ -1,6 +1,6 @@
 # repakxtra: the checks every pull request into main must pass before it can merge (typecheck, frontend build,
 # self-checks, Rust tests). Also runs on pushes to main so the branch's own state stays visible.
-# The frontend and Rust halves run side by side, and a pull request that only touches the frontend skips Rust
+# The frontend and Rust halves run side by side, and a change that only touches the frontend skips Rust
 # (.github/scripts/needs-rust.mjs decides, and checks its own rules on every run). The last job keeps the name branch
 # protection requires, and fails unless every half that had to run passed.
 name: Checks
@@ -29,12 +29,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # main and manual runs always test everything; a pull request lists its files from the API (no history needed)
+      # Manual runs always test everything. A pull request lists its files from the API (no history needed). A push to main
+      # lists what changed since the last main commit whose checks passed, so a Rust change whose run was cancelled by the
+      # next push still gets tested. An empty list (no such commit, or the API failed) means Rust runs.
       - name: Does it need the Rust tests
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
         run: |
           if [ -n "$PR" ]; then
             gh api "repos/${{ github.repository }}/pulls/$PR/files" --paginate --jq '.[].filename' > changed.txt || : > changed.txt
@@ -42,6 +45,14 @@ jobs:
             if [ "$(wc -l < changed.txt)" -ge 3000 ]; then : > changed.txt; fi
           else
             : > changed.txt
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              passed=$(gh api "repos/$REPO/actions/workflows/checks.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty') || passed=
+              if [ -n "$passed" ]; then
+                gh api "repos/$REPO/compare/$passed...$GITHUB_SHA" --jq 'select(.status == "ahead") | .files[] | .filename, (.previous_filename // empty)' > changed.txt || : > changed.txt
+                # the API lists at most 300 files: a list that long may be cut short, so Rust runs
+                if [ "$(wc -l < changed.txt)" -ge 300 ]; then : > changed.txt; fi
+              fi
+            fi
           fi
           echo "rust=$(node .github/scripts/needs-rust.mjs < changed.txt)" >> "$GITHUB_OUTPUT"
 

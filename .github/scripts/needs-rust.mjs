@@ -1,4 +1,4 @@
-// repakxtra: decides whether a pull request needs the Rust tests (checks.yml). Prints "true" or "false".
+// repakxtra: decides whether a pull request or a push to main needs the Rust tests (checks.yml). Prints "true" or "false".
 //   node .github/scripts/needs-rust.mjs < changed-files.txt
 // Rust is skipped only when every changed file is frontend-only: TypeScript, CSS and assets under repak-x/src, the
 // frontend's own config and scripts, and docs. A file the Rust code embeds (include_str!/include_bytes!, read from the
