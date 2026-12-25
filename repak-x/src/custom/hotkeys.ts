@@ -97,8 +97,6 @@ export const hoveredMod = () => document.querySelector<HTMLElement>('.mod-card:h
 /** a dialog is open, or Home or Nexus shows: the Library's plain-letter shortcuts pause */
 export const dialogOpen = () => modalOpen() || document.documentElement.dataset.view !== 'library'
 
-const VIEWS = ['List View', 'Grid View', 'Compact Grid View'] // the three view buttons, in the menu's order
-
 window.addEventListener('keydown', e => {
   // A dialog owns the keyboard, Ctrl+G and Ctrl+O included; an IME finishing a word is not a shortcut
   if (e.defaultPrevented || e.isComposing || isTyping(e.target) || modalOpen()) return
@@ -187,10 +185,10 @@ window.addEventListener('keydown', e => {
       togglePref('encrypted', 'Encrypted tag')
       break
     case 'v': {
-      const buttons = VIEWS.map(t => document.querySelector<HTMLElement>(`[title="${t}"]`))
-      const current = buttons.findIndex(b => b?.classList.contains('active'))
+      const buttons = [...document.querySelectorAll<HTMLElement>('.view-switcher button')]
+      const current = buttons.findIndex(b => b.classList.contains('active'))
       e.preventDefault()
-      buttons[(current + 1) % VIEWS.length]?.click()
+      buttons[(current + 1) % buttons.length]?.click()
       break
     }
     case 'x':

@@ -442,7 +442,7 @@ const ModItem = memo(function ModItem({
             </div>
 
             {/* Hero icon + Mod Type Badge + Tags row */}
-            {((heroImage && showHeroIcons && isCardView) || (showModType && category) || tags.length > 0 || conflicting || showLoadout || showSize || builtinStatus || verdict || unreadable || modDetails?.is_encrypted /* repakxtra */) ? (
+            {/* always there and hidden while empty: some badges decide on their own whether they show */}
                 <div className="mod-tags-row">
                     {heroImage && showHeroIcons && isCardView && (
                         isMultiHero && heroesList.length > 0 ? (
@@ -531,7 +531,6 @@ const ModItem = memo(function ModItem({
                         </span>
                     )}
                 </div>
-            ) : null}
 
             <div className="mod-actions-row">
                 <span className="mod-size">{formatFileSize(mod.file_size ?? 0)}</span>

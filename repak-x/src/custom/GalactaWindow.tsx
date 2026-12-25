@@ -355,7 +355,8 @@ function GalactaPanel() {
         if (PORTRAITS_ON && effective(m, latest) === effective(m, prefs)) {
           void savePortraits(confirmPortrait(m, latest, made.missingPortraits)).catch(() => {})
         }
-        setRuns(r => ({ ...r, [k]: { status: 'done', made } }))
+        // the original is turned off for its copy, which renames it: its row keeps the result under the new name
+        setRuns(r => ({ ...r, [k]: { status: 'done', made }, [k.replace(/\.pak$/, '.bak_repak')]: { status: 'done', made } }))
         setPicked(p => { const n = new Set(p); n.delete(k); return n })
       } catch (e) { setRuns(r => ({ ...r, [k]: { status: 'failed', error: String(e), refresh: refresh || (retry && runs[k]?.refresh) } })) }
     }

@@ -231,7 +231,9 @@ export default function ToolsPanel({ onClose, onOpenAssetExplorer, projectGalact
         try {
             const result = await invoke('recompress_mods') as any;
             setRecompressResult(result);
-            if (result.recompressed > 0) {
+            if (result.failed > 0) {
+                setRecompressStatus(`Recompressed ${result.recompressed} ${result.recompressed === 1 ? 'mod' : 'mods'}. ${result.failed} could not be recompressed, see Logs.`);
+            } else if (result.recompressed > 0) {
                 setRecompressStatus(`Recompressed ${result.recompressed} ${result.recompressed === 1 ? 'mod' : 'mods'}. ${result.already_oodle} were already compressed.` /* repakxtra */);
             } else if (result.already_oodle === result.total_scanned) {
                 setRecompressStatus('All mods already use Oodle compression');
@@ -353,7 +355,8 @@ export default function ToolsPanel({ onClose, onOpenAssetExplorer, projectGalact
         // status to a third, transient value mid-toggle, which read as if the
         // tool had entered some other mode. The pulsing icon already signals
         // work in progress, and the state below settles on its own.
-        if (tool.state) {
+        // A failure does show: the state alone would read as if nothing had been tried.
+        if (tool.state && !tool.message?.startsWith('Error')) {
             return (
                 <span className={`tool-card-status is-${tool.state.tone}`}>
                     <span className="tool-status-dot" />
@@ -364,7 +367,7 @@ export default function ToolsPanel({ onClose, onOpenAssetExplorer, projectGalact
 
         // Action tools have no steady state, so the result is their only feedback
         if (tool.message) {
-            const isError = tool.message.includes('Error') || tool.message.includes('Cancelled');
+            const isError = tool.message.includes('Error') || tool.message.includes('Cancelled') || tool.message.includes('could not be');
             return (
                 <span className={`tool-card-status ${isError ? 'is-error' : 'is-on'}`}>
                     <span className="tool-status-dot" />
