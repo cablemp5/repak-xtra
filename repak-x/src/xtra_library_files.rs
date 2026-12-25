@@ -31,7 +31,7 @@ fn facts(file: &str) -> Vec<String> {
     } else {
         let name = file.rsplit('/').next().unwrap_or(file);
         if !name.to_lowercase().starts_with("mi_") {
-            if let Some(c) = re(&NAME, r"[_/](10[1-6]\d)(\d{3})").captures(name) {
+            if let Some(c) = re(&NAME, r"[_/](10\d\d)(\d{3})").captures(name) {
                 keys.push(format!("f:{}", &c[1]));
             }
         }
@@ -84,6 +84,21 @@ mod tests {
             "Marvel/Content/Marvel/UI/WBP_Galacta.uasset",
         ]);
         assert_eq!(library_files(&files), v(&[files[0].as_str(), files[3].as_str(), files[4].as_str(), files[5].as_str()]));
+    }
+
+    #[test]
+    fn every_hero_in_the_list_is_found_from_a_file_name() {
+        crate::character_data::init_test_cache();
+        let skins: Vec<serde_json::Value> = serde_json::from_str(include_str!("data/character_data.json")).unwrap();
+        let mut seen = HashSet::new();
+        for s in &skins {
+            assert!(seen.insert(s["skinid"].as_str().unwrap()), "{s} is listed twice");
+            let id = s["id"].as_str().unwrap();
+            if !id.starts_with("10") { continue }
+            let file = format!("Marvel/Shared/T_{id}001_D.uasset");
+            assert_eq!(facts(&file), v(&[&format!("f:{id}"), "u"]));
+            assert_eq!(crate::utils::get_pak_characteristics_detailed(vec![file]).character_id, id);
+        }
     }
 
     #[test]

@@ -64,6 +64,9 @@ pub struct InstallableMod {
     pub source: PathBuf,
     #[serde(skip)]
     pub request_index: Option<usize>,
+    /// the pak's folder inside its archive (`variant_of`): two versions of a mod can share a file name
+    #[serde(skip)]
+    pub variant: Option<String>,
 }
 
 impl Default for InstallableMod {
@@ -83,6 +86,7 @@ impl Default for InstallableMod {
             mod_path: Default::default(),
             source: Default::default(),
             request_index: None,
+            variant: None,
             total_files: 0,
             iostore: false,
             is_archived: false,
@@ -100,6 +104,12 @@ impl Default for InstallableMod {
             guard: None,
         }
     }
+}
+
+/// The folder a pak sits in under the unpacked archive, with "/" between names. None at the top.
+pub fn variant_of(root: &std::path::Path, pak: &std::path::Path) -> Option<String> {
+    let folder = pak.parent()?.strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/");
+    (!folder.is_empty()).then_some(folder)
 }
 
 /// Returns true if the file list contains any UAsset-related files
@@ -145,7 +155,6 @@ fn find_mods_from_archive(path: &str) -> Vec<InstallableMod> {
         std::path::Path::new(path).exists()
     ));
     let mut new_mods = Vec::<InstallableMod>::new();
-    let mut processed_mods = std::collections::HashSet::new();
     let mut found_pak_files = false;
 
     // First pass: look for .pak files (existing behavior)
@@ -165,13 +174,7 @@ fn find_mods_from_archive(path: &str) -> Vec<InstallableMod> {
                 mod_base_name
             ));
 
-            // Skip if we've already processed this mod
-            if processed_mods.contains(&mod_base_name) {
-                write_install_debug(&format!("  Skipping duplicate: {}", mod_base_name));
-                continue;
-            }
-            processed_mods.insert(mod_base_name.clone());
-
+            let variant = variant_of(std::path::Path::new(path), file_path);
             let utoc_path = file_path.with_extension("utoc");
             let ucas_path = file_path.with_extension("ucas");
             write_install_debug(&format!(
@@ -205,6 +208,7 @@ fn find_mods_from_archive(path: &str) -> Vec<InstallableMod> {
                     path_hash_seed: "00000000".to_string(),
                     total_files: len,
                     iostore: true, // Mark as iostore so it gets copied directly
+                    variant,
                     is_archived: false,
                     editing: false,
                     compression: "Oodle".to_string(),
@@ -231,6 +235,7 @@ fn find_mods_from_archive(path: &str) -> Vec<InstallableMod> {
                     mod_name: mod_base_name,
                     mod_type: modtype.to_string(),
                     repak: !is_audio_or_movie,
+                    variant,
                     is_dir: false,
                     reader: if files.is_empty() { None } else { Some(files) },
                     mod_path: file_path.to_path_buf(),
@@ -271,8 +276,10 @@ fn find_mods_from_archive(path: &str) -> Vec<InstallableMod> {
         // Find directories that contain .uasset files (these are mod content folders)
         let archive_root = std::path::Path::new(path);
 
-        // Check immediate subdirectories of the archive root
-        if let Ok(entries) = std::fs::read_dir(archive_root) {
+        // Check immediate subdirectories of the archive root. A Marvel folder there is the game's own, part of every
+        // packed path, so the root is the mod
+        let subfolders = (!archive_root.join("Marvel").is_dir()).then(|| std::fs::read_dir(archive_root).ok()).flatten();
+        if let Some(entries) = subfolders {
             for entry in entries.flatten() {
                 let entry_path = entry.path();
 
@@ -319,13 +326,11 @@ fn find_mods_from_archive(path: &str) -> Vec<InstallableMod> {
 
                         let modtype = get_current_pak_characteristics(file_strings.clone());
                         let has_uassets = contains_uasset_files(&file_strings);
-                        let is_audio_or_movies =
-                            modtype.contains("Audio") || modtype.contains("Movies");
 
                         let installable_mod = InstallableMod {
                             mod_name,
                             mod_type: modtype.to_string(),
-                            repak: !is_audio_or_movies, // Will go through convert_to_iostore_directory
+                            repak: false, // that path reads one pak file, never a folder
                             is_dir: true, // Mark as directory so it uses convert_to_iostore_directory
                             reader: None,
                             mod_path: entry_path,
@@ -384,12 +389,10 @@ fn find_mods_from_archive(path: &str) -> Vec<InstallableMod> {
 
                     let modtype = get_current_pak_characteristics(file_strings.clone());
                     let has_uassets = contains_uasset_files(&file_strings);
-                    let is_audio_or_movies =
-                        modtype.contains("Audio") || modtype.contains("Movies");
                     let installable_mod = InstallableMod {
                         mod_name,
                         mod_type: modtype.to_string(),
-                        repak: !is_audio_or_movies,
+                        repak: false,
                         is_dir: true,
                         reader: None,
                         mod_path: archive_root.to_path_buf(),
@@ -414,7 +417,7 @@ fn find_mods_from_archive(path: &str) -> Vec<InstallableMod> {
 }
 
 pub fn write_install_debug(msg: &str) {
-    {
+    if !cfg!(test) { // tests never write into the real data folder
         let debug_log = crate::app_dir().join("install_debug.log"); // repakxtra: one data folder for every path
         let _ = std::fs::create_dir_all(debug_log.parent().unwrap());
         use std::io::Write;
@@ -539,6 +542,9 @@ fn map_to_mods_internal(paths: &[PathBuf]) -> Vec<InstallableMod> {
 
                 // Now find pak files / iostore mods and turn them into installable mods
                 let mut new_mods = find_mods_from_archive(&tempdir);
+                for whole in new_mods.iter_mut().filter(|m| m.mod_path == std::path::Path::new(&tempdir)) {
+                    whole.mod_name = path.file_stem().unwrap_or_default().to_string_lossy().to_string(); // never the unpack folder's name
+                }
                 extensible_vec.append(&mut new_mods);
             }
 
@@ -583,6 +589,33 @@ pub fn map_paths_to_mods(paths: &[PathBuf]) -> Vec<InstallableMod> {
 pub fn map_dropped_file_to_mods(_dropped_files: &[PathBuf]) -> Vec<InstallableMod> {
     // Tauri has no egui::DroppedFile, so the signature differs from the egui version
     unimplemented!("This function is only available in the egui version")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loose_folders_in_an_archive_keep_marvel_in_their_paths_and_are_never_repaked() {
+        for (asset, name, inside) in [("Marvel/Characters/1026/SK_a.uasset", None, "Marvel"), ("MyMod/Marvel/Characters/1026/SK_a.uasset", Some("MyMod"), "Marvel")] {
+            let d = tempfile::tempdir().unwrap();
+            let file = d.path().join(asset);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, b"x").unwrap();
+            let mods = find_mods_from_archive(d.path().to_str().unwrap());
+            assert_eq!(mods.len(), 1, "{asset}");
+            assert_eq!(mods[0].mod_path, name.map_or(d.path().to_path_buf(), |n| d.path().join(n)));
+            assert!(mods[0].mod_path.join(inside).is_dir() && mods[0].is_dir && !mods[0].repak, "{asset}");
+        }
+    }
+
+    #[test]
+    fn a_paks_folder_in_the_archive_tells_two_versions_apart() {
+        let root = std::path::Path::new("C:/t/un");
+        assert_eq!(variant_of(root, &root.join("Skin_9999999_P.pak")), None);
+        assert_eq!(variant_of(root, &root.join("Red").join("Skin_9999999_P.pak")).as_deref(), Some("Red"));
+        assert_eq!(variant_of(root, &root.join("Skins").join("Blue").join("Skin_9999999_P.pak")).as_deref(), Some("Skins/Blue"));
+    }
 }
 
 #[cfg(test)]

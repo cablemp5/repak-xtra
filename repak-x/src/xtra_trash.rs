@@ -190,13 +190,13 @@ pub(crate) fn set_aside(dir: &Path, path: &Path, home: &Path) -> io::Result<()> 
 /// The error names the file that stopped it, and any that could not go back
 pub fn discard_all(dir: &Path, paths: &[&Path]) -> Result<(), (PathBuf, io::Error)> {
     if let (Some(first), Err(e)) = (paths.first(), crate::xtra_lock::change_io(paths)) {
-        release_if_empty(dir);
+        abandon(dir);
         return Err((first.to_path_buf(), e));
     }
     for (i, p) in paths.iter().enumerate() {
         if let Err(e) = discard(dir, p) {
             let stuck: Vec<String> = paths[..i].iter().rev().filter(|d| put_back(dir, d).is_err()).map(|d| d.display().to_string()).collect();
-            release_if_empty(dir);
+            abandon(dir);
             let e = if stuck.is_empty() { e } else { io::Error::new(e.kind(), crate::xtra_lock::stayed(format!("{e}."), "Still in Recently deleted", &stuck)) };
             return Err((p.to_path_buf(), e));
         }
@@ -333,6 +333,14 @@ pub(crate) fn save_tags(dir: &Path, path: &Path, state: &crate::AppState) -> Res
 
 pub(crate) fn drop_saved_tags(dir: &Path) {
     let _ = fs::remove_file(dir.join(TAG_RECORD));
+}
+
+/// Releases the folder of a delete that failed: with no file left in it, its tags record would hold the id and block a retry.
+pub(crate) fn abandon(dir: &Path) {
+    if fs::read_dir(dir).is_ok_and(|mut d| d.all(|e| e.is_ok_and(|e| e.file_name() == TAG_RECORD))) {
+        drop_saved_tags(dir);
+    }
+    release_if_empty(dir);
 }
 
 /// Removes a reserved folder that ended up holding nothing (the delete failed or found no files).
@@ -1170,7 +1178,8 @@ mod tests {
         for f in &files {
             put(f, f.file_name().unwrap().to_string_lossy().as_bytes());
         }
-        let dir = reserve_in(&root, None).unwrap();
+        let dir = reserve_in(&root, Some("retry-1".into())).unwrap();
+        save_tags(&dir, &files[0], &crate::AppState::default()).unwrap();
         let held = fs::OpenOptions::new().read(true).share_mode(0).open(&files[2]).unwrap();
         let r = discard_all(&dir, &files.iter().map(|p| p.as_path()).collect::<Vec<_>>());
         drop(held);
@@ -1179,7 +1188,7 @@ mod tests {
             assert_eq!(fs::read(f).unwrap(), f.file_name().unwrap().to_string_lossy().as_bytes());
         }
         assert!(!dir.exists(), "the empty deletion is released");
-        assert!(discard_all(&reserve_in(&root, None).unwrap(), &files.iter().map(|p| p.as_path()).collect::<Vec<_>>()).is_ok());
+        assert!(discard_all(&reserve_in(&root, Some("retry-1".into())).unwrap(), &files.iter().map(|p| p.as_path()).collect::<Vec<_>>()).is_ok());
         assert!(files.iter().all(|f| !f.exists()));
         let _ = fs::remove_dir_all(base);
     }

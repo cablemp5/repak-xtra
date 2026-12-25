@@ -35,6 +35,22 @@ pub(crate) fn change(s: &mut crate::AppState, changes: Vec<(std::path::PathBuf, 
     Ok(())
 }
 
+/// Deletes a tag from the catalog and from every mod, those of other installs and not migrated names too.
+pub(crate) fn delete_everywhere(s: &mut crate::AppState, tag: &str, save: impl FnOnce(&crate::AppState) -> std::io::Result<()>) -> std::io::Result<()> {
+    let before = (s.custom_tag_catalog.clone(), s.mod_tags_by_key.clone(), s.mod_tags.clone());
+    s.custom_tag_catalog.retain(|t| t != tag);
+    s.mod_tags_by_key.values_mut().for_each(|tags| tags.retain(|t| t != tag)); // an emptied list stays: it can hold its key's place (`set`)
+    s.mod_tags.retain(|_, tags| {
+        tags.retain(|t| t != tag);
+        !tags.is_empty()
+    });
+    if let Err(e) = save(s) {
+        (s.custom_tag_catalog, s.mod_tags_by_key, s.mod_tags) = before;
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// The tags key of a mod path: xtra_dupes::key under the mods folder.
 pub fn key(s: &crate::AppState, path: &Path) -> String {
     crate::xtra_dupes::key(&s.game_path, path)
@@ -238,6 +254,23 @@ mod tests {
         assert_eq!(serde_json::to_value(&s).unwrap(), before);
         change(&mut s, edits(), false, |_| Ok(())).unwrap();
         assert!(of(&s, &a).is_empty() && of(&s, &b).is_empty());
+    }
+
+    #[test]
+    fn a_deleted_tag_leaves_every_mod_and_comes_back_when_the_save_fails() {
+        let mut s = st();
+        let (a, b) = (p("A/Skin.pak"), p("B/Other.pak"));
+        change(&mut s, vec![(a.clone(), tags(&["blue", "red"])), (b.clone(), tags(&["red"]))], true, |_| Ok(())).unwrap();
+        s.mod_tags.insert("Waiting".into(), tags(&["red"]));
+        let before = serde_json::to_value(&s).unwrap();
+        assert!(delete_everywhere(&mut s, "red", |_| Err(std::io::Error::other("full"))).is_err());
+        assert_eq!(serde_json::to_value(&s).unwrap(), before);
+        delete_everywhere(&mut s, "red", |_| Ok(())).unwrap();
+        assert_eq!(s.custom_tag_catalog, tags(&["blue"]));
+        assert_eq!(of(&s, &a), tags(&["blue"]));
+        assert!(of(&s, &b).is_empty());
+        migrate(&mut s, &root(), &[a, b, p("Waiting.pak")]);
+        assert!(of(&s, &p("Waiting.pak")).is_empty(), "a name not migrated yet does not bring it back");
     }
 
     #[test]
