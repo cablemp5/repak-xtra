@@ -14,7 +14,7 @@
   },
   {
    "id": "feed",
-   "name": "Kill Feed"
+   "name": "Kill feed"
   },
   {
    "id": "alerts",
@@ -35,11 +35,11 @@
   },
   {
    "id": "ult-team",
-   "name": "Ally Ultimate (Yours)"
+   "name": "Your and Enemy Ultimate"
   },
   {
    "id": "ult-enemy",
-   "name": "Enemy Ultimate"
+   "name": "Ally Ultimate"
   }
  ],
  "slots": [
@@ -47,6 +47,7 @@
    "id": "body-hit",
    "group": "combat",
    "name": "Bodyshot hit",
+   "seconds": 0.04,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -60,6 +61,7 @@
    "id": "head-hit",
    "group": "combat",
    "name": "Headshot hit",
+   "seconds": 0.26,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -71,6 +73,7 @@
    "id": "body-kill",
    "group": "combat",
    "name": "Bodyshot kill",
+   "seconds": 1.45,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -85,6 +88,7 @@
    "id": "head-kill",
    "group": "combat",
    "name": "Headshot kill",
+   "seconds": 1.88,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -95,7 +99,8 @@
   {
    "id": "streak-1",
    "group": "streaks",
-   "name": "First KO",
+   "name": "First kill",
+   "seconds": 0.83,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -107,6 +112,7 @@
    "id": "streak-2",
    "group": "streaks",
    "name": "Double kill",
+   "seconds": 0.83,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -118,6 +124,7 @@
    "id": "streak-3",
    "group": "streaks",
    "name": "Triple kill",
+   "seconds": 0.88,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -129,6 +136,7 @@
    "id": "streak-4",
    "group": "streaks",
    "name": "Quad kill",
+   "seconds": 0.88,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -140,6 +148,7 @@
    "id": "streak-5",
    "group": "streaks",
    "name": "Penta kill",
+   "seconds": 1.97,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -151,6 +160,7 @@
    "id": "streak-6",
    "group": "streaks",
    "name": "Hexa kill",
+   "seconds": 2.84,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -162,6 +172,7 @@
    "id": "streak-7",
    "group": "streaks",
    "name": "Septa kill",
+   "seconds": 4.33,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -173,6 +184,7 @@
    "id": "heal-received",
    "group": "healing",
    "name": "Healed by a teammate",
+   "seconds": 2.15,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -184,6 +196,7 @@
    "id": "heal-over-time",
    "group": "healing",
    "name": "Healing over time",
+   "seconds": 1.35,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -199,6 +212,7 @@
    "id": "assist",
    "group": "feed",
    "name": "Kill assist",
+   "seconds": 0.81,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -210,6 +224,7 @@
    "id": "healed-kill",
    "group": "feed",
    "name": "Healed teammate got a kill",
+   "seconds": 0.48,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -224,6 +239,7 @@
    "id": "team-kill",
    "group": "feed",
    "name": "Teammate got a kill",
+   "seconds": 0.63,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -240,6 +256,7 @@
    "id": "team-died",
    "group": "feed",
    "name": "Teammate died",
+   "seconds": 1.19,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -251,6 +268,7 @@
    "id": "ult-ready",
    "group": "alerts",
    "name": "Ultimate ready",
+   "seconds": 2.58,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -262,6 +280,7 @@
    "id": "ability-ready",
    "group": "alerts",
    "name": "Ability ready",
+   "seconds": 0.64,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -273,6 +292,7 @@
    "id": "low-health",
    "group": "alerts",
    "name": "Low health",
+   "seconds": 1.96,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -287,6 +307,7 @@
    "id": "shield-broken",
    "group": "alerts",
    "name": "Shield broken",
+   "seconds": 1.28,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -301,6 +322,7 @@
    "id": "immune-hit",
    "group": "alerts",
    "name": "Hit an immune target",
+   "seconds": 0.66,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -317,6 +339,7 @@
    "id": "match-start",
    "group": "match",
    "name": "Match countdown",
+   "seconds": 2,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -328,6 +351,7 @@
    "id": "overtime",
    "group": "match",
    "name": "Overtime",
+   "seconds": 1.87,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -339,6 +363,7 @@
    "id": "victory",
    "group": "match",
    "name": "Victory",
+   "seconds": 6.45,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -350,6 +375,7 @@
    "id": "defeat",
    "group": "match",
    "name": "Defeat",
+   "seconds": 5.09,
    "banks": [
     "wwiseaudio/bnk_ui_battle.bnk"
    ],
@@ -361,6 +387,7 @@
    "id": "vo-double",
    "group": "announcer",
    "name": "Double KO",
+   "seconds": 1.18,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_system.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_system.bnk",
@@ -374,6 +401,7 @@
    "id": "vo-triple",
    "group": "announcer",
    "name": "Triple KO",
+   "seconds": 1.03,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_system.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_system.bnk",
@@ -387,6 +415,7 @@
    "id": "vo-quad",
    "group": "announcer",
    "name": "Quad KO",
+   "seconds": 1.77,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_system.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_system.bnk",
@@ -400,6 +429,7 @@
    "id": "vo-penta",
    "group": "announcer",
    "name": "Penta KO",
+   "seconds": 1.99,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_system.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_system.bnk",
@@ -413,6 +443,7 @@
    "id": "vo-ace",
    "group": "announcer",
    "name": "Team wipe",
+   "seconds": 1.51,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_system.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_system.bnk",
@@ -426,6 +457,7 @@
    "id": "vo-choose",
    "group": "announcer",
    "name": "Choose your hero",
+   "seconds": 3.09,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_system.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_system.bnk",
@@ -439,6 +471,7 @@
    "id": "vo-unlocked",
    "group": "announcer",
    "name": "Area unlocked",
+   "seconds": 3.06,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_system.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_system.bnk",
@@ -452,6 +485,7 @@
    "id": "vo-overtime",
    "group": "announcer",
    "name": "Overtime",
+   "seconds": 2.1,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_system.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_system.bnk",
@@ -465,6 +499,7 @@
    "id": "vo-round-win",
    "group": "announcer",
    "name": "Round won",
+   "seconds": 2.36,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_system.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_system.bnk",
@@ -478,6 +513,7 @@
    "id": "vo-round-lose",
    "group": "announcer",
    "name": "Round lost",
+   "seconds": 2.24,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_system.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_system.bnk",
@@ -491,6 +527,7 @@
    "id": "vo-win",
    "group": "announcer",
    "name": "Victory",
+   "seconds": 3.75,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_system.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_system.bnk",
@@ -504,6 +541,7 @@
    "id": "vo-lose",
    "group": "announcer",
    "name": "Defeat",
+   "seconds": 2.32,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_system.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_system.bnk",
@@ -517,6 +555,7 @@
    "id": "black-panther-dash",
    "group": "black-panther",
    "name": "Dash",
+   "seconds": 1.79,
    "banks": [
     "wwiseaudio/bnk_sfx_1026001.bnk"
    ],
@@ -530,6 +569,7 @@
    "id": "black-panther-dash-reset",
    "group": "black-panther",
    "name": "Dash reset",
+   "seconds": 0.76,
    "banks": [
     "wwiseaudio/bnk_sfx_1026001.bnk"
    ],
@@ -550,6 +590,7 @@
    "id": "ult-1046-team",
    "group": "ult-team",
    "name": "Adam Warlock",
+   "seconds": 1.75,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1046001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1046001.bnk",
@@ -563,6 +604,7 @@
    "id": "ult-1056-team",
    "group": "ult-team",
    "name": "Angela",
+   "seconds": 1.09,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1056001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1056001.bnk",
@@ -576,6 +618,7 @@
    "id": "ult-1061-team",
    "group": "ult-team",
    "name": "Black Cat",
+   "seconds": 2.22,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1061001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1061001.bnk",
@@ -589,6 +632,7 @@
    "id": "ult-1026-team",
    "group": "ult-team",
    "name": "Black Panther",
+   "seconds": 1.96,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1026001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1026001.bnk",
@@ -602,6 +646,7 @@
    "id": "ult-1033-team",
    "group": "ult-team",
    "name": "Black Widow",
+   "seconds": 0.78,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1033001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1033001.bnk",
@@ -616,6 +661,7 @@
    "id": "ult-1044-team",
    "group": "ult-team",
    "name": "Blade",
+   "seconds": 2.15,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1044001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1044001.bnk",
@@ -630,6 +676,7 @@
    "id": "ult-1011-banner-team",
    "group": "ult-team",
    "name": "Bruce Banner",
+   "seconds": 2.72,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1011001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1011001.bnk",
@@ -643,6 +690,7 @@
    "id": "ult-1022-team",
    "group": "ult-team",
    "name": "Captain America",
+   "seconds": 2.56,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1022001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1022001.bnk",
@@ -656,6 +704,7 @@
    "id": "ult-1025-team",
    "group": "ult-team",
    "name": "Cloak and Dagger",
+   "seconds": 1.35,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1025001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1025001.bnk",
@@ -670,6 +719,7 @@
    "id": "ult-1063-team",
    "group": "ult-team",
    "name": "Cyclops",
+   "seconds": 1.98,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1063001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1063001.bnk",
@@ -683,6 +733,7 @@
    "id": "ult-1055-team",
    "group": "ult-team",
    "name": "Daredevil",
+   "seconds": 2.13,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1055001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1055001.bnk",
@@ -696,6 +747,7 @@
    "id": "ult-1057-team",
    "group": "ult-team",
    "name": "Deadpool",
+   "seconds": 1.3,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
@@ -712,6 +764,7 @@
    "id": "ult-1062-team",
    "group": "ult-team",
    "name": "Devil Dino",
+   "seconds": 2.66,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1062001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1062001.bnk",
@@ -725,6 +778,7 @@
    "id": "ult-1018-team",
    "group": "ult-team",
    "name": "Doctor Strange",
+   "seconds": 2.44,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1018001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1018001.bnk",
@@ -738,6 +792,7 @@
    "id": "ult-1059-team",
    "group": "ult-team",
    "name": "Elsa Bloodstone",
+   "seconds": 3.81,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1059001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1059001.bnk",
@@ -751,6 +806,7 @@
    "id": "ult-1053-team",
    "group": "ult-team",
    "name": "Emma Frost",
+   "seconds": 2.36,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1053001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1053001.bnk",
@@ -764,6 +820,7 @@
    "id": "ult-1058-team",
    "group": "ult-team",
    "name": "Gambit",
+   "seconds": 2.38,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1058001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1058001.bnk",
@@ -777,6 +834,7 @@
    "id": "ult-1067-team",
    "group": "ult-team",
    "name": "Gorr The God Butcher",
+   "seconds": 5.47,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1067001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1067001.bnk",
@@ -790,6 +848,7 @@
    "id": "ult-1027-team",
    "group": "ult-team",
    "name": "Groot",
+   "seconds": 2.22,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1027001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1027001.bnk",
@@ -803,6 +862,7 @@
    "id": "ult-1021-team",
    "group": "ult-team",
    "name": "Hawkeye",
+   "seconds": 2.48,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1021001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1021001.bnk",
@@ -816,6 +876,7 @@
    "id": "ult-1024-team",
    "group": "ult-team",
    "name": "Hela",
+   "seconds": 1.88,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1024001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1024001.bnk",
@@ -829,6 +890,7 @@
    "id": "ult-1068-team",
    "group": "ult-team",
    "name": "Hive",
+   "seconds": 2.7,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1068001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1068001.bnk",
@@ -843,6 +905,7 @@
    "id": "ult-1011-hero-hulk-team",
    "group": "ult-team",
    "name": "Hulk",
+   "seconds": 2.84,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1011001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1011001.bnk",
@@ -856,6 +919,7 @@
    "id": "ult-1017-team",
    "group": "ult-team",
    "name": "Human Torch",
+   "seconds": 2.07,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1017001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1017001.bnk",
@@ -869,6 +933,7 @@
    "id": "ult-1050-team",
    "group": "ult-team",
    "name": "Invisible Woman",
+   "seconds": 1.08,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1050001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1050001.bnk",
@@ -882,6 +947,7 @@
    "id": "ult-1052-team",
    "group": "ult-team",
    "name": "Iron Fist",
+   "seconds": 1.19,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1052001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1052001.bnk",
@@ -895,6 +961,7 @@
    "id": "ult-1034-team",
    "group": "ult-team",
    "name": "Iron Man",
+   "seconds": 1.8,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1034001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1034001.bnk",
@@ -908,6 +975,7 @@
    "id": "ult-1047-team",
    "group": "ult-team",
    "name": "Jeff The Land Shark",
+   "seconds": 1.55,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1047001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1047001.bnk",
@@ -922,6 +990,7 @@
    "id": "ult-1064-team",
    "group": "ult-team",
    "name": "Jubilee",
+   "seconds": 2.48,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1064001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1064001.bnk",
@@ -936,6 +1005,7 @@
    "id": "ult-1016-team",
    "group": "ult-team",
    "name": "Loki",
+   "seconds": 1.75,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1016001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1016001.bnk",
@@ -949,6 +1019,7 @@
    "id": "ult-1031-team",
    "group": "ult-team",
    "name": "Luna Snow",
+   "seconds": 2.11,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1031001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1031001.bnk",
@@ -962,6 +1033,7 @@
    "id": "ult-1029-team",
    "group": "ult-team",
    "name": "Magik",
+   "seconds": 2.32,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1029001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1029001.bnk",
@@ -975,6 +1047,7 @@
    "id": "ult-1037-team",
    "group": "ult-team",
    "name": "Magneto",
+   "seconds": 2.98,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1037001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1037001.bnk",
@@ -988,6 +1061,7 @@
    "id": "ult-1020-team",
    "group": "ult-team",
    "name": "Mantis",
+   "seconds": 2.47,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1020001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1020001.bnk",
@@ -1001,6 +1075,7 @@
    "id": "ult-1040-team",
    "group": "ult-team",
    "name": "Mister Fantastic",
+   "seconds": 1.94,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1040001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1040001.bnk",
@@ -1014,6 +1089,7 @@
    "id": "ult-1011-monster-hulk-both",
    "group": "ult-team",
    "name": "Monster Hulk, both sides",
+   "seconds": 3,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1011001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1011001.bnk",
@@ -1032,6 +1108,7 @@
    "id": "ult-1030-team",
    "group": "ult-team",
    "name": "Moon Knight",
+   "seconds": 2.36,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1030001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1030001.bnk",
@@ -1045,6 +1122,7 @@
    "id": "ult-1042-team",
    "group": "ult-team",
    "name": "Peni Parker",
+   "seconds": 3.18,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1042001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1042001.bnk",
@@ -1058,6 +1136,7 @@
    "id": "ult-1054-team",
    "group": "ult-team",
    "name": "Phoenix",
+   "seconds": 3.14,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1054001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1054001.bnk",
@@ -1071,6 +1150,7 @@
    "id": "ult-1048-team",
    "group": "ult-team",
    "name": "Psylocke",
+   "seconds": 2.05,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1048001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1048001.bnk",
@@ -1084,6 +1164,7 @@
    "id": "ult-1023-team",
    "group": "ult-team",
    "name": "Rocket Raccoon",
+   "seconds": 4.8,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1023001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1023001.bnk",
@@ -1097,6 +1178,7 @@
    "id": "ult-1065-team",
    "group": "ult-team",
    "name": "Rogue",
+   "seconds": 2.63,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1065001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1065001.bnk",
@@ -1110,6 +1192,7 @@
    "id": "ult-1038-team",
    "group": "ult-team",
    "name": "Scarlet Witch",
+   "seconds": 4.08,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1038001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1038001.bnk",
@@ -1123,6 +1206,7 @@
    "id": "ult-1036-team",
    "group": "ult-team",
    "name": "Spider-Man",
+   "seconds": 2.54,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1036001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1036001.bnk",
@@ -1136,6 +1220,7 @@
    "id": "ult-1032-team",
    "group": "ult-team",
    "name": "Squirrel Girl",
+   "seconds": 4.12,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1032001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1032001.bnk",
@@ -1149,6 +1234,7 @@
    "id": "ult-1043-team",
    "group": "ult-team",
    "name": "Star-Lord",
+   "seconds": 3.79,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1043001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1043001.bnk",
@@ -1163,6 +1249,7 @@
    "id": "ult-1015-team",
    "group": "ult-team",
    "name": "Storm",
+   "seconds": 2.56,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1015001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1015001.bnk",
@@ -1176,6 +1263,7 @@
    "id": "ult-1066-team",
    "group": "ult-team",
    "name": "The Hood",
+   "seconds": 2.71,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1066001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1066001.bnk",
@@ -1189,6 +1277,7 @@
    "id": "ult-1014-team",
    "group": "ult-team",
    "name": "The Punisher",
+   "seconds": 3.78,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1014001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1014001.bnk",
@@ -1202,6 +1291,7 @@
    "id": "ult-1051-team",
    "group": "ult-team",
    "name": "The Thing",
+   "seconds": 2.97,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1051001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1051001.bnk",
@@ -1215,6 +1305,7 @@
    "id": "ult-1039-team",
    "group": "ult-team",
    "name": "Thor",
+   "seconds": 2.95,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1039001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1039001.bnk",
@@ -1229,6 +1320,7 @@
    "id": "ult-1028-team",
    "group": "ult-team",
    "name": "Ultron",
+   "seconds": 2.24,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1028001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1028001.bnk",
@@ -1242,6 +1334,7 @@
    "id": "ult-1035-team",
    "group": "ult-team",
    "name": "Venom",
+   "seconds": 3.14,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1035001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1035001.bnk",
@@ -1255,6 +1348,7 @@
    "id": "ult-1060-team",
    "group": "ult-team",
    "name": "White Fox",
+   "seconds": 1.64,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1060001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1060001.bnk",
@@ -1268,6 +1362,7 @@
    "id": "ult-1041-team",
    "group": "ult-team",
    "name": "Winter Soldier",
+   "seconds": 2.64,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1041001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1041001.bnk",
@@ -1281,6 +1376,7 @@
    "id": "ult-1049-team",
    "group": "ult-team",
    "name": "Wolverine",
+   "seconds": 0.8,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1049001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1049001.bnk",
@@ -1294,6 +1390,7 @@
    "id": "ult-1046-enemy",
    "group": "ult-enemy",
    "name": "Adam Warlock",
+   "seconds": 1.72,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1046001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1046001.bnk",
@@ -1307,6 +1404,7 @@
    "id": "ult-1056-enemy",
    "group": "ult-enemy",
    "name": "Angela",
+   "seconds": 1.83,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1056001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1056001.bnk",
@@ -1320,6 +1418,7 @@
    "id": "ult-1061-enemy",
    "group": "ult-enemy",
    "name": "Black Cat",
+   "seconds": 1.91,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1061001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1061001.bnk",
@@ -1333,6 +1432,7 @@
    "id": "ult-1026-enemy",
    "group": "ult-enemy",
    "name": "Black Panther",
+   "seconds": 2.54,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1026001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1026001.bnk",
@@ -1346,6 +1446,7 @@
    "id": "ult-1033-enemy",
    "group": "ult-enemy",
    "name": "Black Widow",
+   "seconds": 1.89,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1033001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1033001.bnk",
@@ -1360,6 +1461,7 @@
    "id": "ult-1044-enemy",
    "group": "ult-enemy",
    "name": "Blade",
+   "seconds": 1.54,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1044001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1044001.bnk",
@@ -1374,6 +1476,7 @@
    "id": "ult-1011-banner-enemy",
    "group": "ult-enemy",
    "name": "Bruce Banner",
+   "seconds": 2.87,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1011001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1011001.bnk",
@@ -1387,6 +1490,7 @@
    "id": "ult-1022-enemy",
    "group": "ult-enemy",
    "name": "Captain America",
+   "seconds": 2.25,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1022001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1022001.bnk",
@@ -1400,6 +1504,7 @@
    "id": "ult-1025-enemy",
    "group": "ult-enemy",
    "name": "Cloak and Dagger",
+   "seconds": 0.9,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1025001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1025001.bnk",
@@ -1414,6 +1519,7 @@
    "id": "ult-1063-enemy",
    "group": "ult-enemy",
    "name": "Cyclops",
+   "seconds": 1.66,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1063001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1063001.bnk",
@@ -1427,6 +1533,7 @@
    "id": "ult-1055-enemy",
    "group": "ult-enemy",
    "name": "Daredevil",
+   "seconds": 2.18,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1055001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1055001.bnk",
@@ -1440,6 +1547,7 @@
    "id": "ult-1057-enemy",
    "group": "ult-enemy",
    "name": "Deadpool",
+   "seconds": 2.96,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
@@ -1456,6 +1564,7 @@
    "id": "ult-1062-enemy",
    "group": "ult-enemy",
    "name": "Devil Dino",
+   "seconds": 2.76,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1062001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1062001.bnk",
@@ -1469,6 +1578,7 @@
    "id": "ult-1018-enemy",
    "group": "ult-enemy",
    "name": "Doctor Strange",
+   "seconds": 3.13,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1018001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1018001.bnk",
@@ -1482,6 +1592,7 @@
    "id": "ult-1059-enemy",
    "group": "ult-enemy",
    "name": "Elsa Bloodstone",
+   "seconds": 1.83,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1059001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1059001.bnk",
@@ -1495,6 +1606,7 @@
    "id": "ult-1053-enemy",
    "group": "ult-enemy",
    "name": "Emma Frost",
+   "seconds": 2.28,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1053001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1053001.bnk",
@@ -1508,6 +1620,7 @@
    "id": "ult-1058-enemy",
    "group": "ult-enemy",
    "name": "Gambit",
+   "seconds": 1.88,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1058001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1058001.bnk",
@@ -1521,6 +1634,7 @@
    "id": "ult-1067-enemy",
    "group": "ult-enemy",
    "name": "Gorr The God Butcher",
+   "seconds": 2.83,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1067001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1067001.bnk",
@@ -1534,6 +1648,7 @@
    "id": "ult-1027-enemy",
    "group": "ult-enemy",
    "name": "Groot",
+   "seconds": 2.03,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1027001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1027001.bnk",
@@ -1547,6 +1662,7 @@
    "id": "ult-1021-enemy",
    "group": "ult-enemy",
    "name": "Hawkeye",
+   "seconds": 1.83,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1021001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1021001.bnk",
@@ -1560,6 +1676,7 @@
    "id": "ult-1024-enemy",
    "group": "ult-enemy",
    "name": "Hela",
+   "seconds": 2.72,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1024001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1024001.bnk",
@@ -1573,6 +1690,7 @@
    "id": "ult-1068-enemy",
    "group": "ult-enemy",
    "name": "Hive",
+   "seconds": 1.44,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1068001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1068001.bnk",
@@ -1587,6 +1705,7 @@
    "id": "ult-1011-hero-hulk-enemy",
    "group": "ult-enemy",
    "name": "Hulk",
+   "seconds": 2.31,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1011001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1011001.bnk",
@@ -1600,6 +1719,7 @@
    "id": "ult-1017-enemy",
    "group": "ult-enemy",
    "name": "Human Torch",
+   "seconds": 1.93,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1017001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1017001.bnk",
@@ -1613,6 +1733,7 @@
    "id": "ult-1050-enemy",
    "group": "ult-enemy",
    "name": "Invisible Woman",
+   "seconds": 0.93,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1050001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1050001.bnk",
@@ -1626,6 +1747,7 @@
    "id": "ult-1052-enemy",
    "group": "ult-enemy",
    "name": "Iron Fist",
+   "seconds": 1.56,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1052001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1052001.bnk",
@@ -1639,6 +1761,7 @@
    "id": "ult-1034-enemy",
    "group": "ult-enemy",
    "name": "Iron Man",
+   "seconds": 1.8,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1034001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1034001.bnk",
@@ -1652,6 +1775,7 @@
    "id": "ult-1047-enemy",
    "group": "ult-enemy",
    "name": "Jeff The Land Shark",
+   "seconds": 1.22,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1047001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1047001.bnk",
@@ -1666,6 +1790,7 @@
    "id": "ult-1064-enemy",
    "group": "ult-enemy",
    "name": "Jubilee",
+   "seconds": 1.69,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1064001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1064001.bnk",
@@ -1679,6 +1804,7 @@
    "id": "ult-1016-enemy",
    "group": "ult-enemy",
    "name": "Loki",
+   "seconds": 1.82,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1016001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1016001.bnk",
@@ -1692,6 +1818,7 @@
    "id": "ult-1031-enemy",
    "group": "ult-enemy",
    "name": "Luna Snow",
+   "seconds": 1.98,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1031001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1031001.bnk",
@@ -1705,6 +1832,7 @@
    "id": "ult-1029-enemy",
    "group": "ult-enemy",
    "name": "Magik",
+   "seconds": 1.84,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1029001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1029001.bnk",
@@ -1718,6 +1846,7 @@
    "id": "ult-1037-enemy",
    "group": "ult-enemy",
    "name": "Magneto",
+   "seconds": 2.77,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1037001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1037001.bnk",
@@ -1731,6 +1860,7 @@
    "id": "ult-1020-enemy",
    "group": "ult-enemy",
    "name": "Mantis",
+   "seconds": 2.45,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1020001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1020001.bnk",
@@ -1744,6 +1874,7 @@
    "id": "ult-1040-enemy",
    "group": "ult-enemy",
    "name": "Mister Fantastic",
+   "seconds": 2.64,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1040001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1040001.bnk",
@@ -1757,6 +1888,7 @@
    "id": "ult-1030-enemy",
    "group": "ult-enemy",
    "name": "Moon Knight",
+   "seconds": 2.22,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1030001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1030001.bnk",
@@ -1770,6 +1902,7 @@
    "id": "ult-1042-enemy",
    "group": "ult-enemy",
    "name": "Peni Parker",
+   "seconds": 1.27,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1042001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1042001.bnk",
@@ -1783,6 +1916,7 @@
    "id": "ult-1054-enemy",
    "group": "ult-enemy",
    "name": "Phoenix",
+   "seconds": 3.24,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1054001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1054001.bnk",
@@ -1796,6 +1930,7 @@
    "id": "ult-1048-enemy",
    "group": "ult-enemy",
    "name": "Psylocke",
+   "seconds": 1.76,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1048001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1048001.bnk",
@@ -1809,6 +1944,7 @@
    "id": "ult-1023-enemy",
    "group": "ult-enemy",
    "name": "Rocket Raccoon",
+   "seconds": 3.01,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1023001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1023001.bnk",
@@ -1822,6 +1958,7 @@
    "id": "ult-1065-enemy",
    "group": "ult-enemy",
    "name": "Rogue",
+   "seconds": 1.73,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1065001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1065001.bnk",
@@ -1835,6 +1972,7 @@
    "id": "ult-1038-enemy",
    "group": "ult-enemy",
    "name": "Scarlet Witch",
+   "seconds": 3.3,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1038001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1038001.bnk",
@@ -1848,6 +1986,7 @@
    "id": "ult-1036-enemy",
    "group": "ult-enemy",
    "name": "Spider-Man",
+   "seconds": 2.98,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1036001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1036001.bnk",
@@ -1861,6 +2000,7 @@
    "id": "ult-1032-enemy",
    "group": "ult-enemy",
    "name": "Squirrel Girl",
+   "seconds": 1.95,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1032001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1032001.bnk",
@@ -1874,6 +2014,7 @@
    "id": "ult-1043-enemy",
    "group": "ult-enemy",
    "name": "Star-Lord",
+   "seconds": 1.83,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1043001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1043001.bnk",
@@ -1887,6 +2028,7 @@
    "id": "ult-1015-enemy",
    "group": "ult-enemy",
    "name": "Storm",
+   "seconds": 2.14,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1015001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1015001.bnk",
@@ -1900,6 +2042,7 @@
    "id": "ult-1066-enemy",
    "group": "ult-enemy",
    "name": "The Hood",
+   "seconds": 2.1,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1066001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1066001.bnk",
@@ -1913,6 +2056,7 @@
    "id": "ult-1014-enemy",
    "group": "ult-enemy",
    "name": "The Punisher",
+   "seconds": 1.92,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1014001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1014001.bnk",
@@ -1926,6 +2070,7 @@
    "id": "ult-1051-enemy",
    "group": "ult-enemy",
    "name": "The Thing",
+   "seconds": 2.47,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1051001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1051001.bnk",
@@ -1939,6 +2084,7 @@
    "id": "ult-1039-enemy",
    "group": "ult-enemy",
    "name": "Thor",
+   "seconds": 2.52,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1039001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1039001.bnk",
@@ -1953,6 +2099,7 @@
    "id": "ult-1028-enemy",
    "group": "ult-enemy",
    "name": "Ultron",
+   "seconds": 2.24,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1028001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1028001.bnk",
@@ -1966,6 +2113,7 @@
    "id": "ult-1035-enemy",
    "group": "ult-enemy",
    "name": "Venom",
+   "seconds": 1.9,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1035001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1035001.bnk",
@@ -1979,6 +2127,7 @@
    "id": "ult-1060-enemy",
    "group": "ult-enemy",
    "name": "White Fox",
+   "seconds": 1.68,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1060001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1060001.bnk",
@@ -1992,6 +2141,7 @@
    "id": "ult-1041-enemy",
    "group": "ult-enemy",
    "name": "Winter Soldier",
+   "seconds": 2.12,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1041001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1041001.bnk",
@@ -2005,6 +2155,7 @@
    "id": "ult-1049-enemy",
    "group": "ult-enemy",
    "name": "Wolverine",
+   "seconds": 3.07,
    "banks": [
     "wwiseaudio/english(us)/bnk_vo_1049001.bnk",
     "wwiseaudio/japanese(jp)/bnk_vo_1049001.bnk",

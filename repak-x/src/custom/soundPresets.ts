@@ -1,41 +1,12 @@
-// repakxtra: built-in sounds: recordings already leveled to -16.8 LUFS, the rest rendered from oscillators and noise to match
+// repakxtra: built-in sounds, recordings already leveled to -16.8 LUFS
 import xpOrb from '../assets/builtin-sounds/minecraft-xp-orb.flac'
 import pickUp from '../assets/builtin-sounds/minecraft-pick-up.flac'
 import osuHit from '../assets/builtin-sounds/osu-hit.flac'
 import elimination from '../assets/builtin-sounds/blizzard-elimination.flac'
 import pvzKill from '../assets/builtin-sounds/pvz-kill.flac'
 
-type Ctx = OfflineAudioContext
-type Osc = { type?: OscillatorType; f: number; to?: number; at?: number; dur: number; gain?: number; attack?: number; sweep?: number }
-
-/** One oscillator with a short attack and an exponential fade, its pitch optionally gliding to `to` over `sweep` s. */
-function tone(c: Ctx, o: Osc, out: AudioNode = c.destination) {
-  const t = o.at ?? 0, g = c.createGain(), osc = c.createOscillator()
-  osc.type = o.type ?? 'sine'
-  osc.frequency.setValueAtTime(o.f, t)
-  if (o.to) osc.frequency.exponentialRampToValueAtTime(o.to, t + (o.sweep ?? o.dur))
-  g.gain.setValueAtTime(0.0001, t)
-  g.gain.exponentialRampToValueAtTime(o.gain ?? 0.5, t + (o.attack ?? 0.003))
-  g.gain.exponentialRampToValueAtTime(0.0001, t + o.dur)
-  osc.connect(g).connect(out)
-  osc.start(t)
-  osc.stop(t + o.dur + 0.02)
-}
-
-/** A burst of filtered noise: the click or thump under a tone. */
-function noise(c: Ctx, o: { at?: number; dur: number; gain?: number; filter: BiquadFilterType; f: number; q?: number }) {
-  const t = o.at ?? 0, len = Math.ceil(o.dur * c.sampleRate), buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0)
-  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 2
-  const src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain()
-  src.buffer = buf
-  f.type = o.filter; f.frequency.value = o.f; f.Q.value = o.q ?? 0.7
-  g.gain.value = o.gain ?? 0.5
-  src.connect(f).connect(g).connect(c.destination)
-  src.start(t)
-}
-
-/** A built-in sound: a recording (`file`, a bundled URL) or a recipe (`make`, rendered for `seconds`). */
-export type Preset = { id: string; name: string } & ({ file: string } | { seconds: number; make: (c: Ctx) => void })
+/** A built-in sound: `file` is a bundled URL. */
+export type Preset = { id: string; name: string; file: string }
 
 export const PRESETS: Preset[] = [
   { id: 'xp-orb', name: 'Minecraft XP Orb', file: xpOrb },
@@ -43,99 +14,11 @@ export const PRESETS: Preset[] = [
   { id: 'osu-hit', name: 'Osu Hit', file: osuHit },
   { id: 'overwatch-elimination', name: 'Overwatch Elimination', file: elimination },
   { id: 'pvz-kill', name: 'PVZ Kill', file: pvzKill },
-  { id: 'bubble', name: 'Bubble pop', seconds: 0.15, make: c => {
-    tone(c, { f: 320, to: 1500, sweep: 0.035, dur: 0.07, gain: 0.7, attack: 0.001 }); noise(c, { dur: 0.004, filter: 'highpass', f: 3000, gain: 0.25 }) } },
-  { id: 'chime', name: 'Glass chime', seconds: 1, make: c => {
-    [1568, 1976, 2349].forEach((f, i) => tone(c, { f, at: i * 0.06, dur: 0.8, gain: 0.3 })) } },
-  { id: 'tick', name: 'Soft tick', seconds: 0.05, make: c => {
-    noise(c, { dur: 0.005, filter: 'highpass', f: 4000, gain: 0.6 }); tone(c, { f: 2400, dur: 0.012, gain: 0.25, attack: 0.001 }) } },
-  { id: 'marimba', name: 'Marimba knock', seconds: 0.4, make: c => {
-    tone(c, { f: 523, dur: 0.3, gain: 0.55, attack: 0.001 }); tone(c, { f: 2093, dur: 0.06, gain: 0.15, attack: 0.001 }) } },
-  { id: 'zap', name: 'Laser zap', seconds: 0.25, make: c => {
-    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4000; lp.connect(c.destination)
-    tone(c, { type: 'sawtooth', f: 1800, to: 150, dur: 0.2, gain: 0.3, attack: 0.001 }, lp) } },
-  { id: 'thunk', name: 'Heavy thunk', seconds: 0.3, make: c => {
-    tone(c, { f: 140, to: 50, sweep: 0.18, dur: 0.25, gain: 0.8, attack: 0.001 }); noise(c, { dur: 0.025, filter: 'lowpass', f: 900, gain: 0.6 }) } },
-  { id: 'crit', name: 'Critical ding', seconds: 0.5, make: c => {
-    noise(c, { dur: 0.006, filter: 'highpass', f: 3000, gain: 0.4 }); tone(c, { type: 'square', f: 1319, dur: 0.05, gain: 0.12, attack: 0.001 }); tone(c, { f: 2637, at: 0.01, dur: 0.4, gain: 0.4, attack: 0.001 }) } },
 ]
 
-/** How loud it sounds: the RMS of its loudest 50 ms (all channels), so a short hit and a long tone compare fairly. */
-export function loudness(b: AudioBuffer): number {
-  const chans = Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c))
-  const w = Math.min(b.length, Math.round(b.sampleRate * 0.05))
-  let best = 0
-  for (let s = 0; ; s += Math.max(1, w >> 1)) {
-    const end = Math.min(s + w, b.length)
-    let e = 0
-    for (const d of chans) for (let i = s; i < end; i++) e += d[i] * d[i]
-    best = Math.max(best, Math.sqrt(e / Math.max(1, (end - s) * chans.length)))
-    if (end >= b.length) break
-  }
-  return best
-}
-
-const CEILING = 0.89 // -1 dBFS
-const MAX_SQUASH = 0.25 // the limiter takes peaks down 12 dB at most: past that a click turns into a buzz (18 dB gained under 1 dB)
-
-/** gain through a peak limiter (3 ms look-ahead, 60 ms release), never above the ceiling; returns the deepest gain it applied */
-function boost(b: AudioBuffer, gain: number): { out: AudioBuffer; squash: number } {
-  const n = b.length, sr = b.sampleRate, chans = Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c))
-  const need = new Float32Array(n)
-  for (let i = 0; i < n; i++) {
-    let pk = 0
-    for (const d of chans) pk = Math.max(pk, Math.abs(d[i] * gain))
-    need[i] = pk > CEILING ? CEILING / pk : 1
-  }
-  const ahead = Math.round(sr * 0.003), rel = Math.exp(-1 / (sr * 0.06))
-  const env = new Float32Array(n)
-  let g = 1, squash = 1
-  for (let i = n - 1; i >= 0; i--) { // the lowest need over the next 3 ms, so the gain is down before the peak arrives
-    let m = need[i]
-    for (let j = i + 1; j <= Math.min(n - 1, i + ahead); j++) m = Math.min(m, need[j])
-    env[i] = m
-  }
-  const out = new AudioBuffer({ numberOfChannels: chans.length, length: n, sampleRate: sr })
-  const outs = chans.map(() => new Float32Array(n))
-  for (let i = 0; i < n; i++) {
-    g = env[i] < g ? env[i] : env[i] + (g - env[i]) * rel // instant down, slow back up
-    squash = Math.min(squash, g)
-    chans.forEach((d, c) => { outs[c][i] = Math.max(-CEILING, Math.min(CEILING, d[i] * gain * g)) })
-  }
-  outs.forEach((d, c) => out.copyToChannel(d, c))
-  return { out, squash }
-}
-
-/** brings `b` up or down to `target` loudness with peaks held at -1 dBFS; a sound needing more than 12 dB of peak cut stops quieter */
-function match(b: AudioBuffer, target: number): AudioBuffer {
-  const now = loudness(b)
-  if (!now) return b
-  let lo = 0, hi = (target / now) * 8, best = boost(b, target / now)
-  if (best.squash >= MAX_SQUASH && Math.abs(loudness(best.out) - target) < target * 0.01) return best.out
-  for (let k = 0; k < 24; k++) { // the gain that lands on the target after limiting, within the squash allowance
-    const mid = (lo + hi) / 2, t = boost(b, mid)
-    if (t.squash < MAX_SQUASH || loudness(t.out) > target) hi = mid; else { lo = mid; best = t }
-  }
-  return best.out
-}
-
-/** A recording as its file holds it, decoded at 48 kHz. */
-async function decode(file: string): Promise<AudioBuffer> {
-  const bytes = await (await fetch(file)).arrayBuffer()
+/** A built-in sound as its file holds it, decoded at 48 kHz. */
+export async function renderPreset(p: Preset): Promise<AudioBuffer> {
+  const bytes = await (await fetch(p.file)).arrayBuffer()
   const ctx = new AudioContext({ sampleRate: 48000 })
   return ctx.decodeAudioData(bytes).finally(() => void ctx.close())
-}
-
-/** The recordings' loudness, which a recipe is brought to (read once). */
-let level: Promise<number> | null = null
-const target = () => level ??= Promise.all(PRESETS.flatMap(p => 'file' in p ? [decode(p.file).then(loudness)] : []))
-  .then(l => Math.min(Math.max(...l), CEILING))
-
-/** a preset as 48 kHz audio: a recording as its file holds it, a recipe rendered in mono and brought to the recordings' level */
-export async function renderPreset(p: Preset): Promise<AudioBuffer> {
-  if ('file' in p) return decode(p.file)
-  const c = new OfflineAudioContext(1, Math.ceil(p.seconds * 48000), 48000)
-  p.make(c)
-  const [b, t] = await Promise.all([c.startRendering(), target()])
-  return match(b, t)
 }
