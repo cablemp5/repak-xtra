@@ -530,14 +530,14 @@ mod tests {
         let (dir, file) = (d.path().to_path_buf(), d.path().join("names.json"));
         let full: BTreeMap<String, String> = slots().into_iter().map(|s| (s.id, "x".repeat(200))).collect();
         save_names(&dir, &full).unwrap();
-        let done = std::sync::atomic::AtomicBool::new(false);
         std::thread::scope(|t| {
-            t.spawn(|| {
-                for _ in 0..300 { save_names(&dir, &full).unwrap() }
-                done.store(true, std::sync::atomic::Ordering::SeqCst);
-            });
-            while !done.load(std::sync::atomic::Ordering::SeqCst) {
-                let seen = std::fs::read(&file).unwrap();
+            let saves = t.spawn(|| for _ in 0..300 { save_names(&dir, &full).unwrap() });
+            while !saves.is_finished() {
+                let seen = match std::fs::read(&file) {
+                    // Windows can refuse a read during the swap, the app never reads then: one() is held
+                    Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => continue,
+                    read => read.unwrap(),
+                };
                 assert_eq!(serde_json::from_slice::<BTreeMap<String, String>>(&seen).ok().map(|n| n.len()), Some(full.len()), "{} bytes", seen.len());
             }
         });
