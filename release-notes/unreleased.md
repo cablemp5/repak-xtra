@@ -8,3 +8,5 @@
 - Removed the preview renderer icon from loadout cards, so it only shows on the loadout's own page
 - Changed the example loadouts in Mod setup to light up as each step finishes
 - Removed extra text from the setup choice cards when you already have mods
+- Added a built-in mod that replaces the map objective with ATTACK or DEFEND, made from your game files so new maps are covered
+- Added a built-in mod that keeps modded skins in their real colors in MVP scenes, made from your game files so new MVPs are covered

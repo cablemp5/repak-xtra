@@ -175,14 +175,14 @@ function Remove-GameFiles([string]$path) {
     Assert-PlainPath $folder
     $records = Join-Path $store 'repakxtra-builtins.json'
     $ids = @()
-    if ($Mode -eq 'last') { $ids += 'skip-intro-movies' }
+    if ($Mode -eq 'last') { $ids += 'skip-intro-movies', 'attack-or-defend', 'full-color-mvps' }
 
     Assert-PlainPath $records
     if ([IO.File]::Exists($records)) {
         $saved = [IO.File]::ReadAllText($records) | ConvertFrom-Json
         foreach ($id in $ids) {
             if (!$saved.$id.built_for -and !$saved.$id.built_at) { continue }
-            foreach ($rank in '9999999','0000001') {
+            foreach ($rank in '9999999','9999998','0000001') {
                 foreach ($ext in 'pak','bak_repak','utoc','ucas') {
                     Remove-OwnedFile (Join-Path $folder "repakxtra-$($id)_$($rank)_P.$ext")
                 }

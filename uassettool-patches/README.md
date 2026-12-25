@@ -206,3 +206,8 @@ game. When the mod's name map lacks the base name, the game's entry (hash, lengt
 map and every header offset after it moves by the growth, padded to 8 bytes. The repaired header is read back and must keep
 every old name in place and spell the game's name. Export data offsets count from the header's end, so they stay as they are.
 Tested by `uasset_toolkit/uasset_app/tests/package_names.rs` on synthetic containers (`cargo test -p uasset_app --test package_names`).
+
+`0043-imported-package-numbers-packaging.patch`: the packer writes an imported package as a base name and a number, as the game does
+("MVP_1014001301" is "MVP" with 1014001302). Before, it wrote the whole text with number 0, which reads the same and is another name to the
+game (0035 repairs the same thing in a package's own name). Checked 2026-12-25: read back from a built container, every import equals the
+staged file's. Packaging only, so it is left out of the read id and the scan cache stamps.
