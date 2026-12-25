@@ -1,0 +1,3 @@
+- Changed the Welcome page to show solid hero portraits on a plain background
+- Changed the setup choice cards to a plain background
+- Removed the sound that played on each step of Mod setup

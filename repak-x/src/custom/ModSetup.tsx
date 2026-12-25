@@ -71,7 +71,6 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
     const timer = setTimeout(() => {
       setShown(shown + 1)
       if (shown === last) { setStage('done'); onBusy(false); cue('success') }
-      else if (delay) cue('select')
     }, delay)
     return () => clearTimeout(timer)
   }, [canAdvance, shown, last, onBusy])
