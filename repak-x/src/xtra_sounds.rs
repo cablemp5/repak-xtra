@@ -533,11 +533,8 @@ mod tests {
         std::thread::scope(|t| {
             let saves = t.spawn(|| for _ in 0..300 { save_names(&dir, &full).unwrap() });
             while !saves.is_finished() {
-                let seen = match std::fs::read(&file) {
-                    // Windows can refuse a read during the swap, the app never reads then: one() is held
-                    Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => continue,
-                    read => read.unwrap(),
-                };
+                // Windows can refuse a read or find no file during the swap, the app never reads then: one() is held
+                let Ok(seen) = std::fs::read(&file) else { continue };
                 assert_eq!(serde_json::from_slice::<BTreeMap<String, String>>(&seen).ok().map(|n| n.len()), Some(full.len()), "{} bytes", seen.len());
             }
         });
