@@ -66,14 +66,14 @@ export function releaseCovers() {
 }
 
 // Decorative loops only (keyframe names), so a spinner, shimmer, or progress bar never freezes mid-task
-const DECOR = /^(rainbow-scroll|heartbeat|dropzone-|border-beam-|aurora-text-flow|shine-border-spin|wm-flow|mod-card-|wi-)/
+const DECOR = /^(rainbow-scroll|heartbeat|dropzone-|aurora-text-flow|wi-)/
 
 function update() {
   if (isIdle()) {
     document.querySelectorAll('video').forEach(v => { if (v.loop && !v.paused && !v.closest('.dance-host')) { v.pause(); videos.add(v) } })
     document.querySelectorAll('img').forEach(img => void freeze(img))
     document.getAnimations().forEach(a => {
-      // Not one under the pointer: pause() and play() pin a CSS animation's state, and the hero art drift runs on hover only
+      // Not one under the pointer: pause() and play() pin a CSS animation's state, so a hover animation would not end with the hover
       const target = a.effect instanceof KeyframeEffect ? a.effect.target : null
       if (a instanceof CSSAnimation && DECOR.test(a.animationName) && a.playState === 'running'
         && a.effect?.getComputedTiming().iterations === Infinity && !target?.matches(':hover')) { a.pause(); loops.add(a) }

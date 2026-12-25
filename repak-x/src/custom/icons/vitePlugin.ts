@@ -1,7 +1,6 @@
 // repakxtra: swaps react-icons and MUI imports for Lucide at build time, so upstream components keep their imports
 import type { Plugin } from 'vite'
 import { REACT_ICONS, MUI_ICONS } from './map'
-import { ICON_SET } from './set'
 
 const PREFIX = '\0lucide-swap:'
 
@@ -10,10 +9,6 @@ export default function lucideSwap(): Plugin {
     name: 'lucide-swap',
     enforce: 'pre',
     resolveId(id, importer) {
-      // phosphor.tsx's own lucide-react import reaches the real package (its fallback names and types)
-      if (id === 'lucide-react' && ICON_SET === 'phosphor' && !importer?.replace(/\\/g, '/').endsWith('/custom/icons/phosphor.tsx')) {
-        return this.resolve('/src/custom/icons/phosphor.tsx', importer, { skipSelf: true })
-      }
       if (importer?.startsWith(PREFIX)) return null // the swapped module itself reaches the real package
       const set = id.match(/^react-icons\/([a-z0-9]+)$/)?.[1]
       if ((set && REACT_ICONS[set]) || id === '@mui/icons-material') return PREFIX + id

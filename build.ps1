@@ -122,7 +122,6 @@ $env:VITE_REPAKXTRA_TEST = if ($Test) { '1' } else { '' }
 $env:REPAKXTRA_BUILD = if ($Test) { 'test' } else { '' }
 Run { npm run build }
 Pop-Location
-$env:SKIP_UASSET_TOOL_BUILD = '1'
 $locked = @(if ($Release) { '--locked' }) # @(): an if returns a one-item array as a string, and splatting a string passes each character
 # A test copy without an installer builds on the testcopy profile (Cargo.toml: no LTO, the app at opt-level 1 and
 # incremental, dependencies at 3), about 3 times faster after an edit. Releases and installers stay on release.

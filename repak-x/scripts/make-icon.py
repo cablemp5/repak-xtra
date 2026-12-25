@@ -1,6 +1,6 @@
 """repakxtra's app icon: the logo's lowercase x (custom/Wordmark.tsx), Geist 800, in the logo's solid color, centered on
 transparency. With --mesh it is filled with the logo's old mesh gradient instead (the long tilted color blobs that cross
-the logo's x, blurred into each other and bent along smooth noise, over the base color; custom/WordmarkMesh.tsx). Writes icons/RepakIcon.png (512) and icons/RepakIcon.ico (16 to
+the logo's x, blurred into each other and bent along smooth noise, over the base color). Writes icons/RepakIcon.png (512) and icons/RepakIcon.ico (16 to
 256), which tauri.conf.json bundles into the exe: the taskbar, the window and the desktop shortcut all show it, and
 icons/builds/ (the test and dev copies' own colors, picked by build.rs). Colors are
 theme.css .wm's. Run from repak-x/ with any Python that has Pillow and numpy:
@@ -156,13 +156,7 @@ if __name__ == '__main__':
     assert big.getpixel((0, 0))[3] == 0, 'transparent corners'
     big.save(HERE / 'icons' / 'RepakIcon.png', optimize=True)
     save_ico(HERE / 'icons' / 'RepakIcon.ico', BLUE)
-    # The same x inside the app: the splash image and ModularLogo's accent-colored R mask. RepakIcon-x256.png stays
-    # Repak X's own logo (the Discord widget shows it), and ModularLogo's X mask stays empty
-    art = HERE / 'src' / 'assets' / 'app-icons'
-    big.save(art / 'RepakIcon-x512.png', optimize=True)
-    mask = Image.new('RGBA', big.size, (255, 255, 255, 0))
-    mask.putalpha(big.getchannel('A'))
-    mask.save(art / 'logomask_R.png', optimize=True)
+    big.save(HERE / 'src' / 'assets' / 'app-icons' / 'RepakIcon-x512.png', optimize=True)   # the splash image
     builds = HERE / 'icons' / 'builds'
     builds.mkdir(exist_ok=True)
     for kind, degrees in BUILDS.items():
@@ -171,4 +165,4 @@ if __name__ == '__main__':
         save_ico(args[args.index('--test-ico') + 1], GREEN)
     if '--sheet' in args:
         contact_sheet(args[args.index('--sheet') + 1], BLUE, GREEN)
-    print('wrote icons/RepakIcon.png, icons/RepakIcon.ico, each build\'s icons/builds/*.ico and the app\'s logo images in src/assets/app-icons')
+    print('wrote icons/RepakIcon.png, icons/RepakIcon.ico, each build\'s icons/builds/*.ico and the splash image in src/assets/app-icons')

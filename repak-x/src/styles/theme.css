@@ -17,9 +17,6 @@
   --danger: #f44336;
   --success: #4CAF50;
 
-  /* Modular logo colors */
-  --logo-x-color: #ffffff;
-
   /* Auto-generated accent gradient for buttons */
   --accent-gradient: linear-gradient(135deg,
       var(--accent-primary),
@@ -54,7 +51,7 @@
 }
 
 [data-theme="light"] {
-  /* Dark text needs a light halo over the hero backgrounds, not a dark one */
+  /* Dark text needs a light halo, not a dark one */
   --mod-name-shadow: 0 0 4px rgba(255, 255, 255, 0.45);
   /* Better contrast with distinct gray shades instead of pure whites */
   --bg-darkest: #e8e8ec;
@@ -73,9 +70,6 @@
   --accent-secondary: #2a74cc;
   --danger: #c92a2a;
   --success: #2e7d32;
-
-  /* Modular logo colors */
-  --logo-x-color: #1a1a1c;
 
   --btn-text: #1a1a1c;
   --overlay: rgba(0, 0, 0, 0.15);

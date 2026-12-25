@@ -4,7 +4,6 @@ import { ModName } from '../custom/modName'
 import { useModMembership } from '../custom/loadoutStore'
 import { motion } from 'framer-motion'
 import HoverTip from '../custom/HoverTip' // repakxtra: in place of MUI's Tooltip
-import { RiDeleteBin2Fill } from 'react-icons/ri'
 import { FaTag } from "react-icons/fa6"
 import Checkbox from './ui/Checkbox'
 import Switch from './ui/Switch'
@@ -29,7 +28,6 @@ import { FALLBACK_HERO_ID, resolveHeroImage, useHeroImages } from '../utils/hero
 import { useUiPref } from '../custom/uiPrefs' // repakxtra: file sizes beside the type tag
 import './ModsList.css'
 import { useTypeHint } from '../custom/typeHints' // repakxtra
-import { holdKeys } from '../custom/holdKeys' // repakxtra
 import { heroLabel } from '../custom/silhouettes' // repakxtra
 import { useRowWindow } from '../custom/virtualRows' // repakxtra: long lists mount only the rows near the viewport
 import SwipeDelete from '../custom/SwipeDelete' // repakxtra: list rows swipe left to delete
@@ -53,8 +51,6 @@ type ModRecord = {
     file_size?: number
     [key: string]: any
 }
-
-type ViewMode = 'grid' | 'compact' | 'list' | 'list-compact'
 
 type ModDetailsRecord = {
     character_name?: string
@@ -81,18 +77,15 @@ type ModItemProps = {
     hideSuffix: boolean
     onContextMenu: (e: React.MouseEvent, mod: ModRecord) => void
     showHeroIcons: boolean
-    showHeroBg: boolean
     showModType: boolean
     characterName?: string
     category?: string
-    viewMode: ViewMode
     characterData: CharacterDataEntry[]
     onRename?: (path: string, nextName: string) => void
     shouldStartRenaming?: boolean
     onClearRenaming?: () => void
     gameRunning?: boolean
     onRenameBlocked?: () => void
-    onDeleteBlocked?: (path?: string) => void // repakxtra: the path, so its delete can wait for the game to close
     modDetails?: ModDetailsRecord
     holdToDelete?: boolean
     animationsEnabled?: boolean
@@ -107,7 +100,6 @@ type ModsListProps = {
     mods: ModRecord[]
     sections?: Sections<ModRecord> | null // repakxtra: `mods` under their loadouts (custom/librarySections.tsx)
     onSelectGroup?: (paths: string[]) => void // repakxtra: a heading's Select all, which checks them or unchecks them when all are
-    viewMode: ViewMode
     selectedMod: ModRecord | null
     selectedMods: Set<string>
     onSelect: (mod: ModRecord) => void
@@ -119,7 +111,6 @@ type ModsListProps = {
     onContextMenu: (e: React.MouseEvent, mod: ModRecord) => void
     hideSuffix: boolean
     showHeroIcons: boolean
-    showHeroBg: boolean
     showModType: boolean
     modDetails: Record<string, ModDetailsRecord>
     characterData: CharacterDataEntry[]
@@ -130,7 +121,6 @@ type ModsListProps = {
     gridRef?: React.Ref<HTMLDivElement>
     gameRunning?: boolean
     onRenameBlocked?: () => void
-    onDeleteBlocked?: (path?: string) => void // repakxtra: the path, so its delete can wait for the game to close
     holdToDelete?: boolean
     enableAnimations?: boolean
 }
@@ -157,18 +147,15 @@ const ModItem = memo(function ModItem({
     hideSuffix,
     onContextMenu,
     showHeroIcons,
-    showHeroBg,
     showModType,
     characterName,
     category,
-    viewMode,
     characterData,
     onRename,
     shouldStartRenaming,
     onClearRenaming,
     gameRunning,
     onRenameBlocked,
-    onDeleteBlocked,
     modDetails,
     holdToDelete = true,
     animationsEnabled = true,
@@ -190,13 +177,9 @@ const ModItem = memo(function ModItem({
     const readiness = builtinInfo && !builtinInfo.on ? builtinReadiness(builtinInfo) : undefined
     // Busy also covers turning off or reusing a kept build. The last readiness snapshot may be stale.
     const builtinStatus = builtinBusy ? 'Working...' : readiness
-    const [isDeleteHolding, setIsDeleteHolding] = useState(false)
-    const [isLeaving, setIsLeaving] = useState(false)
     const nameReveal = useHoverTextReveal(animationsEnabled)
-    const leaveTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
     const [isRenaming, setIsRenaming] = useState(false)
     const [renameValue, setRenameValue] = useState('')
-    const holdTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const renameInputRef = useRef<HTMLInputElement | null>(null)
     const rawName = mod.custom_name || mod.path.split(/[/\\]/).pop() || mod.path
     const { name: cleanName, suffix } = rowName(mod) // repakxtra: what the search reads too
@@ -207,57 +190,6 @@ const ModItem = memo(function ModItem({
     const MAX_VISIBLE_TAGS = 3
     const visibleTags = tags.slice(0, MAX_VISIBLE_TAGS)
     const hiddenTags = tags.slice(MAX_VISIBLE_TAGS)
-
-    useEffect(() => () => leaveTimersRef.current.forEach(clearTimeout), [])
-
-    // Delay matches mod-card-leave in ModsList.css
-    const requestDelete = (permanent: boolean) => {
-        if (!animationsEnabled) {
-            handleDeleteMod(mod.path, permanent)
-            return
-        }
-        setIsLeaving(true)
-        leaveTimersRef.current.push(
-            setTimeout(() => handleDeleteMod(mod.path, permanent), 260),
-            // Restore the card if the delete failed
-            setTimeout(() => setIsLeaving(false), 2500)
-        )
-    }
-
-    const startDeleteHold = (e: React.PointerEvent<HTMLButtonElement> | React.KeyboardEvent<HTMLElement>) => {
-        e.stopPropagation()
-        if (!holdToDelete) return // repakxtra: without hold, Delete acts on click (release, Enter or Space), see clickDelete
-        if (gameRunning) {
-            onDeleteBlocked?.(mod.path)
-            return
-        }
-        const shouldPermanentDelete = e.shiftKey
-        setIsDeleteHolding(true)
-        holdTimeoutRef.current = setTimeout(() => {
-            requestDelete(shouldPermanentDelete)
-            setIsDeleteHolding(false)
-        }, 2000)
-    }
-
-    const cancelDeleteHold = (e?: React.SyntheticEvent) => {
-        e?.stopPropagation()
-        if (holdTimeoutRef.current) {
-            clearTimeout(holdTimeoutRef.current)
-            holdTimeoutRef.current = null
-        }
-        setIsDeleteHolding(false)
-    }
-
-    // repakxtra: a click fires on release, so a press can still slide off, and Enter or Space fire it too
-    const clickDelete = (e: React.MouseEvent<HTMLButtonElement>) => {
-        e.stopPropagation()
-        if (holdToDelete) return
-        if (gameRunning) {
-            onDeleteBlocked?.(mod.path)
-            return
-        }
-        requestDelete(e.shiftKey)
-    }
 
     // Inline rename handlers
     const startRename = (e?: React.MouseEvent) => {
@@ -313,9 +245,7 @@ const ModItem = memo(function ModItem({
         }
     }, [shouldStartRenaming])
 
-    // Get hero image for background/badge (only if either icons or bg are enabled)
-    const heroImage = (showHeroIcons || showHeroBg) && !builtin ? getHeroImage(characterName, characterData, modDetails?.character_id) : null
-    const isCardView = viewMode === 'grid' || viewMode === 'compact'
+    const heroImage = showHeroIcons && !builtin ? getHeroImage(characterName, characterData, modDetails?.character_id) : null
     const showSize = useUiPref('mod-size') // repakxtra
     const typeHint = useTypeHint(category) // repakxtra: badge tooltip for Audio
     const sizeTag = showSize && <span className="mod-size-tag">{formatFileSize(mod.file_size ?? 0)}</span> // repakxtra
@@ -331,7 +261,7 @@ const ModItem = memo(function ModItem({
 
     const card = (
         <div
-            className={`mod-card ${isChecked ? 'selected' : ''} ${isViewing ? 'viewing' : ''} ${heroImage && showHeroBg ? 'has-hero-bg' : ''} ${mod.enabled === false ? 'mod-disabled' : ''} ${isLeaving ? 'mod-leaving' : ''}${clashPointed ? ' is-clash' : ''}`}
+            className={`mod-card ${isChecked ? 'selected' : ''} ${isViewing ? 'viewing' : ''} ${mod.enabled === false ? 'mod-disabled' : ''}${clashPointed ? ' is-clash' : ''}`}
             // Lets the app scroll a specific mod into view without threading a
             // ref per card (see the reveal effect in App.tsx).
             data-mod-path={mod.path}
@@ -339,13 +269,6 @@ const ModItem = memo(function ModItem({
             data-builtin={builtin ? '' : undefined} // repakxtra: never moved by a drag (custom/modDrag.ts)
             onContextMenu={(e) => onContextMenu(e, mod)}
         >
-            {/* Blurred hero background for all views */}
-            {heroImage && showHeroBg && (
-                <div
-                    className="mod-card-hero-bg"
-                    style={{ backgroundImage: `url(${heroImage})` }}
-                />
-            )}
             <div className="mod-main-row">
                 <div className="mod-checkbox-wrapper">
                     <Checkbox
@@ -361,9 +284,8 @@ const ModItem = memo(function ModItem({
                         aria-label={`Select ${cleanName}`}
                     />
                 </div>
-                {builtin && (viewMode === 'list' || viewMode === 'list-compact') && <BuiltinIcon id={mod.builtin} />}{/* repakxtra */}
-                {/* Hero icon before name in list view */}
-                {heroImage && showHeroIcons && (viewMode === 'list' || viewMode === 'list-compact') && (
+                {builtin && <BuiltinIcon id={mod.builtin} />}{/* repakxtra */}
+                {heroImage && (
                     isMultiHero && heroesList.length > 0 ? (
                         <HoverTip
                             className="multi-hero-tooltip"
@@ -441,40 +363,9 @@ const ModItem = memo(function ModItem({
                 )}
             </div>
 
-            {/* Hero icon + Mod Type Badge + Tags row */}
-            {((heroImage && showHeroIcons && isCardView) || (showModType && category) || tags.length > 0 || conflicting || showLoadout || showSize || builtinStatus || verdict || unreadable || modDetails?.is_encrypted /* repakxtra */) ? (
+            {/* Tags + Mod Type Badge row */}
+            {((showModType && category) || tags.length > 0 || conflicting || showLoadout || showSize || builtinStatus || verdict || unreadable || modDetails?.is_encrypted /* repakxtra */) ? (
                 <div className="mod-tags-row">
-                    {heroImage && showHeroIcons && isCardView && (
-                        isMultiHero && heroesList.length > 0 ? (
-                            <HoverTip
-                                className="multi-hero-tooltip"
-                                placement="bottom"
-                                content={
-                                    <div className="heroes-list">
-                                        {heroesList.map(name => (
-                                            <span key={name} className="tag hero-tag">
-                                                {getHeroImage(name, characterData) && (
-                                                    <img src={getHeroImage(name, characterData)} alt="" />
-                                                )}
-                                                {name}
-                                            </span>
-                                        ))}
-                                    </div>
-                                }
-                            >
-                                <img src={heroImage} alt="" className="mod-hero-icon-badge" />
-                            </HoverTip>
-                        ) : (
-                            <img src={heroImage} alt="" className="mod-hero-icon-badge" title={characterName ? heroLabel(characterName) /* repakxtra */ : 'Unknown hero'} />
-                        )
-                    )}
-                    {/* Type badge at start for card views */}
-                    {isCardView && sizeTag}
-                    {showModType && category && isCardView && (
-                        <span className={`mod-type-badge category-badge ${category.toLowerCase().replace(/\s+/g, '-')}-badge`} title={typeHint}>
-                            {category}
-                        </span>
-                    )}
                     {visibleTags.map(tag => (
                         <span key={tag} className="tag">
                             <FaTag />
@@ -510,8 +401,7 @@ const ModItem = memo(function ModItem({
                             </span>
                         </HoverTip>
                     )}
-                    {/* Type badge at end for list view */}
-                    {!isCardView && sizeTag}
+                    {sizeTag}
                     {/* repakxtra: on, and clashing with another enabled mod (same priority, same files), right of the file size */}
                     {conflicting && <ConflictBadge path={mod.path} />}
                     {verdict && <VerdictBadge path={mod.path} verdict={verdict} />}
@@ -525,7 +415,7 @@ const ModItem = memo(function ModItem({
                     {typeof modDetails?.mod_type === 'string' && /\[[^\]]*Project Galacta[^\]]*\]$/.test(modDetails.mod_type) && (
                         <span className="mod-type-badge pg-badge" title="Project Galacta compatible: pick it per skin in the Galacta Companion App"><i className="tag-logo pg-logo" aria-hidden="true" />Galacta</span>
                     )}
-                    {showModType && category && !isCardView && (
+                    {showModType && category && (
                         <span className={`mod-type-badge category-badge ${category.toLowerCase().replace(/\s+/g, '-')}-badge`} title={typeHint}>
                             {category}
                         </span>
@@ -534,7 +424,6 @@ const ModItem = memo(function ModItem({
             ) : null}
 
             <div className="mod-actions-row">
-                <span className="mod-size">{formatFileSize(mod.file_size ?? 0)}</span>
                 <div className="actions-right">
                     {!builtin && <PriorityControl path={mod.path} priority={mod.priority} disabled={gameRunning}
                         onChange={(p, special) => handleSetPriority(mod.path, p, special)} />}{/* repakxtra: 1 to 7, Unranked, and Special (!) */}
@@ -553,35 +442,20 @@ const ModItem = memo(function ModItem({
                             className="mod-switch"
                         />
                     </div>
-                    {!builtin && <button
-                        className={`hold-delete ${isDeleteHolding ? 'holding' : ''}`}
-                        onPointerDown={startDeleteHold} /* repakxtra: pointer events (mouse, pen and touch) in place of mouse + touch */
-                        onPointerUp={cancelDeleteHold}
-                        onPointerLeave={cancelDeleteHold}
-                        onPointerCancel={cancelDeleteHold}
-                        onClick={clickDelete}
-                        {...holdKeys(holdToDelete, startDeleteHold, cancelDeleteHold)}
-                        aria-label={holdToDelete ? `Hold to delete ${cleanName}` : `Delete ${cleanName}`}
-                        title={holdToDelete ? "Hold 2s to delete" : "Click to delete"}
-                    >
-                        <RiDeleteBin2Fill size={18} />
-                    </button>}
                 </div>
             </div>
         </div>
     )
-    // repakxtra: preserve the existing deletion guard, exit animation, and Undo.
-    return isCardView || builtin ? card : <SwipeDelete label={cleanName} disabled={Boolean(gameRunning || isRenaming || isLeaving)} animated={animationsEnabled}
+    return builtin ? card : <SwipeDelete label={cleanName} disabled={Boolean(gameRunning || isRenaming)} animated={animationsEnabled}
         hold={holdToDelete} onDelete={() => handleDeleteMod(mod.path, false)}>{card}</SwipeDelete>
 })
 
 /**
  * ModsList Component
- * Renders the grid/list of mods with virtualized rendering for list view
+ * Renders the list of mods, mounting only the rows near the viewport once it is long
  */
 export default function ModsList({
     mods,
-    viewMode,
     selectedMod,
     selectedMods,
     onSelect,
@@ -593,7 +467,6 @@ export default function ModsList({
     onContextMenu,
     hideSuffix,
     showHeroIcons,
-    showHeroBg,
     showModType,
     modDetails,
     characterData,
@@ -604,7 +477,6 @@ export default function ModsList({
     gridRef,
     gameRunning,
     onRenameBlocked,
-    onDeleteBlocked,
     holdToDelete,
     reflowKey, // repakxtra: search, filter, and folder, so hiding rows never plays the delete motion
     enableAnimations = true,
@@ -632,8 +504,8 @@ export default function ModsList({
     const wrapRef = useRef<HTMLDivElement>(null)
     const [editing, setEditing] = useState<string | null>(null)
     const indexOf = (path?: string | null) => (sections ? sections.itemAt(path) : path ? mods.findIndex(m => m.path === path) : -1)
-    const win = useRowWindow(wrapRef, items ? items.length : mods.length, viewMode, indexOf(selectedMod?.path), selectedMod?.path ?? '', [indexOf(renamingModPath), indexOf(document.activeElement?.tagName === 'INPUT' ? editing : null)], sections?.heads)
-    useListReflow(wrapRef, items ? items.map(it => `${it.section}\n${it.mod?.path ?? ''}`) : mods.map(mod => mod.path), viewMode, enableAnimations, reflowKey,
+    const win = useRowWindow(wrapRef, items ? items.length : mods.length, indexOf(selectedMod?.path), selectedMod?.path ?? '', [indexOf(renamingModPath), indexOf(document.activeElement?.tagName === 'INPUT' ? editing : null)], sections?.heads)
+    useListReflow(wrapRef, items ? items.map(it => `${it.section}\n${it.mod?.path ?? ''}`) : mods.map(mod => mod.path), enableAnimations, reflowKey,
         items ? items.filter(it => it.head?.open).map(it => it.section).join() : null) // repakxtra
     useShowItem(win.show) // repakxtra
     const row = (mod: ModRecord, key: string, section?: string) => {
@@ -654,18 +526,15 @@ export default function ModsList({
                 onContextMenu={onContextMenu}
                 hideSuffix={hideSuffix}
                 showHeroIcons={showHeroIcons}
-                showHeroBg={showHeroBg}
                 showModType={showModType}
                 characterName={details?.character_name}
                 category={details?.category}
-                viewMode={viewMode}
                 characterData={characterData}
                 onRename={onRename}
                 shouldStartRenaming={renamingModPath === mod.path && (!sections || sections.sectionOf(mod.path) === section)}
                 onClearRenaming={onClearRenaming}
                 gameRunning={gameRunning || isLoaded(mod.path, lock) /* repakxtra: Galacta Mode */}
                 onRenameBlocked={onRenameBlocked}
-                onDeleteBlocked={onDeleteBlocked}
                 holdToDelete={holdToDelete}
                 animationsEnabled={enableAnimations}
                 modDetails={details}
@@ -678,9 +547,8 @@ export default function ModsList({
             onPointerDownCapture={sections ? e => touchSection(e.target) : undefined} // repakxtra: which row of a mod the user means
             onFocusCapture={e => { if (sections) touchSection(e.target); const t = e.target as HTMLElement; const next = t.tagName === 'INPUT' ? t.closest('.mod-card')?.getAttribute('data-mod-path') ?? null : null; if (next !== editing) setEditing(next) }}>
             <div
-                key={viewMode}
                 ref={gridRef}
-                className={`mod-list-grid view-${viewMode} ${mods.length === 0 ? 'empty' : ''}${selectedMods.size ? ' has-selection' : ''}`}
+                className={`mod-list-grid view-list ${mods.length === 0 ? 'empty' : ''}${selectedMods.size ? ' has-selection' : ''}`}
                 style={{ overflowY: 'auto', height: '100%' }}
                 // repakxtra: a wheel past the end bounces the list (theme.css lib-end-bounce), so the end reads as the end
                 onWheel={e => { const g = e.currentTarget; if (e.deltaY > 0 && g.scrollTop + g.clientHeight >= g.scrollHeight - 1 && document.documentElement.dataset.motion !== 'off') g.classList.add('is-end-bounce') }}

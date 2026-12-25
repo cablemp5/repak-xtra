@@ -1,0 +1,2 @@
+- Removed the Library's Grid and Compact grid views, leaving List and By loadout
+- Removed the Hero art behind the mod setting, which no longer changed anything

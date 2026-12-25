@@ -29,44 +29,6 @@
   gap: 0.75rem;
 }
 
-.promise-transition-loader__logo-shell {
-  position: relative;
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--bg-dark), transparent 22%);
-  border: 1px solid color-mix(in srgb, var(--accent-primary), transparent 62%);
-  flex-shrink: 0;
-}
-
-.promise-transition-loader__logo {
-  position: relative;
-  z-index: 1;
-}
-
-.promise-transition-loader__logo .modular-logo__r {
-  background-image:
-    linear-gradient(
-      110deg,
-      transparent 0%,
-      transparent 36%,
-      color-mix(in srgb, #ffffff, transparent 18%) 48%,
-      color-mix(in srgb, var(--accent-primary), white 28%) 52%,
-      color-mix(in srgb, #ffffff, transparent 18%) 56%,
-      transparent 68%,
-      transparent 100%
-    ),
-    linear-gradient(var(--accent-primary), var(--accent-primary));
-  background-repeat: no-repeat;
-  background-size: 240% 100%, 100% 100%;
-  background-position: -185% 50%, center;
-  animation: repakx-loader-lightswipe 1.2s linear infinite;
-}
-
 .promise-transition-loader__message {
   font-size: 0.84rem;
   font-weight: 700;
@@ -76,15 +38,6 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-@keyframes repakx-loader-lightswipe {
-  0% {
-    background-position: -185% 50%, center;
-  }
-  100% {
-    background-position: 220% 50%, center;
-  }
 }
 
 @media (max-width: 768px) {

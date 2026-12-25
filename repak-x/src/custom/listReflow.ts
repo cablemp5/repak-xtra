@@ -1,9 +1,8 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 
 /** row gaps move by transform, not height, which the virtual list measures: lines slide and the ones it brings fade in */
-export function useListReflow(wrap: RefObject<HTMLElement | null>, paths: string[], viewMode: string, animated: boolean, context = '', fold: string | null = null) {
+export function useListReflow(wrap: RefObject<HTMLElement | null>, paths: string[], animated: boolean, mode = '', fold: string | null = null) {
   // a new search, filter, or folder hides rows without deleting them: it starts a fresh history instead of animating
-  const mode = `${viewMode}|${context}`
   const previous = useRef({ paths, mode, fold, tops: new Map<string, number>() })
   const running = useRef(new Set<Animation>())
   useLayoutEffect(() => {
@@ -14,7 +13,7 @@ export function useListReflow(wrap: RefObject<HTMLElement | null>, paths: string
       running.current.clear()
     }
     // Nothing can animate here or on the next change from here: skip the row reads
-    if (!motion || !list || (fold === null && viewMode !== 'list' && viewMode !== 'list-compact')) {
+    if (!motion || !list) {
       previous.current = { paths, mode, fold, tops: new Map() }
       return
     }
@@ -38,7 +37,6 @@ export function useListReflow(wrap: RefObject<HTMLElement | null>, paths: string
       }
       return
     }
-    if (viewMode !== 'list' && viewMode !== 'list-compact') return // in the grid views only a fold moves cards
     if (before.mode !== mode || !before.tops.size || !smallChange(before.paths, paths)) return
     const had = new Set(before.paths)
     for (const { row, key, top } of rows) {

@@ -1,5 +1,4 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import ModularLogo from './ui/ModularLogo'
 import './PromiseTransitionLoader.css'
 
 type PromiseTransitionLoaderProps = {
@@ -28,9 +27,6 @@ export default function PromiseTransitionLoader({
             exit={{ opacity: 0, scale: 0.96, y: 10 }}
             transition={{ duration: 0.2, ease: 'easeOut' }}
           >
-            <div className="promise-transition-loader__logo-shell" aria-hidden="true">
-              <ModularLogo size={32} className="promise-transition-loader__logo" />
-            </div>
             <div className="promise-transition-loader__message">{message}</div>
           </motion.div>
         </motion.div>
