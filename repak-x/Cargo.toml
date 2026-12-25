@@ -60,7 +60,7 @@ texture2ddecoder = "0.1" # repakxtra: textures read straight from IoStore contai
 png = "0.17" # repakxtra: those textures as PNG, the version tauri already builds
 
 # Update checking
-reqwest = { version = "0.12.8", features = ["json", "rustls-tls", "stream"] }
+reqwest = { version = "0.12.8", features = ["json", "stream"] }
 semver = "1.0.23"
 
 # Process checking
@@ -72,7 +72,7 @@ parking_lot = "0.12"
 
 rand = "0.8"
 base64 = "0.22"
-ring = "0.17" # repakxtra: release-key signatures on updates and kits (xtra_update.rs), already in the tree via rustls
+ring = "0.17" # repakxtra: release-key signatures on updates and kits (xtra_update.rs)
 
 # Character data management
 once_cell = "1.19"
