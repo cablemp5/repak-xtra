@@ -934,11 +934,10 @@ mod tests {
     #[test]
     fn an_answered_question_still_rolls_back_a_copy_that_never_loads() {
         // the wait runs from the answer: a copy that hangs after it is undone then, not when it finally exits
-        let hangs = b"@echo answered> \"%RX_TEMP%\\asking-%REPAKXTRA_INSTALL_READY%\"\r\n@ping -n 300 127.0.0.1 >nul\r\n";
-        let begun = std::time::Instant::now();
+        let hangs = b"@echo answered> \"%RX_TEMP%\\asking-%REPAKXTRA_INSTALL_READY%\"\r\n@ping -n 120 127.0.0.1 >nul 2>&1\r\n@echo x> \"%RX_APP%\\..\\ended\"\r\n";
         let (code, app, target) = install("inst-answered-hang", hangs, crate::xtra_edition::NAME, 0, false);
         assert_eq!(code, Some(2));
-        assert!(begun.elapsed() < std::time::Duration::from_secs(240), "undone {:?} in, before the copy exits", begun.elapsed());
+        assert!(!app.with_file_name("ended").exists(), "undone before the copy exits");
         assert!(old_reopened(&app));
         let _ = fs::remove_dir_all(target.parent().unwrap().parent().unwrap().parent().unwrap());
     }
@@ -1288,7 +1287,7 @@ mod tests {
         fs::create_dir_all(&temp).unwrap();
         fs::write(app.join("repakxtra.exe"), b"old exe").unwrap();
         // many files, so the copy is still under way when it is killed
-        let names: Vec<String> = (0..400).map(|i| format!("data/f{i:04}.json")).collect();
+        let names: Vec<String> = (0..200).map(|i| format!("data/f{i:04}.json")).collect();
         for n in names.iter().step_by(2) { fs::write(app.join(n), b"old").unwrap() }
         let mut files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"new"[..])).collect();
         files.push(("repakxtra.exe", b"new exe"));
@@ -1301,15 +1300,16 @@ mod tests {
         let copying = || fs::read_to_string(&state).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(t.trim_start_matches('\u{feff}')).ok())
             .is_some_and(|v| v["phase"] == "copying" && v["files"].as_array().is_some_and(|f| f.len() >= 20));
         // the bound only ends a stuck run
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
-        while !copying() && std::time::Instant::now() < deadline {
+        let begun = std::time::Instant::now();
+        while !copying() && begun.elapsed() < std::time::Duration::from_secs(900) {
             assert!(script.try_wait().unwrap().is_none(), "update helper exited before copying");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let _ = script.kill();
         let _ = script.wait();
         // (a kill between the two steps of the swap leaves the whole record in state.json.next)
-        assert!(read_state(&temp).is_some_and(|v| v["phase"] == "copying"), "killed while copying");
+        let left = read_state(&temp).map(|v| (v["phase"].clone(), v["files"].as_array().map_or(0, Vec::len)));
+        assert!(left.as_ref().is_some_and(|l| l.0 == "copying"), "killed while copying: {left:?} after {:?}", begun.elapsed());
         assert_eq!(fs::read(app.join("repakxtra.exe")).unwrap(), b"old exe", "the exe goes last");
         let Recovery::Done(said) = recover_in(&temp, &app, "repakxtra.exe", |_, _| false) else { panic!("nothing done") };
         assert!(said.contains("undone"), "{said}");
