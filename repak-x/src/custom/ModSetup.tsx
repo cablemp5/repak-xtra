@@ -71,7 +71,6 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
     const timer = setTimeout(() => {
       setShown(shown + 1)
       if (shown === last) { setStage('done'); onBusy(false); cue('success') }
-      else if (delay) cue('select')
     }, delay)
     return () => clearTimeout(timer)
   }, [canAdvance, shown, last, onBusy])
@@ -173,7 +172,7 @@ export default function ModSetup({ gamePath, onAutoDetect, onPickInstall, onBrow
           <strong>Skin previews</strong>
           <p>Setup checks whether this PC can make pictures for Loadouts. You can install mods even if previews aren’t available.</p>
           <details><summary>Setup files</summary><code>{files === 'other' ? 'Existing modding files kept' : <>dsound.dll<br />MarvelRivalsUTOCSignatureBypass.asi</>}<br />{LOADER_PAK}</code></details>
-        </aside> : <LoadoutExamples revealed={running ? shown : steps.length} />}
+        </aside> : <LoadoutExamples revealed={ready ? steps.length : running ? progress : 0} />}
       </div>
       {!running && <div className="modal-footer fr-nav">
         <button className="lo-text-btn" onClick={() => { showDetails(false); onBack() }}>Back</button>

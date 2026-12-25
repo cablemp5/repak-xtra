@@ -134,7 +134,7 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
   // a card draws the card-sized copy, a loadout's page the full picture
   const generated = usePreviewUrl(cover === 'preview' ? slide?.key || undefined : undefined, !page)
   const src = cover === 'image' ? own : cover === 'capture' ? shot : cover === 'preview' ? generated : undefined
-  const engines = cover === 'preview' && src && slide
+  const engines = page && cover === 'preview' && src && slide
     ? [...new Set((slide.keys ?? [slide.key]).map(previewEngine))].filter((e): e is 'three' | 'blender' => !!e) : []
   const video = cover === 'image' && l.mediaType === 'video' ? ownUrl : undefined
   const [warm] = useState(src) // already cached when the card mounted: shown at once, without the blur-in
