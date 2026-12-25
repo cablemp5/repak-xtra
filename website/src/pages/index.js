@@ -38,7 +38,7 @@ const FeatureList = [
   {
     title: 'Advanced Mod Management',
     description:
-      'Search, filter, and organize your mod library with tags, categories, and character filtering. Switch between card and list views.',
+      'Search, filter, and organize your mod library with tags, categories, and character filtering. Switch between a plain list and one grouped by loadout.',
   },
   {
     title: 'Share & Protect',

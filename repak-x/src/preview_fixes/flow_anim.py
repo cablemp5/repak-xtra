@@ -30,7 +30,6 @@ def flow_still(path):
     keep_path = sc.render.filepath
     sc.render.filepath = path[:-4] + "_noflow.png"
     bpy.ops.render.render(write_still=True)
-    screen_rim(sc.render.filepath)
     sc.render.filepath = keep_path
     flow_set(gate=1.0)
 

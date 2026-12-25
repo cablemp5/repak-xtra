@@ -78,15 +78,6 @@ body {
     0 0 40px color-mix(in srgb, var(--accent-primary), transparent 60%);
 }
 
-.header-branding:hover .repak-icon {
-  transform: scale(1.05);
-}
-
-.header-branding .repak-icon {
-  transition: transform 0.3s ease;
-  margin-right: 10px;
-}
-
 /* Header Title Group - flexbox layout for title and version */
 .header-title-group {
   display: flex;
@@ -700,46 +691,6 @@ body {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: 0.75rem;
-}
-
-/* CSS Moved to ModsList.css */
-.hold-delete {
-  width: 42px;
-  height: 42px;
-  padding: 0;
-  border-radius: 12px;
-  position: relative;
-  overflow: hidden;
-  background: transparent;
-  border: none;
-  color: var(--danger);
-  box-shadow: none;
-}
-
-.hold-delete:hover:not(:disabled) {
-  background: transparent;
-  border: none;
-  color: color-mix(in srgb, var(--danger), white 15%);
-}
-
-.hold-delete::after {
-  content: '';
-  position: absolute;
-  inset: 6px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--danger), transparent 70%);
-  transform: scaleX(0);
-  transform-origin: left;
-}
-
-.hold-delete.holding::after {
-  animation: hold-progress 2s linear forwards;
-}
-
-@keyframes hold-progress {
-  to {
-    transform: scaleX(1);
-  }
 }
 
 .tag {
@@ -1898,9 +1849,6 @@ input[type="text"]:focus {
 }
 
 .mod-list-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 1rem;
   padding: 1rem;
 }
 
@@ -2088,20 +2036,6 @@ input[type="text"]:focus {
   color: var(--text-primary);
 }
 
-.btn-icon-small {
-  background: transparent;
-  border: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-  padding: 2px;
-  border-radius: 4px;
-}
-
-.btn-icon-small:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
 .delete-folder {
   opacity: 0;
 }
@@ -2110,29 +2044,6 @@ input[type="text"]:focus {
   opacity: 1;
 }
 
-
-/* View Switcher */
-.view-switcher {
-  display: flex;
-  background: var(--bg-darker);
-  border-radius: 12px;
-  border: 1px solid var(--panel-border);
-}
-
-.view-switcher .btn-icon-small {
-  padding: 4px;
-  border-radius: 12px;
-  color: var(--text-secondary);
-}
-
-.view-switcher .btn-icon-small.active {
-  background: var(--bg-light);
-  color: var(--text-primary);
-}
-
-.view-switcher .btn-icon-small:hover {
-  background: color-mix(in srgb, var(--accent-primary), transparent 85%);
-}
 
 .divider-vertical {
   width: 1px;
@@ -2185,24 +2096,6 @@ input[type="text"]:focus {
 
 .mod-switch.is-on .mod-switch-track::after {
   transform: translateX(16px);
-}
-
-/* Slimmer Delete Button */
-.hold-delete {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  font-size: 1.2rem;
-  line-height: 1;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.hold-delete::after {
-  inset: 4px;
-  border-radius: 6px;
 }
 
 /* Adjust actions spacing */

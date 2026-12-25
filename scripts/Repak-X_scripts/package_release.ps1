@@ -98,7 +98,6 @@ Write-Host "Oodle DLL will be downloaded on-demand by the app" -ForegroundColor 
 # Copy licenses and basic docs
 $docs = @(
     "README.md",
-    "CHANGELOG.md",
     "LICENSE-MIT",
     "LICENSE-APACHE",
     "LICENSE-GPL"

@@ -12,10 +12,17 @@ $scriptDir = $PSScriptRoot
 $workspaceRoot = Split-Path -Parent (Split-Path -Parent $scriptDir)
 Set-Location $workspaceRoot
 
-# Ensure UAssetToolRivals submodule is initialized (needed for build.rs)
+# Ensure UAssetToolRivals submodule is initialized
 $initScript = Join-Path $workspaceRoot "scripts\Init-Submodule.ps1"
 if (Test-Path $initScript) {
     & $initScript -NonInteractive
+}
+
+# Publish UAssetTool.dll to target\uassettool, where repak-x\build.rs copies it from
+& (Join-Path $workspaceRoot "scripts\Build-Submodule.ps1")
+if (-not (Test-Path (Join-Path $workspaceRoot "target\uassettool\UAssetTool.dll"))) {
+    Write-Host "UAssetTool build failed!" -ForegroundColor Red
+    exit 1
 }
 
 # Build Tauri app (includes frontend build via beforeBuildCommand)

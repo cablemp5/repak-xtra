@@ -151,7 +151,6 @@ try {
     Write-Info "Copying documentation..."
     $docs = @(
         "README.md",
-        "CHANGELOG.md",
         "LICENSE-MIT",
         "LICENSE-APACHE",
         "LICENSE-GPL"
