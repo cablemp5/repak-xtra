@@ -7,7 +7,7 @@ import type { LoadoutProps } from './Loadouts'
 import { Num, SwapText } from './motion'
 import { savedItem } from './storageCarryOver'
 import { setView } from './loadoutStore'
-import { ClapperboardIcon, type BuiltinIconComponent } from './PixelIcon'
+import { ClapperboardIcon, ShieldHalfIcon, TrophyIcon, type BuiltinIconComponent } from './PixelIcon'
 import { cue } from './sounds'
 import { stretchHudWanted } from './StretchSetting'
 
@@ -22,6 +22,8 @@ export type Builtin = { id: string; on: boolean; current: boolean; active: boole
 // icon: a pixel-grid drawing (PixelIcon.tsx), sharp at any display scale. A new built-in adds its drawing there
 const ABOUT: Record<string, { name: string; what: string; icon: BuiltinIconComponent }> = {
   'skip-intro-movies': { name: 'Skip startup logos', what: 'The game opens faster, without the Marvel, NetEase, and Unreal Engine logo videos that play each time it starts', icon: ClapperboardIcon },
+  'attack-or-defend': { name: 'Attack or defend', what: 'Your objective reads ATTACK or DEFEND on maps where one team attacks', icon: ShieldHalfIcon },
+  'full-color-mvps': { name: 'Full color MVPs', what: 'Modded skins keep their real colors in MVP scenes, without the flashes, color filters, and end overlay', icon: TrophyIcon },
   'stretched-hud': { name: 'Stretched resolution HUD', what: 'Fits the HUD and menus to stretched resolution', icon: ClapperboardIcon },
 }
 /** Its switch sits under Stretched resolution in Settings, so neither Home nor the Library lists it. */

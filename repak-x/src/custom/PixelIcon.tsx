@@ -55,6 +55,22 @@ function PixelIcon({ size, draw }: { size?: number | string; draw: Draw }) {
 export type BuiltinIconComponent = (props: { size?: number | string }) => ReactNode
 const pixelIcon = (draw: Draw): BuiltinIconComponent => ({ size }) => <PixelIcon size={size} draw={draw} />
 
+/** Lucide's half shield, fitted to the grid's 1 px margin like the clapperboard */
+export const ShieldHalfIcon = pixelIcon(n => {
+  const s = (n - 2) / 20.2, o = n / 2 - 12 * s
+  return <g transform={`translate(${o} ${1 - 1.9 * s}) scale(${s})`} strokeWidth={2 / s}>
+    <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1zM12 22V2" />
+  </g>
+})
+
+/** Lucide's trophy, fitted the same way */
+export const TrophyIcon = pixelIcon(n => {
+  const s = (n - 2) / 22
+  return <g transform={`translate(${n / 2 - 12 * s} ${n / 2 - 12 * s}) scale(${s})`} strokeWidth={2 / s}>
+    <path d="M10 14.66v1.626a2 2 0 0 1-.976 1.696A5 5 0 0 0 7 21.978M14 14.66v1.626a2 2 0 0 0 .976 1.696A5 5 0 0 1 17 21.978M18 9h1.5a1 1 0 0 0 0-5H18M4 22h16M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1zM6 9H4.5a1 1 0 0 1 0-5H6" />
+  </g>
+})
+
 /** the clapper keeps Lucide's shape and size against the board; the board's corners sit on whole pixels */
 export const ClapperboardIcon = pixelIcon(n => {
   const s = (n - 2) / 19.4 // the taller side of Lucide's drawing sets the scale

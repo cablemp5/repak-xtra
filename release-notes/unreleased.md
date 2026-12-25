@@ -8,6 +8,8 @@
 - Removed the preview renderer icon from loadout cards, so it only shows on the loadout's own page
 - Changed the example loadouts in Mod setup to light up as each step finishes
 - Removed extra text from the setup choice cards when you already have mods
+- Added a built-in mod that replaces the map objective with ATTACK or DEFEND, made from your game files so new maps are covered
+- Added a built-in mod that keeps modded skins in their real colors in MVP scenes, made from your game files so new MVPs are covered
 - Fixed sound mods from the Sound Editor staying silent in game, so install yours again and replace the old copy
 - Added trim and volume for the sounds you upload to the Sound Editor, under Adjust
 - Added one Swap sound button in place of Built in and Upload, with Upload at the top of its menu
