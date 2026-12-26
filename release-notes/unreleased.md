@@ -39,3 +39,4 @@
 - Fixed the Future Foundation costumes of Invisible Woman and The Thing having the ID of another costume
 - Fixed the Galacta tag, the Nexus tag, and the ban risk warning not showing on mods with no other tag
 - Fixed the Galacta Converter's note about files left in the original mod disappearing when the conversion finished
+- Fixed Unknown error, error code 10 when launching the Epic Games version, which now starts through the Epic Games Launcher

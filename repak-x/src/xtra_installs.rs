@@ -21,20 +21,48 @@ pub fn same(a: &Path, b: &Path) -> bool {
     text(a) == text(b) || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
-/// Epic installs: each game has a JSON .item manifest with its InstallLocation; unreadable, missing, or gone folders are skipped
-pub fn epic(manifests: &Path, found: &mut Vec<(PathBuf, &'static str)>) {
-    for entry in fs::read_dir(manifests).into_iter().flatten().flatten() {
+/// Where the Epic launcher keeps its manifests, or the sandbox's fake ones.
+#[cfg(windows)]
+pub fn epic_manifests() -> PathBuf {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("REPAKXTRA_SANDBOX_GAME").is_some() {
+        return std::env::var_os("REPAKXTRA_SANDBOX_INSTALLS").map(|root| PathBuf::from(root).join("EpicManifests")).unwrap_or_default();
+    }
+    let data = std::env::var_os("ProgramData").map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from);
+    data.join(r"Epic\EpicGamesLauncher\Data\Manifests")
+}
+
+/// Each Epic game or add-on has a JSON .item manifest: the Paks folder it would have, and the manifest. Unreadable ones are skipped.
+fn epic_items(manifests: &Path) -> impl Iterator<Item = (PathBuf, serde_json::Value)> {
+    fs::read_dir(manifests).into_iter().flatten().flatten().filter_map(|entry| {
         let path = entry.path();
         if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("item")) {
-            continue;
+            return None;
         }
-        let Ok(text) = fs::read_to_string(&path) else { continue };
-        let Ok(json) = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')) else { continue };
-        let at = json["InstallLocation"].as_str().map(PathBuf::from).filter(|p| p.is_absolute());
-        if let Some(at) = at {
-            add(found, at.join(PAKS), "epic");
-        }
+        let text = fs::read_to_string(&path).ok()?;
+        let json: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+        let at = json["InstallLocation"].as_str().map(PathBuf::from).filter(|p| p.is_absolute())?;
+        Some((at.join(PAKS), json))
+    })
+}
+
+/// Epic installs; gone folders are skipped
+pub fn epic(manifests: &Path, found: &mut Vec<(PathBuf, &'static str)>) {
+    for (paks, _) in epic_items(manifests) {
+        add(found, paks, "epic");
     }
+}
+
+/// The link that has Epic start the game: started any other way, the game gets no Epic sign-in and its login fails with error code 10.
+#[cfg(windows)]
+pub fn epic_link(manifests: &Path) -> Option<String> {
+    epic_items(manifests).filter(|(paks, _)| paks.is_dir()).find_map(|(_, json)| {
+        let text = |key: &str| json[key].as_str().filter(|v| !v.is_empty());
+        text("LaunchExecutable")?; // an add-on shares the game's folder and has nothing to start
+        let id = |key: &str| text(key).filter(|v| v.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)));
+        let (space, item, app) = (id("CatalogNamespace")?, id("CatalogItemId")?, id("AppName")?);
+        Some(format!("com.epicgames.launcher://apps/{space}%3A{item}%3A{app}?action=launch&silent=true"))
+    })
 }
 
 /// Loading Bay installs sit under Loading Bay Games on each drive; shortcut: other library names are not found, so read its config if used
@@ -180,6 +208,27 @@ mod tests {
         assert!(same(&found[0].0, &paks) && found[0].1 == "epic");
         epic(&dir.path().join("no launcher here"), &mut found);
         assert_eq!(found.len(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_epic_link_names_the_game_and_not_its_add_ons_or_other_games() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifests = dir.path().join("Manifests");
+        fs::create_dir_all(&manifests).unwrap();
+        let game = dir.path().join("MarvelRivals");
+        install(&game);
+        let item = |name: &str, at: &Path, exe: &str, app: &str| {
+            let json = serde_json::json!({ "InstallLocation": at.to_string_lossy(), "LaunchExecutable": exe, "CatalogNamespace": "fn", "CatalogItemId": "4fe7", "AppName": app });
+            fs::write(manifests.join(name), json.to_string()).unwrap();
+        };
+        item("a-other.item", &dir.path().join("Fortnite"), "Fortnite.exe", "Fortnite");
+        item("b-addon.item", &game, "", "AddOn");
+        item("c-odd.item", &game, "MarvelRivals_Launcher.exe", "x&calc");
+        assert_eq!(epic_link(&manifests), None);
+        item("d-game.item", &game, "MarvelRivals_Launcher.exe", "Rivals_1.0");
+        assert_eq!(epic_link(&manifests).as_deref(), Some("com.epicgames.launcher://apps/fn%3A4fe7%3ARivals_1.0?action=launch&silent=true"));
+        assert_eq!(epic_link(&dir.path().join("no launcher here")), None);
     }
 
     #[test]

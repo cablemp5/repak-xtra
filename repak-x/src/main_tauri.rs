@@ -6333,6 +6333,14 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
         (state.game_path.clone(), state.launcher_type.clone())
     };
 
+    #[cfg(windows)]
+    let epic_link = if launcher_type == "epic" {
+        let link = xtra_installs::epic_link(&xtra_installs::epic_manifests());
+        Some(link.ok_or("Epic Games has no Marvel Rivals install on this PC. Check Launcher in Settings, or press Play in the Epic Games Launcher.")?)
+    } else {
+        None
+    };
+
     crate::xtra_previews::stop_kept(false); // repakxtra: the preview helpers kept warm give their memory to the game
     // repakxtra: selecting the loader is a convenience here, never a reason to refuse Play
     match xtra_project::select(&mods_path) {
@@ -6407,7 +6415,10 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-        if matches!(launcher_type.as_str(), "epic" | "loadingbay") { // repakxtra: Loading Bay has no launch link, the game's own launcher starts it
+        if let Some(link) = &epic_link {
+            // not through cmd, which would end the link at its &
+            Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(link).spawn()
+        } else if launcher_type == "loadingbay" { // repakxtra: Loading Bay has no launch link, the game's own launcher starts it
             let launcher_exe = game_root.join("MarvelRivals_Launcher.exe");
             Command::new("cmd")
                 .arg("/C")
