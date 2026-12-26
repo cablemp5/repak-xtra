@@ -712,6 +712,231 @@
    ]
   },
   {
+   "id": "deadpool-0558",
+   "group": "deadpool",
+   "name": "Sword ultimate, only you",
+   "line": "“Don't blow this for me, okay?”",
+   "seconds": 1.9,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    265174535
+   ]
+  },
+  {
+   "id": "deadpool-0559",
+   "group": "deadpool",
+   "name": "Upgraded sword ultimate, only you",
+   "line": "“Well? Are we taking them down or not?!”",
+   "seconds": 2.65,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    565291988
+   ]
+  },
+  {
+   "id": "deadpool-0622",
+   "group": "deadpool",
+   "name": "Sword ultimate as Strategist, only you",
+   "line": "“Time's wastin'! Get with the clicky-clicky and finish the challenge already!”",
+   "seconds": 4.41,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    784355332
+   ]
+  },
+  {
+   "id": "deadpool-0623",
+   "group": "deadpool",
+   "name": "Upgraded sword ultimate as Strategist, only you",
+   "line": "“You’re lucky I programmed my swords to heal. Now get to slicing!”",
+   "seconds": 4.06,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    213320925
+   ]
+  },
+  {
+   "id": "deadpool-0608",
+   "group": "deadpool",
+   "name": "Ultimate KO 1",
+   "line": "“I'll take my paycheck now!”",
+   "seconds": 2.19,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    482948321
+   ]
+  },
+  {
+   "id": "deadpool-0609",
+   "group": "deadpool",
+   "name": "Ultimate KO 2",
+   "line": "“Another hit off the list!”",
+   "seconds": 2.03,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    112419137
+   ]
+  },
+  {
+   "id": "deadpool-0610",
+   "group": "deadpool",
+   "name": "Ultimate KO 3",
+   "line": "“That's how it's done, heroes!”",
+   "seconds": 2.06,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    955338439
+   ]
+  },
+  {
+   "id": "deadpool-0552",
+   "group": "deadpool",
+   "name": "Ultimate ready 1",
+   "line": "“I'm ready. Are you…?”",
+   "seconds": 3.03,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    1012397815
+   ]
+  },
+  {
+   "id": "deadpool-0553",
+   "group": "deadpool",
+   "name": "Ultimate ready 2",
+   "line": "“Press the button already!”",
+   "seconds": 2.03,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    601308138
+   ]
+  },
+  {
+   "id": "deadpool-0550",
+   "group": "deadpool",
+   "name": "Ultimate almost ready 1",
+   "line": "“I'm getting reeeeeal close…”",
+   "seconds": 2.57,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    941764353
+   ]
+  },
+  {
+   "id": "deadpool-0551",
+   "group": "deadpool",
+   "name": "Ultimate almost ready 2",
+   "line": "“Almost charged! SQUEEE!”",
+   "seconds": 3.34,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    2419093
+   ]
+  },
+  {
+   "id": "deadpool-0548",
+   "group": "deadpool",
+   "name": "Ultimate still charging 1",
+   "line": "“Hold your horses! I'm still charging!”",
+   "seconds": 2.17,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    674268752
+   ]
+  },
+  {
+   "id": "deadpool-0549",
+   "group": "deadpool",
+   "name": "Ultimate still charging 2",
+   "line": "“I'll tell you when I'm ready! Geez!”",
+   "seconds": 2.75,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    961268592
+   ]
+  },
+  {
+   "id": "deadpool-0483",
+   "group": "deadpool",
+   "name": "Upgrade gun ultimate",
+   "line": "“Let's get this gameshow on the road!”",
+   "seconds": 1.95,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    171622057
+   ]
+  },
+  {
+   "id": "deadpool-0484",
+   "group": "deadpool",
+   "name": "Upgrade sword ultimate",
+   "line": "“Hope you're at least Celestial rank…”",
+   "seconds": 1.91,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    266898872
+   ]
+  },
+  {
    "id": "ult-1046-team",
    "group": "ult-team",
    "name": "Adam Warlock",

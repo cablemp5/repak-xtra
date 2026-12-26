@@ -107,7 +107,7 @@ if (import.meta.env?.DEV) {
   console.assert(matchesSound(dash, 'black panther dash') && matchesSound(dash, words('chime.wav'), 'Double_Chime.wav') && !matchesSound(dash, 'chime'), 'search includes the group, slot and saved file')
   const aiming = slotFor('Deadpool Gun ultimate, you and enemies.wav')!
   console.assert(heroOf(aiming) === '1057' && matchesSound(aiming, words('What are you AIMING at?')), 'a line is found by its words')
-  console.assert(wholeOf(aiming)?.id === 'ult-1057-team' && SLOTS.every(s => Boolean(wholeOf(s)) === (s.group === 'deadpool')), 'a single line knows the slot for all four, and no other slot has one')
+  console.assert(wholeOf(aiming)?.id === 'ult-1057-team' && SLOTS.filter(wholeOf).length === 8, 'a single line knows the slot for all four, and only those eight have one')
   console.assert(SLOTS.filter(s => groupOf(s)?.heroId).every(s => slotFor(`${groupOf(s)?.name} ${s.name}.wav`) === s), "a file named after a hero's slot fills that slot")
   console.assert(!matchesSound(SLOTS.find(s => s.id === 'overtime')!, 'over time'), 'overtime and over time are different sounds')
   const yours = GROUPS.find(g => g.id === 'ult-team')?.name
