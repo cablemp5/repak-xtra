@@ -39,3 +39,4 @@
 - Fixed the Future Foundation costumes of Invisible Woman and The Thing having the ID of another costume
 - Fixed the Galacta tag, the Nexus tag, and the ban risk warning not showing on mods with no other tag
 - Fixed the Galacta Converter's note about files left in the original mod disappearing when the conversion finished
+- Added Deadpool's eight ultimate voice lines to the Sound Editor, so each one can have its own sound

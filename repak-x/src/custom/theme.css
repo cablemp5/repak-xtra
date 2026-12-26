@@ -1248,6 +1248,7 @@ html[data-motion="off"] .snd-notes { animation: none; }
 .snd-kit-link:focus-visible { outline-offset: 0 !important; border-radius: 4px !important; }
 .snd-name { font-size: var(--fs-body); font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snd-in { font-weight: 400; color: var(--text-secondary); }
+.snd-line { margin-left: 8px; }
 .snd-note { margin-left: 8px; font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
 .snd-none { padding: 24px 4px; font-size: var(--fs-body); color: var(--text-secondary); list-style: none; }
 .snd-hint { font-size: var(--fs-small); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

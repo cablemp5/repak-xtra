@@ -23,13 +23,15 @@ import { savedItem } from './storageCarryOver'
 
 const SHOW_ADD_FOLDER = false // a folder still fills slots by name when dropped anywhere on the tab
 
-type Slot = { id: string; group: string; name: string; /** the in-game sound's length */ seconds: number }
+type Slot = { id: string; group: string; name: string; /** the words said, where one slot is one line */ line?: string; /** the in-game sound's length */ seconds: number; sounds: number[] }
 type State = { names: Record<string, string>; edits: Record<string, Edit>; /** each saved sound's whole length */ seconds: Record<string, number>; can_play_original: boolean }
 /** `now` is the sound that took its place, none when the in-game one did. */
 type Reverted = { slot: Slot; name: string; wav: Blob; edit?: Edit; now?: string }
 const GROUPS = data.groups
 const SLOTS = data.slots as Slot[]
 const groupOf = (s: Slot) => GROUPS.find(g => g.id === s.group)
+/** The slot that swaps this line together with others. It plays while the line has no sound of its own. */
+const wholeOf = (s: Slot) => SLOTS.find(o => o.sounds.length > s.sounds.length && s.sounds.every(id => o.sounds.includes(id)))
 const heroOf = (s: Slot) => groupOf(s)?.heroId ?? /^ult-(\d+)-/.exec(s.id)?.[1]
 /** Names groups had before: files named after those still find their slots. Both ids say who hears the line backwards, kept because saved sounds use them. */
 const OLD_GROUPS: Record<string, string[]> = {
@@ -44,7 +46,7 @@ const RAIL = [
 const words = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 function matchesSound(s: Slot, q: string, saved?: string) {
   const group = groupOf(s)?.name ?? ''
-  return [s.name, ...oldNames(s.name)].some(n => (' ' + words(`${group} ${n}`)).includes(' ' + q))
+  return [s.name, ...oldNames(s.name)].some(n => (' ' + words(`${group} ${n} ${s.line ?? ''}`)).includes(' ' + q))
     || Boolean(saved && words(saved).includes(q))
 }
 const MAX_SECONDS = 30
@@ -103,6 +105,10 @@ if (import.meta.env?.DEV) {
   const dash = slotFor('Black Panther Dash.wav')!
   console.assert(heroes[0]?.id === dash.group && heroOf(dash) === '1026' && RAIL.filter(section => section.groups.some(g => g.id === dash.group)).length === 1, 'Black Panther appears once, in Heroes, with the right portrait')
   console.assert(matchesSound(dash, 'black panther dash') && matchesSound(dash, words('chime.wav'), 'Double_Chime.wav') && !matchesSound(dash, 'chime'), 'search includes the group, slot and saved file')
+  const aiming = slotFor('Deadpool Gun ultimate, you and enemies.wav')!
+  console.assert(heroOf(aiming) === '1057' && matchesSound(aiming, words('What are you AIMING at?')), 'a line is found by its words')
+  console.assert(wholeOf(aiming)?.id === 'ult-1057-team' && SLOTS.every(s => Boolean(wholeOf(s)) === (s.group === 'deadpool')), 'a single line knows the slot for all four, and no other slot has one')
+  console.assert(SLOTS.filter(s => groupOf(s)?.heroId).every(s => slotFor(`${groupOf(s)?.name} ${s.name}.wav`) === s), "a file named after a hero's slot fills that slot")
   console.assert(!matchesSound(SLOTS.find(s => s.id === 'overtime')!, 'over time'), 'overtime and over time are different sounds')
   const yours = GROUPS.find(g => g.id === 'ult-team')?.name
   const id = (name: string) => slotFor(`C:\\x\\${yours} ${name}.wav`)?.id
@@ -528,7 +534,8 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
     const [first] = removed
     if (!first) return
     const one = removed.length === 1, what = one ? first.slot.name : `${removed.length} sounds`
-    const title = retry ? `Could not restore ${what}` : !first.now ? `${what} ${one ? 'plays' : 'play'} the in-game sound again`
+    const whole = one && wholeOf(first.slot), shared = whole && st.names[whole.id] // clearing one line leaves the sound set for all of them
+    const title = retry ? `Could not restore ${what}` : !first.now && shared ? `${what} now plays ${shared}, your sound for all four lines` : !first.now ? `${what} ${one ? 'plays' : 'play'} the in-game sound again`
       : one ? `${what} now plays ${first.now}` : `${removed.length} uploads replaced`
     const id = alert.info(title, reason, {
       duration: 10000,
@@ -780,7 +787,8 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
             const needsKit = !name && previewKitMissing // not before the first read: the link would flash on every row
             const busy = reading[s.id]?.name
             const canAdjust = !!name && !isBuiltIn(name), open = canAdjust && trim.open === s.id
-            const note = canAdjust && !open && editNote(st.edits[s.id], st.seconds[s.id])
+            const whole = name ? undefined : wholeOf(s), shared = whole && st.names[whole.id]
+            const note = shared ? `Plays ${shared} for all four` : canAdjust && !open && editNote(st.edits[s.id], st.seconds[s.id])
             const held = Boolean(busy) || Boolean(unsetting[s.id]) // reading a file, or clearing: nothing to play yet
             return (
               <li key={s.id} data-snd-slot={s.id} className={`snd-slot${name ? ' is-set' : ''}${over === s.id ? ' is-over' : ''}`}
@@ -790,7 +798,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
                   {portrait ? <img src={portrait} alt="" /> : <Volume2 size={16} aria-hidden />}
                 </span>
                 <span className="snd-text">
-                  <span className="snd-name">{s.name}{q && <span className="snd-in"> · {groupOf(s)?.name}</span>}{note && <span className="snd-in snd-note">{note}</span>}</span>
+                  <span className="snd-name" title={s.line}>{s.name}{q && <span className="snd-in"> · {groupOf(s)?.name}</span>}{note && <span className="snd-in snd-note">{note}</span>}{s.line && <span className="snd-in snd-line">{s.line}</span>}</span>
                   {busy ? <span className="snd-hint"><span className="t-shimmer">Reading {busy}</span></span>
                     : needsKit ? <span className="snd-hint snd-kit-line">In-game sound<button type="button" className="snd-kit-link" onClick={openPreviewSetup} title={PREVIEW_KIT_HELP}>Preview setup</button></span>
                     : <span className="snd-audition">

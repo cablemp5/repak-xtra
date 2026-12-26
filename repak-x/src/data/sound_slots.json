@@ -34,6 +34,11 @@
    "heroId": "1026"
   },
   {
+   "id": "deadpool",
+   "name": "Deadpool",
+   "heroId": "1057"
+  },
+  {
    "id": "ult-team",
    "name": "Your and Enemy Ultimate"
   },
@@ -587,6 +592,126 @@
    }
   },
   {
+   "id": "deadpool-0554",
+   "group": "deadpool",
+   "name": "Gun ultimate, you and enemies",
+   "line": "“What are you aiming at?!”",
+   "seconds": 1.3,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    585691099
+   ]
+  },
+  {
+   "id": "deadpool-0555",
+   "group": "deadpool",
+   "name": "Gun ultimate, allies",
+   "line": "“Ooh! Let's play a game!”",
+   "seconds": 2.96,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    69478028
+   ]
+  },
+  {
+   "id": "deadpool-0556",
+   "group": "deadpool",
+   "name": "Sword ultimate, you and enemies",
+   "line": "“Let's #$%^%$ go!!!!!”",
+   "seconds": 3.27,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    356314026
+   ]
+  },
+  {
+   "id": "deadpool-0557",
+   "group": "deadpool",
+   "name": "Sword ultimate, allies",
+   "line": "“Hope I make the cut!”",
+   "seconds": 1.56,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    159879033
+   ]
+  },
+  {
+   "id": "deadpool-0618",
+   "group": "deadpool",
+   "name": "Gun ultimate as Strategist, you and enemies",
+   "line": "“Boom, no skillshot!”",
+   "seconds": 2.06,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    330469355
+   ]
+  },
+  {
+   "id": "deadpool-0619",
+   "group": "deadpool",
+   "name": "Gun ultimate as Strategist, allies",
+   "line": "“Down goes their accuracy percentage!”",
+   "seconds": 2.89,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    769588228
+   ]
+  },
+  {
+   "id": "deadpool-0620",
+   "group": "deadpool",
+   "name": "Sword ultimate as Strategist, you and enemies",
+   "line": "“Hey chat, someone clip this!”",
+   "seconds": 3.51,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    65862189
+   ]
+  },
+  {
+   "id": "deadpool-0621",
+   "group": "deadpool",
+   "name": "Sword ultimate as Strategist, allies",
+   "line": "“Buffed and beautiful, baby!”",
+   "seconds": 2.0,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_1057001.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_1057001.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_1057001.bnk"
+   ],
+   "sounds": [
+    737484166
+   ]
+  },
+  {
    "id": "ult-1046-team",
    "group": "ult-team",
    "name": "Adam Warlock",
@@ -758,7 +883,8 @@
     356314026,
     330469355,
     65862189
-   ]
+   ],
+   "line": "All four lines, unless you swap one under Heroes"
   },
   {
    "id": "ult-1062-team",
@@ -1558,7 +1684,8 @@
     159879033,
     769588228,
     737484166
-   ]
+   ],
+   "line": "All four lines, unless you swap one under Heroes"
   },
   {
    "id": "ult-1062-enemy",
