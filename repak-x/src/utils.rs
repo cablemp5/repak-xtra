@@ -484,8 +484,7 @@ pub fn find_marvel_rivals() -> Vec<(PathBuf, &'static str)> {
     }
     #[cfg(target_os = "windows")]
     {
-        let data = std::env::var_os("ProgramData").map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from);
-        crate::xtra_installs::epic(&data.join(r"Epic\EpicGamesLauncher\Data\Manifests"), &mut found);
+        crate::xtra_installs::epic(&crate::xtra_installs::epic_manifests(), &mut found);
         crate::xtra_installs::loading_bay(('C'..='Z').map(|d| PathBuf::from(format!(r"{d}:\"))), &mut found);
     }
     found
