@@ -829,7 +829,7 @@ mod tests {
     #[test]
     fn slot_table_is_whole() {
         let s = slots();
-        assert_eq!(s.len(), 174);
+        assert_eq!(s.len(), 176);
         assert!(s.iter().all(|s| !s.sounds.is_empty() && !s.banks.is_empty()));
     }
 }

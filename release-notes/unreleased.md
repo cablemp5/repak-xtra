@@ -41,3 +41,4 @@
 - Fixed the Galacta Converter's note about files left in the original mod disappearing when the conversion finished
 - Fixed Unknown error, error code 10 when launching the Epic Games version, which now starts through the Epic Games Launcher
 - Added Deadpool's 23 ultimate voice lines to the Sound Editor, so each one can have its own sound
+- Added the announcer's Hexa KO and Unstoppable lines to the Sound Editor
