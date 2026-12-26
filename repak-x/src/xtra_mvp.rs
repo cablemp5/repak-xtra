@@ -163,7 +163,11 @@ impl Curve {
                 if self.wide { raw[at..at + 8].copy_from_slice(&value.to_le_bytes()); } else { raw[at..at + 4].copy_from_slice(&(value as f32).to_le_bytes()); }
                 changed = true;
             }
-            if at != self.default && (moved || flat) { raw[at + width..at + width + 8].fill(0); }
+            if at != self.default && (moved || flat) {
+                let slopes = &mut raw[at + width..at + width + 8];
+                changed |= slopes.iter().any(|&byte| byte != 0);
+                slopes.fill(0);
+            }
         }
         changed
     }
@@ -431,6 +435,10 @@ mod tests {
         let (_, want) = make(quiet, [vec![7], still(curve(true, &[1.0, 2.0], 1.0), 2), vec![0; 3]].concat());
         assert_eq!(got, want);
         assert!(recolor(&header(&head, want.len()).unwrap(), &want).is_none(), "a neutral scene is left alone");
+        let (head, raw) = make(params([flat(false, 2), four(&|| flat(false, 1))]), color(&[1.0, 1.0]));
+        let parsed = header(&head, raw.len()).unwrap();
+        let flat = recolor(&parsed, &raw).expect("equal keys with slopes still change the scene between keys");
+        assert!(recolor(&parsed, &flat).is_none());
     }
 
     #[test]

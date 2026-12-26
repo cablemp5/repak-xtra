@@ -104,10 +104,11 @@ fn retag(s: &mut crate::AppState, saved: &Saved, here: &[PathBuf], save: impl Fn
 
 /// Setup > Backups > Restore, after its files: puts back the tags, and gives the page the rest to put back. None: the backup has only files.
 #[tauri::command]
-pub async fn snapshot_restore_app(id: String, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Option<Back>, String> {
+pub async fn snapshot_restore_app(id: String, game_path: PathBuf, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Option<Back>, String> {
     let _alone = crate::xtra_mutation::alone("a restore")?;
     let snap = crate::xtra_snapshot::snap_dir(&id)?;
     let mods = state.lock().unwrap().game_path.clone();
+    crate::xtra_snapshot::check_install(&mods, &game_path)?;
     let root = mods.clone();
     let (saved, here) = crate::xtra_snapshot::blocking(move || {
         let here = crate::xtra_snapshot::files(&root).into_iter().map(|f| root.join(f.0)).filter(|p| crate::xtra_bundle::is_main(p)).collect::<Vec<_>>();
@@ -115,8 +116,9 @@ pub async fn snapshot_restore_app(id: String, state: State<'_, Arc<Mutex<crate::
     }).await?;
     let Some((page, saved)) = saved else { return Ok(None) };
     let mut s = state.lock().unwrap();
+    crate::xtra_snapshot::check_install(&s.game_path, &mods)?;
     let (settings, changed) = refill(&crate::app_settings(&s), &saved.settings)?;
-    let tags = if s.game_path == mods { retag(&mut s, &saved, &here, crate::save_state)? } else { 0 };
+    let tags = retag(&mut s, &saved, &here, crate::save_state)?;
     Ok(Some(Back { page, settings, changed, tags }))
 }
 
@@ -176,6 +178,13 @@ mod tests {
         let (next, changed) = refill(&now, saved.as_object().unwrap()).unwrap();
         assert_ne!(default, "blue");
         assert_eq!((changed, next.hide_suffix), (vec!["accentColor".to_string()], true));
+    }
+
+    #[test]
+    fn a_restore_cannot_follow_a_switch_to_another_install() {
+        let a = Path::new("C:/Steam/~mods");
+        assert!(crate::xtra_snapshot::check_install(Path::new("c:/steam/~mods/"), a).is_ok());
+        assert!(crate::xtra_snapshot::check_install(Path::new("D:/Epic/~mods"), a).is_err());
     }
 
     #[test]

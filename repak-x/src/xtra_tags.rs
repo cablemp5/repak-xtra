@@ -39,22 +39,29 @@ pub(crate) fn change(s: &mut crate::AppState, changes: Vec<(std::path::PathBuf, 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct DeletedTag { tag: String, keys: Vec<String>, names: Vec<String> }
 
-/// Deletes a tag from the catalog and from every mod, those of other installs and not migrated names too.
-pub(crate) fn delete_everywhere(s: &mut crate::AppState, tag: &str, save: impl FnOnce(&crate::AppState) -> std::io::Result<()>) -> std::io::Result<DeletedTag> {
-    let having = |map: &std::collections::HashMap<String, Vec<String>>| map.iter().filter(|(_, t)| t.iter().any(|t| t == tag)).map(|(k, _)| k.clone()).collect();
-    let deleted = DeletedTag { tag: tag.to_string(), keys: having(&s.mod_tags_by_key), names: having(&s.mod_tags) };
+/// A single save covers the catalog and both tag maps, including mods outside the current install.
+pub(crate) fn delete_everywhere(s: &mut crate::AppState, tags: Vec<String>, save: impl FnOnce(&crate::AppState) -> std::io::Result<()>) -> std::io::Result<Vec<DeletedTag>> {
+    let mut deleted: std::collections::BTreeMap<_, _> = tags.into_iter().map(|tag| {
+        (tag.clone(), DeletedTag { tag, keys: Vec::new(), names: Vec::new() })
+    }).collect();
+    if deleted.is_empty() { return Ok(Vec::new()); }
     let before = (s.custom_tag_catalog.clone(), s.mod_tags_by_key.clone(), s.mod_tags.clone());
-    s.custom_tag_catalog.retain(|t| t != tag);
-    s.mod_tags_by_key.values_mut().for_each(|tags| tags.retain(|t| t != tag)); // an emptied list stays: it can hold its key's place (`set`)
-    s.mod_tags.retain(|_, tags| {
-        tags.retain(|t| t != tag);
-        !tags.is_empty()
-    });
+    s.custom_tag_catalog.retain(|t| !deleted.contains_key(t));
+    for (map, legacy) in [(&mut s.mod_tags_by_key, false), (&mut s.mod_tags, true)] {
+        map.retain(|key, list| {
+            list.retain(|tag| {
+                let Some(d) = deleted.get_mut(tag) else { return true };
+                if legacy { d.names.push(key.clone()); } else { d.keys.push(key.clone()); }
+                false
+            });
+            !legacy || !list.is_empty() // an empty keyed list can hold its place until migration
+        });
+    }
     if let Err(e) = save(s) {
         (s.custom_tag_catalog, s.mod_tags_by_key, s.mod_tags) = before;
         return Err(e);
     }
-    Ok(deleted)
+    Ok(deleted.into_values().collect())
 }
 
 /// Undo of `delete_everywhere`: the tags go back where they were, beside any added since.
@@ -285,19 +292,37 @@ mod tests {
     }
 
     #[test]
+    fn deleting_all_tags_saves_once_or_leaves_all_tags() {
+        let mut s = st();
+        let path = p("A/Skin.pak");
+        let all = tags(&["blue", "red"]);
+        change(&mut s, vec![(path.clone(), all.clone())], true, |_| Ok(())).unwrap();
+        let before = serde_json::to_value(&s).unwrap();
+        let fail = |s: &crate::AppState| if s.custom_tag_catalog.is_empty() { Err(std::io::Error::other("full")) } else { Ok(()) };
+        assert!(delete_everywhere(&mut s, all.clone(), fail).is_err());
+        assert_eq!(serde_json::to_value(&s).unwrap(), before);
+        let mut saves = 0;
+        let undo = delete_everywhere(&mut s, all, |_| { saves += 1; Ok(()) }).unwrap();
+        assert_eq!(saves, 1);
+        assert!(of(&s, &path).is_empty() && s.custom_tag_catalog.is_empty());
+        put_back(&mut s, undo);
+        assert_eq!(serde_json::to_value(&s).unwrap(), before);
+    }
+
+    #[test]
     fn a_deleted_tag_leaves_every_mod_and_comes_back_when_the_save_fails() {
         let mut s = st();
         let (a, b) = (p("A/Skin.pak"), p("B/Other.pak"));
         change(&mut s, vec![(a.clone(), tags(&["blue", "red"])), (b.clone(), tags(&["red"]))], true, |_| Ok(())).unwrap();
         s.mod_tags.insert("Waiting".into(), tags(&["red"]));
         let before = serde_json::to_value(&s).unwrap();
-        assert!(delete_everywhere(&mut s, "red", |_| Err(std::io::Error::other("full"))).is_err());
+        assert!(delete_everywhere(&mut s, tags(&["red"]), |_| Err(std::io::Error::other("full"))).is_err());
         assert_eq!(serde_json::to_value(&s).unwrap(), before);
-        let undo = delete_everywhere(&mut s, "red", |_| Ok(())).unwrap();
+        let undo = delete_everywhere(&mut s, tags(&["red"]), |_| Ok(())).unwrap();
         assert_ne!(serde_json::to_value(&s).unwrap(), before);
-        put_back(&mut s, vec![undo]);
+        put_back(&mut s, undo);
         assert_eq!(serde_json::to_value(&s).unwrap(), before, "Undo puts it back on every mod, listed or not");
-        delete_everywhere(&mut s, "red", |_| Ok(())).unwrap();
+        delete_everywhere(&mut s, tags(&["red"]), |_| Ok(())).unwrap();
         assert_eq!(s.custom_tag_catalog, tags(&["blue"]));
         assert_eq!(of(&s, &a), tags(&["blue"]));
         assert!(of(&s, &b).is_empty());

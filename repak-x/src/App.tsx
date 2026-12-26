@@ -3027,7 +3027,7 @@ function App() {
     const rows = changeRows(mods, mods.filter(m => m.custom_tags?.includes(tag)).map(m => ({ path: m.path, set: { custom_tags: m.custom_tags!.filter(t => t !== tag) } })))
     setAllTags(prev => prev.filter(t => t !== tag))
     try {
-      await invoke('delete_tag_from_all_mods', { tag })
+      await invoke('delete_tags_from_all_mods', { tags: [tag] })
       setFilterTag(current => current === tag ? '' : current)
     } catch (error) {
       rows.undo()

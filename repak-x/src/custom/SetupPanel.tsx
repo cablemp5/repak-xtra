@@ -408,7 +408,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
           <div className="t-acc-panel" data-open={advanced} ref={el => el?.toggleAttribute('inert', !advanced || Boolean(picking))}
             onTransitionEnd={e => { if (advanced && e.target === e.currentTarget) advancedBtn.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }) }}>
             <div className="t-acc-panel-inner su-group-inner">
-              <SnapshotCard key={`s${gamePath}`} alert={alert} />
+              <SnapshotCard key={`s${gamePath}`} alert={alert} gamePath={gamePath} />
               <SafetyCard key={`p${gamePath}`} alert={alert} />
               <section className="su-card is-row">
                 <SetupRow name="First-time setup" line={`Goes through the game folder, Signature bypass, ${LOADER_NAME}, previews, and your first mods again.`}

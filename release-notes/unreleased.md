@@ -42,3 +42,18 @@
 - Fixed Unknown error, error code 10 when launching the Epic Games version, which now starts through the Epic Games Launcher
 - Added Deadpool's 23 ultimate voice lines to the Sound Editor, so each one can have its own sound
 - Added the announcer's Hexa KO and Unstoppable lines to the Sound Editor
+- Fixed the app leaving the display mode or launcher setting changed when it could not start the launch command
+- Fixed the stretch warning disappearing during a scan in a narrow window
+- Fixed Restore putting tags on the wrong game install if you switched installs during a restore
+- Fixed backups accepting damaged loadout lists and Restore changing an older choice about keeping original mods
+- Fixed Delete all tags leaving some tags deleted after a failed save and added a retry when Undo fails
+- Fixed a failed sound upload cancelling Undo for the previous upload
+- Fixed sound previews restarting after you left the editor or pressed Space on a disabled trim handle
+- Added Recover edits for damaged sound settings. It saves a copy of the original list and keeps the trims and volumes it can read
+- Fixed a second launch from another install restoring the wrong launcher setting
+- Fixed some MVP scenes still changing colors between keyframes
+- Fixed setup missing a failure to start the WebView2 installer
+- Fixed the data transfer from Repak X moving files written just after it started
+- Fixed the transfer removing the install history that older repakxtra versions still use in the Repak X folder
+- Fixed broken links and links dated before 1970 stopping the transfer of other files
+- Fixed Play starting a different Epic Games install from the one selected in Settings

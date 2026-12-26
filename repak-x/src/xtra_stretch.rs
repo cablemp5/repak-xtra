@@ -23,6 +23,8 @@ fn source_key(mode: &DISPLAYCONFIG_MODE_INFO) -> Source {
 }
 const GUARD: &str = "--repakxtra-display-guard";
 static LAUNCH: AtomicU64 = AtomicU64::new(0);
+// Stopping the display guard does not relinquish a pending launch's game setting.
+static GAME_MODE: Mutex<Option<u64>> = Mutex::new(None);
 static DISPLAY: Mutex<()> = Mutex::new(());
 static BEFORE_STRETCH: Mutex<Option<Config>> = Mutex::new(None);
 /// The stretch waiting for Rivals to open.
@@ -872,10 +874,25 @@ pub fn cancel_stretch(id: Option<u64>) {
 }
 
 pub fn prepare(request: Option<Size>) -> Option<(u64, Size)> {
+    let mut owner = GAME_MODE.lock().unwrap_or_else(|e| e.into_inner());
     let running = crate::game_start_info().is_some();
     // A running game would write its own copy over this.
     if !running { set_game_mode(request.is_some()); }
-    next_launch(request, running)
+    let next = next_launch(request, running);
+    if next.is_some() || running || request.is_none() { *owner = next.map(|(id, _)| id); }
+    next
+}
+
+pub fn launch_failed(id: u64) {
+    let mut owner = GAME_MODE.lock().unwrap_or_else(|e| e.into_inner());
+    cancel_stretch(Some(id));
+    rollback_mode(&mut owner, id, || crate::game_start_info().is_some(), || set_game_mode(false));
+}
+
+fn rollback_mode(owner: &mut Option<u64>, id: u64, running: impl FnOnce() -> bool, restore: impl FnOnce()) {
+    if owner.take_if(|pending| *pending == id).is_some() && !running() {
+        restore();
+    }
 }
 
 /// None keeps the stretch there is: Rivals takes a while to show, and a second click on Launch must not end what it is about to open in.
@@ -1097,6 +1114,17 @@ mod tests {
         let kept = dir.path().join("GameUserSettings.ini.before-stretch");
         let saved = |a: u8, b: u8| format!("[/Script/Marvel.MarvelGameUserSettings]\r\nResolutionSizeX=1920\r\nResolutionSizeY=1200\r\nFullscreenMode={a}\r\nLastConfirmedFullscreenMode={b}\r\nPreferredFullscreenMode={a}\r\nbUseVSync=False\r\n");
         let read = || std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, saved(0, 0)).unwrap();
+        switch_mode(&file, true).unwrap();
+        let mut owner = Some(2);
+        let restore = || switch_mode(&file, false).unwrap();
+        rollback_mode(&mut owner, 1, || false, restore);
+        assert_eq!(owner, Some(2));
+        rollback_mode(&mut owner, 2, || true, restore);
+        assert_eq!(read(), saved(1, 1), "a superseded start or running game keeps its mode");
+        owner = Some(3);
+        rollback_mode(&mut owner, 3, || false, restore);
+        assert_eq!(read(), saved(0, 0), "a failed start gives back Fullscreen");
         for (a, b) in [(0, 0), (2, 0)] {
             std::fs::write(&file, saved(a, b)).unwrap();
             switch_mode(&file, false).unwrap();

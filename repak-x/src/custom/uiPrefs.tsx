@@ -196,24 +196,28 @@ type TagMod = { path: string; custom_tags?: string[] }
 /** Every tag removed from every mod and the tag list, with Undo (it puts each tag back on the mods that had it). */
 async function deleteAllTags(tags: string[], mods: TagMod[], onChanged: () => Promise<unknown>, alert: ReturnType<typeof useAlert>) {
   const had = mods.filter(m => m.custom_tags?.length).length
-  const failed: string[] = []
-  const deleted: unknown[] = [] // where each tag was, mods outside this list included
-  for (const tag of tags) await invoke('delete_tag_from_all_mods', { tag }).then(d => deleted.push(d), () => failed.push(tag))
-  await onChanged()
-  if (failed.length) {
-    alert.warning('Some tags stayed', failed.join(', '))
+  let deleted: unknown[]
+  try {
+    deleted = await invoke<unknown[]>('delete_tags_from_all_mods', { tags })
+  } catch (e) {
+    alert.error('No tags deleted', String(e))
     return
+  }
+  const undo = async (id: number) => {
+    alert.dismissAlert(id)
+    try {
+      await invoke('restore_deleted_tags', { deleted })
+    } catch (e) {
+      const retry = alert.error('Tags not restored', `${String(e)} · ${tags.join(', ')}`, { duration: 0, deduplicate: false, action: { label: 'Try again', onClick: () => undo(retry) } })
+      return
+    }
+    await onChanged()
   }
   const id = alert.info(`Deleted ${tags.length} tag${tags.length === 1 ? '' : 's'}`, `Taken off ${had} mod${had === 1 ? '' : 's'}.`, {
     duration: 12000,
-    action: {
-      label: 'Undo', onClick: async () => {
-        alert.dismissAlert(id)
-        await invoke('restore_deleted_tags', { deleted }).catch(e => alert.error('Tags not restored', String(e)))
-        await onChanged()
-      },
-    },
+    action: { label: 'Undo', onClick: () => undo(id) },
   })
+  await onChanged()
 }
 
 /** tags off hides every tag feature: tags on mods, the tag filter, the Tags button and Assign Tag */

@@ -2,13 +2,13 @@
 import { invoke } from '@tauri-apps/api/core'
 import { currentMonitor } from '@tauri-apps/api/window'
 import { collect } from './devStorage'
-import { type Loadout, captionBackgroundKey, captureKey, groupKey, parseDeleted, refreshLoadouts } from './loadoutStore'
+import { type Loadout, OTHER, captionBackgroundKey, captureKey, groupKey, parseDeleted, refreshLoadouts } from './loadoutStore'
 import { getMedia } from './loadoutMedia'
 import { NO_RULES, writeRules } from './smartGroups'
 import { savedItem } from './storageCarryOver'
 import { SCALE_KEY, defaultPref, scaleFor } from './uiPrefs'
 import { DEFAULT_FILTER } from './vfx/filter'
-import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF } from './vfx/prefs'
+import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, TURN_OFF, originalsChoice } from './vfx/prefs'
 
 type Entries = Record<string, string>
 type AppSettings = Record<string, unknown>
@@ -22,7 +22,14 @@ const SKIP = new Set(['bisect', 'deletedLoadouts', 'defaults.v2', 'discordClaim'
 const STAY = [KEEP_ENCRYPTED, SAFE_OFF, 'repakxtra.show.ban-risk', 'repakxtra.show.broken', 'repakxtra.show.conflicts']
 STAY.forEach(k => SKIP.add(k))
 /** The entries a backup holds. Pure. */
-export const forBackup = (all: Entries): Entries => Object.fromEntries(Object.entries(all).filter(([k]) => !SKIP.has(k) && !k.startsWith('repakxtra.hint.')))
+export function forBackup(all: Entries): Entries {
+  const kept = Object.fromEntries(Object.entries(all).filter(([k]) => !SKIP.has(k) && !k.startsWith('repakxtra.hint.')))
+  if (TURN_OFF in kept) {
+    kept[ORIGINALS] = originalsChoice(kept[ORIGINALS], kept[TURN_OFF])
+    delete kept[TURN_OFF]
+  }
+  return kept
+}
 
 /** What a setting outside uiPrefs.tsx reads as while nothing is saved, spelled as its switch saves it. */
 const DEFAULTS: Entries = {
@@ -33,9 +40,18 @@ const DEFAULTS: Entries = {
 
 const loadoutsIn = (json: string | undefined): Loadout[] => {
   let list: unknown
-  try { list = JSON.parse(json || '[]') } catch { /* refused below */ }
-  if (!Array.isArray(list) || !list.every(l => typeof l?.id === 'string' && l.id && typeof l.name === 'string' && Array.isArray(l.on) && Array.isArray(l.scope))) throw new Error('A list of loadouts is unreadable')
-  return list
+  try { list = JSON.parse(json ?? '[]') } catch { /* refused below */ }
+  const keys = (v: unknown) => Array.isArray(v) && v.every(k => typeof k === 'string' && k.trim())
+  const valid = (l: Loadout) => typeof l?.id === 'string' && l.id.trim() && typeof l.name === 'string' && keys(l.on) && keys(l.scope)
+    && [l.image, l.caption, l.captionIcon, l.captionColor].every(v => v === undefined || typeof v === 'string')
+    && [l.mediaRev, l.mediaBeat, l.captionBackgroundRev, l.captureRev, l.edited].every(v => v === undefined || Number.isFinite(v))
+    && [l.muted, l.captionBlur, l.captionDark].every(v => v === undefined || typeof v === 'boolean')
+    && (l.mediaType === undefined || l.mediaType === 'image' || l.mediaType === 'video')
+    && (l.cover === undefined || ['image', 'capture', 'preview', 'text'].includes(l.cover))
+    && (l.hotkey === undefined || (Number.isInteger(l.hotkey) && l.hotkey >= 1 && l.hotkey <= 9))
+    && (l.previewAlias === undefined || (keys(l.previewAlias) && l.previewAlias.length === 2))
+  if (!Array.isArray(list) || !list.every(valid)) throw new Error('A list of loadouts is unreadable')
+  return list.map(l => typeof l.label === 'string' ? l : { ...l, label: OTHER })
 }
 
 /** The entries to write so what is gone comes back. Throws, changing nothing, when either list of loadouts is unreadable. Pure. */
@@ -63,7 +79,7 @@ export function merge(now: Entries, backup: Entries, screenScale: string | null 
   const normal = (k: string) => k === SCALE_KEY ? screenScale : DEFAULTS[k] ?? defaultPref(k)
   const unchosen = (k: string, v: string) => v === normal(k) || (k === 'repakxtra.show.blender-previews' && v === 'auto') // uiPrefs.tsx upgradePreviewRenderer saves auto
   for (const [k, v] of Object.entries(saved)) {
-    const cur = now[k]
+    const cur = k === ORIGINALS ? originalsChoice(now[ORIGINALS], now[TURN_OFF]) : now[k]
     if (k === LOADOUTS || k === GROUPS || cur === v || (cur === undefined && v === normal(k))) continue
     if (k === NEXUS) { // one entry for each mod: only the mods it lacks
       const mine = JSON.parse(cur || '{}'), next = { ...JSON.parse(v), ...mine }
@@ -100,12 +116,16 @@ export async function withoutLostMedia(json: string, has: (key: string) => Promi
 // a key the old prefix still holds (storageCarryOver.ts) counts as saved
 const current = (keys: string[]): Entries => ({ ...collect(localStorage), ...Object.fromEntries(keys.flatMap(k => { const v = savedItem(k); return v === null ? [] : [[k, v]] })) })
 /** What a new backup is given. */
-export const pageForBackup = () => forBackup(current([LOADOUTS, GROUPS]))
+export function pageForBackup() {
+  const page = forBackup(current([LOADOUTS, GROUPS, ORIGINALS, TURN_OFF]))
+  loadoutsIn(page[LOADOUTS]) // never prune a good backup for one that cannot be restored
+  return page
+}
 
 async function restorePage(page: Entries) {
   if (page[LOADOUTS]) page = { ...page, [LOADOUTS]: await withoutLostMedia(page[LOADOUTS], key => getMedia(key).then(Boolean, () => true)) }
   const m = await currentMonitor().catch(() => null)
-  const out = merge(current(Object.keys(page)), page, m && String(scaleFor(m.size.height / m.scaleFactor))) // read and written with no wait between
+  const out = merge(current([...Object.keys(page), ORIGINALS, TURN_OFF]), page, m && String(scaleFor(m.size.height / m.scaleFactor))) // read and written with no wait between
   writeAll(localStorage, out.set)
   refreshLoadouts()
   window.dispatchEvent(new StorageEvent('storage', { key: 'repakxtra.restored' })) // uiPrefs.tsx applies its settings as if another window saved them
@@ -130,9 +150,9 @@ async function restoreSettings(settings: AppSettings, changed: string[]) {
 
 const count = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
 /** Puts back a backup's loadouts and settings after its files. `back`: what came back, in words. A part that fails changes nothing of its own. */
-export async function restoreApp(id: string): Promise<{ back: string[]; notes: string[]; failed: string[] }> {
+export async function restoreApp(id: string, gamePath: string): Promise<{ back: string[]; notes: string[]; failed: string[] }> {
   const out = { back: [] as string[], notes: [] as string[], failed: [] as string[] }
-  const r = await invoke<{ page: Entries; settings: AppSettings; changed: string[]; tags: number } | null>('snapshot_restore_app', { id })
+  const r = await invoke<{ page: Entries; settings: AppSettings; changed: string[]; tags: number } | null>('snapshot_restore_app', { id, gamePath })
     .catch(e => { out.failed.push(`Its loadouts and settings were not put back. ${e}`); return null })
   if (!r) return out
   let settings = 0
@@ -181,7 +201,9 @@ if (import.meta.env.DEV) {
     console.assert(r.waiting === 1 && !r.loadouts && !r.set[LOADOUTS] && !r.set[GROUPS], 'one in Recently deleted stays there')
     console.assert(merge(now(5), saved, null, 5).loadouts === 1, 'one past its 7 days there comes back')
   }
-  for (const [now, backup] of [[{ [LOADOUTS]: '[{' }, saved], [{ ...saved, [DELETED]: '{}' }, saved], [{}, { [LOADOUTS]: '[{"id":"a"}]' }]] as [Entries, Entries][]) {
+  for (const [now, backup] of [[{ [LOADOUTS]: '[{' }, saved], [{ ...saved, [DELETED]: '{}' }, saved], [{}, { [LOADOUTS]: '[{"id":"a"}]' }],
+    [{ [LOADOUTS]: '' }, saved], [{}, { [LOADOUTS]: J([{ ...L('a'), on: [null] }]) }], [{ [LOADOUTS]: J([{ ...L('a'), scope: [42] }]) }, saved],
+    ...[{ caption: 7 }, { previewAlias: 'oops' }, { captionIcon: {} }, { edited: 'today' }, { muted: 0 }].map(bad => [{}, { [LOADOUTS]: J([{ ...L('a'), ...bad }]) }])] as [Entries, Entries][]) {
     let threw = false
     try { merge(now, backup) } catch { threw = true }
     console.assert(threw, 'an unreadable list stops the restore')
@@ -192,6 +214,11 @@ if (import.meta.env.DEV) {
     console.assert(merge(first, chosen).settings === 2 && merge({ ...first, 'repakxtra.filters.closed': '[]' }, chosen).settings === 1, 'what a first start saves counts as a default')
   }
   console.assert(Object.keys(merge(saved, {}).set).length === 0, 'a backup with no entries changes nothing')
+  const restored = merge({}, { [LOADOUTS]: J([{ ...L('old'), label: 7 }]) }).set[LOADOUTS]
+  console.assert(restored !== undefined && JSON.parse(restored)[0]?.label === OTHER, 'legacy non-text labels read as Unsorted')
+  const legacy = { 'repakxtra.vfx.turnOff': '0' }, off = { [ORIGINALS]: 'off' }
+  console.assert(!merge(legacy, off).settings && !merge(off, legacy).settings, 'a newer choice about originals stays')
+  console.assert(merge({}, legacy).set[ORIGINALS] === 'keep' && forBackup({ ...legacy, ...off })[ORIGINALS] === 'off', 'old backups use the current preference')
   console.assert(Object.keys(merge({ [SAFE_OFF]: '1', 'repakxtra.show.ban-risk': '1' }, Object.fromEntries(STAY.map(k => [k, k === KEEP_ENCRYPTED ? '1' : '0']))).set).length === 0, 'safety settings and warnings stay as they are')
   { // room for less than the restore needs
     const m = new Map([['a', '1'], ['b', '2']])

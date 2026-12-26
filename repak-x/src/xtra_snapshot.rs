@@ -464,11 +464,16 @@ pub async fn snapshot_missing(state: State<'_, Arc<Mutex<crate::AppState>>>) -> 
     }).await
 }
 
+pub(crate) fn check_install(current: &Path, selected: &Path) -> Result<(), String> {
+    if crate::xtra_installs::same(current, selected) { Ok(()) } else { Err("The game install changed. Switch back to the original install and restore again.".into()) }
+}
+
 #[tauri::command]
-pub async fn snapshot_restore(id: String, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Restored, String> {
+pub async fn snapshot_restore(id: String, game_path: PathBuf, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Restored, String> {
     let _alone = crate::xtra_mutation::alone("a restore")?;
     crate::xtra_identity::upstream_guard()?;
     let (mods, win64) = dirs_of(&state)?;
+    check_install(&mods, &game_path)?;
     let snap = snap_dir(&id)?;
     blocking(move || restore_at(&snap, &mods, &win64).map_err(crate::xtra_lock::plain)).await // restore_at asks the lock
 }

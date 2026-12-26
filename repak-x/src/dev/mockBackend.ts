@@ -96,11 +96,12 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'discord_connect': case 'discord_disconnect': case 'discord_set_status': case 'discord_set_theme': case 'launch_game': return null
       case 'get_game_path': return new Promise(r => setTimeout(() => r(data.gamePath), 300)) // async like the real one: first-run setup must wait for it
       case 'get_all_tags': return data.tags
-      case 'delete_tag_from_all_mods': {
-        const keys = data.mods.filter((m: any) => m.custom_tags?.includes(args?.tag)).map((m: any) => m.path)
-        data.tags = data.tags.filter((t: string) => t !== args?.tag)
-        data.mods.forEach((m: any) => { m.custom_tags = (m.custom_tags ?? []).filter((t: string) => t !== args?.tag) })
-        return { tag: args?.tag, keys, names: [] }
+      case 'delete_tags_from_all_mods': {
+        const tags: string[] = args?.tags ?? []
+        const deleted = tags.map(tag => ({ tag, keys: data.mods.filter((m: any) => m.custom_tags?.includes(tag)).map((m: any) => m.path), names: [] }))
+        data.tags = data.tags.filter((t: string) => !tags.includes(t))
+        data.mods.forEach((m: any) => { m.custom_tags = (m.custom_tags ?? []).filter((t: string) => !tags.includes(t)) })
+        return deleted
       }
       case 'restore_deleted_tags':
         for (const d of args?.deleted ?? []) {

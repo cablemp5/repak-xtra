@@ -7,6 +7,8 @@ import { strict as assert } from 'node:assert'
 import { randomUUID } from 'node:crypto'
 
 if (process.platform !== 'win32') process.exit(0)
+const installer = read(new URL('../windows/installer.nsi', import.meta.url), 'utf8')
+assert.match(installer, /ClearErrors\s+ExecWait '"\$6" [^\r\n]+ \$1\s+IfErrors webview2_failed\s+\$\{If\} \$1 = 0/, 'WebView2 must start before its exit code counts')
 const wow = join(process.env.SystemRoot, 'SysWOW64', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 const id = randomUUID()
 // PowerShell expands short names in TEMP when it saves a game path.

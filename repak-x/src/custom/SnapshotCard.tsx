@@ -16,7 +16,7 @@ export const size = (b: number) => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >
 const when = (s: number) => new Date(s * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
 
-export function SnapshotCard({ alert }: { alert: Alert }) {
+export function SnapshotCard({ alert, gamePath }: { alert: Alert; gamePath: string }) {
   const [list, setList] = useState<Snapshot[] | null>(null)
   const [estimate, setEstimate] = useState<[number, number] | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -67,9 +67,9 @@ export function SnapshotCard({ alert }: { alert: Alert }) {
     })
   }
   const restore = (id: string) => run(`restore:${id}`, async () => {
-    const r = await invoke<{ mods: number; setup: number }>('snapshot_restore', { id })
+    const r = await invoke<{ mods: number; setup: number }>('snapshot_restore', { id, gamePath })
     if (r.mods + r.setup) window.dispatchEvent(new Event('bypass-changed')) // Setup's rows and status line read it again
-    const app = await restoreApp(id)
+    const app = await restoreApp(id, gamePath)
     const back = [r.mods && plural(r.mods, 'mod file'), r.setup && plural(r.setup, 'bypass file'), ...app.back].filter(Boolean)
     const what = back.length ? `Put back: ${back.join(', ')}.` : app.failed.length ? '' : 'Nothing was missing.'
     alert[app.failed.length ? 'warning' : 'success'](app.failed.length ? 'Backup partly restored' : 'Backup restored', [what, ...app.failed, ...app.notes].filter(Boolean).join(' '))

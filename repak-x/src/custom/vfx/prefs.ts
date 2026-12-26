@@ -25,10 +25,10 @@ export const KEEP_ENCRYPTED = 'repakxtra.vfx.keepEncrypted' // '1': encrypted mo
 export const readKeepEncrypted = () => localStorage.getItem(KEEP_ENCRYPTED) === '1'
 export const readNaming = (): Naming => (localStorage.getItem(KEEP_NAME) === '0' ? 'updated' : 'broken')
 export function readOriginals(): Originals {
-  const v = localStorage.getItem(ORIGINALS)
+  return originalsChoice(localStorage.getItem(ORIGINALS), localStorage.getItem(TURN_OFF))
+}
+export function originalsChoice(v?: string | null, old?: string | null): Originals {
   if (v === 'off' || v === 'trash' || v === 'keep') return v
-  // '1' turned originals off, '0' left them on; only a value never set takes the new default
-  const old = localStorage.getItem(TURN_OFF)
   return old === '1' ? 'off' : old === '0' ? 'keep' : 'trash' // untouched: the original goes to Recently deleted, out of the way and one click back
 }
 

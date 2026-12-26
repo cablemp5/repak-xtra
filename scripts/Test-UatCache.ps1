@@ -59,6 +59,30 @@ try {
     Assert ($kept.Count -eq 3 -and ($kept.FullName -contains $cache)) "Pruning must keep the newest three, this one included (kept $($kept.Count))."
     Assert (-not (Test-Path "$root\target\uassettool-$(& $hex 5).partial-42")) 'A day-old partial entry must go.'
     Assert (Test-Path "$root\target\uassettool-$(& $hex 6).partial-43") 'A fresh partial entry (a build still saving) must stay.'
+    # Exercise the standalone build with a fake publisher and no real tools.
+    New-Item -ItemType Directory -Path "$root\scripts", "$root\UAssetToolRivals\src\UAssetTool", "$root\temp_build" | Out-Null
+    New-Item -ItemType File -Path "$root\UAssetToolRivals\src\UAssetTool\UAssetToolNative.csproj" | Out-Null
+    Copy-Item "$PSScriptRoot\Build-Submodule.ps1" "$root\scripts"
+    [IO.File]::WriteAllText("$root\temp_build\UAssetTool.dll", 'stale')
+    function dotnet {
+        $global:LASTEXITCODE = $publishExit
+        if (!$publishExit) {
+            $out = $args[-1]
+            New-Item -ItemType Directory -Force -Path $out | Out-Null
+            [IO.File]::WriteAllText("$out\UAssetTool.dll", 'plain')
+        }
+    }
+    Push-Location
+    try {
+        $publishExit = 1
+        $failed = $false
+        try { & "$root\scripts\Build-Submodule.ps1" } catch { $failed = $true }
+        Assert ($failed -and (Get-Content "$root\target\uassettool\UAssetTool.dll") -eq 'dll built') 'A failed publish must leave the stamped pair intact.'
+        $publishExit = 0
+        & "$root\scripts\Build-Submodule.ps1"
+        Assert ((Get-Content "$root\target\uassettool\UAssetTool.dll") -eq 'plain') 'The standalone build did not copy its output.'
+        foreach ($dir in 'uassettool', 'uassettool-cli') { Assert (-not (Test-Path "$root\target\$dir\UAssetTool.source")) 'A plain DLL must invalidate the patched pair.' }
+    } finally { Pop-Location }
     Write-Output 'UAssetTool cache: empty, save, restore, held command line, held library, publish flags, missing tool, other source, and pruning passed.'
 } finally {
     $absolute = [IO.Path]::GetFullPath($root)

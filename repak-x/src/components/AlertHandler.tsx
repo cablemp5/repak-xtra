@@ -85,6 +85,7 @@ type PromiseToastState = {
 type PromiseToastConfig = PromiseToastState | ((value: any) => PromiseToastState);
 
 type AlertOptions = Partial<Toast> & {
+    deduplicate?: boolean;
     loading?: PromiseToastState;
     success?: PromiseToastConfig;
     error?: PromiseToastConfig;
@@ -152,7 +153,7 @@ export function AlertProvider({ children, placement = DEFAULT_CONFIG.placement }
         const same = toastsNow.current.find(t => (t.color === 'danger' || t.color === 'warning') && t.color === alertConfig.color
             && t.title === alertConfig.title && (t.fullText ?? t.description) === alertConfig.description && !t.isLoading
             && (t.ownerModal ?? null) === (owner ?? null));
-        if (same) return same.id;
+        if (same && alertConfig.deduplicate !== false) return same.id;
         const toast: Toast = {
             id,
             color: 'default',
