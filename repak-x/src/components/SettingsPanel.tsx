@@ -289,7 +289,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, gamePat
                       <button
                         className={`segment-btn ${launcherType === 'epic' ? 'active' : ''}`} aria-pressed={launcherType === 'epic'}
                         onClick={() => live('launcherType', setLauncherType)('epic')}
-                        title="Launch via Epic Games executable"
+                        title="Launch through the Epic Games Launcher"
                       >
                         <SiEpicgames size={16} /> Epic Games
                       </button>
