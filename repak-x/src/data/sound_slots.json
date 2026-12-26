@@ -445,6 +445,34 @@
    ]
   },
   {
+   "id": "vo-hexa",
+   "group": "announcer",
+   "name": "Hexa KO",
+   "seconds": 2.84,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_system.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_system.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_system.bnk"
+   ],
+   "sounds": [
+    381056690
+   ]
+  },
+  {
+   "id": "vo-unstoppable",
+   "group": "announcer",
+   "name": "Unstoppable",
+   "seconds": 1.52,
+   "banks": [
+    "wwiseaudio/english(us)/bnk_vo_system.bnk",
+    "wwiseaudio/japanese(jp)/bnk_vo_system.bnk",
+    "wwiseaudio/chinese(cn)/bnk_vo_system.bnk"
+   ],
+   "sounds": [
+    1057147724
+   ]
+  },
+  {
    "id": "vo-ace",
    "group": "announcer",
    "name": "Team wipe",
