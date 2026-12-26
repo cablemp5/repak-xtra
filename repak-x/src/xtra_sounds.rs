@@ -814,9 +814,22 @@ mod tests {
     }
 
     #[test]
+    fn one_deadpool_line_beats_the_slot_for_all_four() {
+        let all = slots();
+        let place = |id: &str| all.iter().position(|s| s.id == id).unwrap();
+        for (whole, lines) in [("ult-1057-team", ["0554", "0556", "0618", "0620"]), ("ult-1057-enemy", ["0555", "0557", "0619", "0621"])] {
+            let whole = place(whole);
+            let lines = lines.map(|l| place(&format!("deadpool-{l}")));
+            assert!(lines.iter().all(|l| *l < whole), "put_sounds keeps the first sound for a line");
+            let of = |i: usize| all[i].sounds.iter().copied().collect::<BTreeSet<_>>();
+            assert_eq!(lines.iter().flat_map(|l| of(*l)).collect::<BTreeSet<_>>(), of(whole), "every line of the set has its own slot");
+        }
+    }
+
+    #[test]
     fn slot_table_is_whole() {
         let s = slots();
-        assert_eq!(s.len(), 151);
+        assert_eq!(s.len(), 174);
         assert!(s.iter().all(|s| !s.sounds.is_empty() && !s.banks.is_empty()));
     }
 }

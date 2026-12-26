@@ -60,11 +60,11 @@ if (import.meta.env.DEV) {
       throw new Error(cmd)
     }
     const newest: Record<string, number> = { empty: 1 }
-    const { removed, failed } = await revertSounds(['a', 'b', 'c', 'empty'].map(id => ({ id, name: id, group: 'test', seconds: 1 })), newest, 2)
+    const { removed, failed } = await revertSounds(['a', 'b', 'c', 'empty'].map(id => ({ id, name: id, group: 'test', seconds: 1, sounds: [] })), newest, 2)
     console.assert(newest.empty === 1 && newest.a === 2 && !newest.b && !newest.c, 'Clear all keeps an earlier Undo for an already reverted slot and records only successful removals')
     console.assert(cleared.join() === 'a,c' && failed.length === 2, 'a failed backup or an empty slot never triggers a delete')
     console.assert(removed.length === 1 && removed[0]?.name === 'Chime.wav' && new Uint8Array(await removed[0].wav.arrayBuffer()).join() === '4,8,12' && removed[0].edit?.db === 3, 'Undo keeps the exact name, whole upload, and trim only for successfully reverted sounds')
-    const batch = ['saved', 'failed', 'replaced', 'changed'].map(id => ({ slot: { id, name: id, group: 'test', seconds: 1 }, name: id, wav: new Blob() }))
+    const batch = ['saved', 'failed', 'replaced', 'changed'].map(id => ({ slot: { id, name: id, group: 'test', seconds: 1, sounds: [] }, name: id, wav: new Blob() }))
     const eligible = new Set(['saved', 'failed', 'changed'])
     const attempts: string[] = []
     const { retry, kept } = await restoreSounds(batch, slot => eligible.has(slot.id), async ({ name }) => {
