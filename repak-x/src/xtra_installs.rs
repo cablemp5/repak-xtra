@@ -55,8 +55,8 @@ pub fn epic(manifests: &Path, found: &mut Vec<(PathBuf, &'static str)>) {
 
 /// The link that has Epic start the game: started any other way, the game gets no Epic sign-in and its login fails with error code 10.
 #[cfg(windows)]
-pub fn epic_link(manifests: &Path) -> Option<String> {
-    epic_items(manifests).filter(|(paks, _)| paks.is_dir()).find_map(|(_, json)| {
+pub fn epic_link(manifests: &Path, selected: &Path) -> Option<String> {
+    epic_items(manifests).filter(|(paks, _)| paks.is_dir() && same(paks, selected)).find_map(|(_, json)| {
         let text = |key: &str| json[key].as_str().filter(|v| !v.is_empty());
         text("LaunchExecutable")?; // an add-on shares the game's folder and has nothing to start
         let id = |key: &str| text(key).filter(|v| v.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)));
@@ -225,10 +225,12 @@ mod tests {
         item("a-other.item", &dir.path().join("Fortnite"), "Fortnite.exe", "Fortnite");
         item("b-addon.item", &game, "", "AddOn");
         item("c-odd.item", &game, "MarvelRivals_Launcher.exe", "x&calc");
-        assert_eq!(epic_link(&manifests), None);
+        let paks = game.join(PAKS);
+        assert_eq!(epic_link(&manifests, &paks), None);
         item("d-game.item", &game, "MarvelRivals_Launcher.exe", "Rivals_1.0");
-        assert_eq!(epic_link(&manifests).as_deref(), Some("com.epicgames.launcher://apps/fn%3A4fe7%3ARivals_1.0?action=launch&silent=true"));
-        assert_eq!(epic_link(&dir.path().join("no launcher here")), None);
+        assert_eq!(epic_link(&manifests, &install(&dir.path().join("Steam"))), None);
+        assert_eq!(epic_link(&manifests, &paks).as_deref(), Some("com.epicgames.launcher://apps/fn%3A4fe7%3ARivals_1.0?action=launch&silent=true"));
+        assert_eq!(epic_link(&dir.path().join("no launcher here"), &paks), None);
     }
 
     #[test]

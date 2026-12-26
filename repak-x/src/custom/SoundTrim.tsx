@@ -181,10 +181,10 @@ export default function SoundTrim({ slot, label, whole, inGame, saved, head, hel
     }
   }
   const edgeKey = (e: React.KeyboardEvent<HTMLElement>, edge: Edge) => {
-    if (e.key === ' ') { e.preventDefault(); e.stopPropagation(); if (!e.repeat) onPlay(); return }
+    if (e.key === ' ') { e.preventDefault(); e.stopPropagation(); if (!held && !failed && !e.repeat) onPlay(); return }
     const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key]
     const to = step ? now.current[edge] + step * (e.shiftKey ? 0.1 : 0.01) : { Home: 0, End: whole }[e.key]
-    if (to === undefined || held) return
+    if (to === undefined || held || failed) return
     e.preventDefault()
     e.stopPropagation()
     change(moveEdge(now.current, edge, to, whole))

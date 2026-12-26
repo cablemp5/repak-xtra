@@ -329,6 +329,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
   const [trim, setTrim] = useState<{ open?: string; closing?: string }>({}) // the slot whose trim and volume are open, and the one folding shut
   const [saves, setSaves] = useState<Record<string, number>>({}) // slot -> how often its sound was replaced, so an open waveform is read again
   const newest = useRef<Record<string, number>>({}) // per slot, the latest drop or pick that reached it: an earlier one never lands over it
+  const committed = useRef<Record<string, number>>({}) // only a successful replacement or clear invalidates Undo
   const lastClearAll = useRef(0) // cancels older imports without invalidating Undo on slots that were already empty
   const dropSeq = useRef(0) // numbers each drop or pick when it happens (a folder's files share their drop's number)
   const [batches, setBatches] = useState(0) // folders or file sets being read: Install waits for all of them
@@ -341,7 +342,19 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
   const asked = useRef(0) // only the newest state read lands: a slower, older one never overwrites it
   const lastRead = useRef<Promise<void>>(Promise.resolve())
   // repakxtra: a failed read says so once (slots would look empty, as if nothing was saved)
-  const refresh = () => { const n = ++asked.current; return lastRead.current = invoke<State>('sounds_state').then(v => { if (n === asked.current) setSt(v) }).catch(e => { if (n === asked.current) alert.warning('Could not read your sounds', `The slots may look empty. ${String(e)}`, { action: { label: 'Try again', onClick: () => { void refresh() } } }) }) }
+  const readSounds = (recover: boolean) => {
+    const n = ++asked.current
+    return lastRead.current = invoke<State>('sounds_state', { recover }).then(v => { if (n === asked.current) setSt(v) }).catch(e => {
+      if (n !== asked.current) return
+      const damaged = String(e) === 'The saved trims and volumes in edits.json are damaged.'
+      if (damaged) {
+        const id = alert.warning('Some sound edits are damaged', 'Recovery saves a copy of edits.json in the sounds folder and keeps readable edits. Other sounds play in full at their original volume.', {
+          duration: 0, action: { label: 'Recover edits', onClick: () => { alert.dismissAlert(id); void readSounds(true) } },
+        })
+      } else alert.warning('Could not read your sounds', `The slots may look empty. ${String(e)}`, { action: { label: 'Try again', onClick: () => { void readSounds(false) } } })
+    })
+  }
+  const refresh = () => readSounds(false)
   /** Settles when the newest state read has (a read started meanwhile is waited for too): only then is the state on screen read back. */
   const readBack = async () => { let p; do { p = lastRead.current; await p } while (p !== lastRead.current) }
   useEffect(() => { if (shown) void refresh() }, [shown])
@@ -359,7 +372,9 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
   }
   useEffect(() => () => void heard.current.ctx?.close(), [])
   useEffect(() => { if (playingNow.current?.key.startsWith('preset:')) stop() }, [menuFor?.slot.id]) // a menu closed, or opened on another slot, takes its preview with it
+  const replay = useRef<string | null>(null)
   const stop = () => {
+    replay.current = null
     playToken.current++
     hush() // one sound at a time: a slot's play and a menu preview never overlap
     if (audio.current) { audio.current.el.pause(); URL.revokeObjectURL(audio.current.url) }
@@ -367,7 +382,10 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
     playingNow.current = null
     setPlaying(null)
   }
-  useEffect(() => { if (!shown) { stop(); setMenuFor(null) } }, [shown]) // a menu left open never comes back with the tab
+  useEffect(() => {
+    if (!shown) setMenuFor(null)
+    return () => { if (shown) stop() }
+  }, [shown]) // leaving the tab also cancels a pending replay
 
   /** A menu preview in the slots' playing state: a click on the one playing stops it, a replaced one never starts. */
   const hear = async (p: Preset) => {
@@ -414,10 +432,11 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
   const put = async (slot: Slot, name: string, load: () => Promise<{ wav: Uint8Array; cut: boolean }>, seq: number, { restoring = false, edit, replaced }: { restoring?: boolean; edit?: Edit; replaced?: Reverted[] } = {}): Promise<boolean> => {
     name = [...name].slice(0, 200).join('') // all sounds_set keeps, Undo compares the two
     const lost: Reverted[] = replaced ?? [] // an upload this one takes the place of, for Undo
-    const cancelled = () => (!restoring && seq < lastClearAll.current) || seq < (newest.current[slot.id] ?? 0)
+    const cancelled = () => restoring ? committed.current[slot.id] !== seq : seq < lastClearAll.current || seq < (newest.current[slot.id] ?? 0)
     if (clearingRef.current || cancelled()) return false
+    if (replay.current === slot.id) replay.current = null
     if (playingNow.current?.key.startsWith(`${slot.id}:`)) stop()
-    newest.current[slot.id] = seq
+    if (!restoring) newest.current[slot.id] = seq
     setReading(r => ({ ...r, [slot.id]: { name, n: (r[slot.id]?.n ?? 0) + 1 } }))
     try {
       const { wav, cut } = await load()
@@ -428,6 +447,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
         const was = names[slot.id]
         const old = !restoring && was && !isBuiltIn(was) ? { slot, name: was, edit: edits[slot.id], now: name, wav: new Blob([await invoke<ArrayBuffer>('sounds_source', { slot: slot.id })]) } : null
         await invoke('sounds_set', wav, { headers: { slot: slot.id, name: encodeURIComponent(name), edit: edit ? encodeURIComponent(JSON.stringify(edit)) : '' } })
+        committed.current[slot.id] = seq
         if (old) lost.push(old)
         return true
       })
@@ -523,7 +543,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
     try {
       const { names } = await inOrder(() => invoke<State>('sounds_state'))
       const { retry, kept } = await restoreSounds(removed,
-        slot => names[slot.id] === removed.find(r => r.slot.id === slot.id)?.now && newest.current[slot.id] === cut,
+        slot => names[slot.id] === removed.find(r => r.slot.id === slot.id)?.now && committed.current[slot.id] === cut,
         ({ slot, name, wav, edit }) => put(slot, name, async () => ({ wav: new Uint8Array(await wav.arrayBuffer()), cut: false }), cut, { restoring: true, edit }))
       if (kept) alert.info(kept === 1 ? 'Kept a newer sound choice' : `Kept ${kept} newer sound choices`)
       if (retry.length) offerUndo(retry, cut, true)
@@ -553,7 +573,11 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
   }
   const revert = async (slots: Slot[], cut: number) => {
     try {
-      const { removed, failed } = await inOrder(() => revertSounds(slots, newest.current, cut))
+      const { removed, failed } = await inOrder(async () => {
+        const result = await revertSounds(slots, newest.current, cut)
+        for (const { slot } of result.removed) committed.current[slot.id] = cut
+        return result
+      })
       if (failed.length) { cue('warning'); alert.warning(failed.length === 1 ? 'One sound was not cleared' : `${failed.length} sounds were not cleared`, failed.join(', ')) }
       offerUndo(removed, cut)
     } catch (e) { alert.warning('Could not bring back the original sounds', String(e)) }
@@ -562,7 +586,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
     if (clearingRef.current) return
     const cut = ++dropSeq.current
     newest.current[slot.id] = cut // a folder import still running never fills it again
-    if (playing?.key.startsWith(`${slot.id}:`)) stop()
+    if (replay.current === slot.id || playingNow.current?.key.startsWith(`${slot.id}:`)) stop()
     setUnsetting(u => ({ ...u, [slot.id]: (u[slot.id] ?? 0) + 1 }))
     // the slot clears at once; a read already asked for is dropped so it cannot bring the name back, and the read after a failure does
     ++asked.current
@@ -581,16 +605,20 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
   const saveEdit = async (slot: Slot, edit: Edit | null) => {
     if (reading[slot.id] || unsetting[slot.id] || clearingRef.current) return // the sound this was made for is being replaced
     revision.current++ // a mod being made without it is not installed
-    const mine = ++edited.current, again = playingNow.current?.key === `${slot.id}:yours`
+    const mine = ++edited.current
     ++asked.current // a read already asked for would bring the old trim back
     setSt(v => { if (!v) return v; const { [slot.id]: _, ...rest } = v.edits; return { ...v, edits: edit ? { ...rest, [slot.id]: edit } : rest } })
-    if (again) stop()
+    if (playingNow.current?.key === `${slot.id}:yours`) {
+      stop()
+      replay.current = slot.id
+    } else if (replay.current !== slot.id) replay.current = null
     try {
       await (lastEdit.current = inOrder(() => invoke('sounds_edit', { slot: slot.id, edit })))
       if (mine !== edited.current) return
       await refresh()
-      if (again && !playingNow.current) void play(slot, 'yours') // a change made while it plays is heard from its new start
+      if (replay.current === slot.id && mine === edited.current) void play(slot, 'yours')
     } catch (e) {
+      if (mine === edited.current) replay.current = null
       cue('warning'); alert.warning(slot.name, `Could not save the trim and volume. ${String(e)}`)
       await refresh()
       setSaves(v => ({ ...v, [slot.id]: (v[slot.id] ?? 0) + 1 }))

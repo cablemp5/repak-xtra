@@ -430,7 +430,9 @@ Section WebView2
       install_webview2:
         DetailPrint "$(installingWebview2)"
         ; $6 holds the path to the webview2 installer
-        ExecWait "$6 ${WEBVIEW2INSTALLERARGS} /install" $1
+        ClearErrors
+        ExecWait '"$6" ${WEBVIEW2INSTALLERARGS} /install' $1
+        IfErrors webview2_failed
         ${If} $1 = 0
           DetailPrint "$(webview2InstallSuccess)"
           Goto webview2_done

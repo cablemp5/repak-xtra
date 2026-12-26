@@ -8,7 +8,8 @@ function declarations(file, names) {
   const ast = ts.createSourceFile(file, readFileSync(new URL('../src/' + file, import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true)
   const code = []
   function visit(node) {
-    if (ts.isVariableStatement(node) && node.declarationList.declarations.some(d => names.includes(d.name.getText(ast)))) {
+    if ((ts.isVariableStatement(node) && node.declarationList.declarations.some(d => names.includes(d.name.getText(ast)))) ||
+        (ts.isFunctionDeclaration(node) && names.includes(node.name?.text))) {
       code.push(node.getText(ast))
     } else ts.forEachChild(node, visit)
   }
@@ -18,6 +19,126 @@ function declarations(file, names) {
 }
 
 export default async function checkLibrary(server) {
+  {
+    const code = declarations('components/AlertHandler.tsx', ['showAlert'])
+    const ctx = {
+      useCallback: f => f, quietToast: () => false, topModal: () => null, logProblem: () => null,
+      toastsNow: { current: [] }, clocksRef: { current: new Map() }, setToasts() {}, alertSound() {},
+    }
+    vm.runInNewContext(code + '\nglobalThis.show = showAlert', ctx)
+    const toast = { color: 'danger', title: 'Tags not restored', description: 'held', duration: 0 }
+    assert.equal(ctx.show({ ...toast, id: 1 }), ctx.show({ ...toast, id: 2 }), 'ordinary warnings still merge')
+    const retried = []
+    for (const id of [3, 4]) ctx.show({ ...toast, id, deduplicate: false, action: { onClick: () => retried.push(id) } })
+    for (const t of ctx.toastsNow.current) t.action?.onClick()
+    assert.deepEqual(retried, [3, 4], 'equal messages can hold separate retries')
+  }
+  {
+    const code = declarations('custom/uiPrefs.tsx', ['deleteAllTags'])
+    const tags = ['one', 'two'], deleted = [{ tag: 'one', keys: ['hidden'] }, { tag: 'two', keys: ['visible'] }]
+    const calls = [], dismissed = []
+    let action, reads = 0
+    const show = (_, text, options) => {
+      action = options.action
+      if (action.label === 'Try again') {
+        assert.equal(options.duration, 0)
+        assert.equal(options.deduplicate, false)
+        assert.ok(text.startsWith('Error: held'), 'the failure comes before a long tag list')
+        assert.ok(text.includes(tags.join(', ')), 'retry identifies which tags it restores')
+      }
+      return action.label
+    }
+    const ctx = {
+      async invoke(cmd, args) {
+        calls.push(cmd)
+        if (cmd === 'delete_tags_from_all_mods') { assert.equal(args.tags, tags); return deleted }
+        assert.equal(cmd, 'restore_deleted_tags')
+        assert.equal(args.deleted, deleted)
+        if (calls.length === 2) throw Error('held')
+      },
+    }
+    vm.runInNewContext(code + '\nglobalThis.remove = deleteAllTags', ctx)
+    await ctx.remove(tags, [], async () => { reads++ }, { info: show, error: show, dismissAlert: id => dismissed.push(id) })
+    assert.equal(calls.length, 1)
+    await action.onClick()
+    assert.equal(action.label, 'Try again')
+    await action.onClick()
+    assert.deepEqual(dismissed, ['Undo', 'Try again'])
+    assert.equal(reads, 2)
+  }
+  {
+    const code = declarations('custom/SoundTrim.tsx', ['edgeKey'])
+    let plays = 0
+    const ctx = { held: true, failed: false, onPlay: () => plays++ }
+    vm.runInNewContext(code + '\nglobalThis.key = edgeKey', ctx)
+    const space = { key: ' ', preventDefault() {}, stopPropagation() {} }
+    ctx.key(space, 'start')
+    assert.equal(plays, 0)
+    ctx.held = false
+    ctx.key(space, 'start')
+    assert.equal(plays, 1)
+  }
+  {
+    const code = declarations('custom/SoundsScreen.tsx', ['put', 'restore'])
+    const { restoreSounds } = await server.ssrLoadModule('/src/custom/SoundsScreen.tsx')
+    for (const broken of [true, false]) {
+      let name = 'a.wav', undo
+      const slot = { id: 'a' }, noop = () => {}
+      const ctx = {
+        Blob, restoreSounds, newest: { current: {} }, committed: { current: {} }, lastClearAll: { current: 0 },
+        clearingRef: {}, playingNow: {}, replay: { current: 'a' }, inOrder: f => f(), setReading: noop, setSaves: noop, refresh: noop, setBatches: noop,
+        isBuiltIn: () => false, cue: noop, alert: { warning: noop, info: noop }, fileName: s => s,
+        offerUndo(items) { if (!undo) undo = items },
+        async invoke(cmd, data, options) {
+          if (cmd === 'sounds_state') return { names: { a: name }, edits: {} }
+          if (cmd === 'sounds_source') return new ArrayBuffer(1)
+          if (cmd === 'sounds_set') name = options.headers.name
+        },
+      }
+      vm.runInNewContext(code + '\nglobalThis.putSound = put; globalThis.undo = restore', ctx)
+      const load = async () => ({ wav: new Uint8Array(1) })
+      assert.ok(await ctx.putSound(slot, 'b.wav', load, 1))
+      assert.equal(ctx.replay.current, null, 'replacing the sound cancels a pending replay')
+      assert.equal(await ctx.putSound(slot, 'b.wav', broken ? async () => { throw Error('broken') } : load, 2), !broken)
+      await ctx.undo(undo, 1)
+      assert.equal(name, broken ? 'a.wav' : 'b.wav', 'only a successful replacement cancels Undo')
+    }
+  }
+  {
+    const code = declarations('custom/SoundsScreen.tsx', ['readSounds'])
+    let action, dismissed, result
+    const ctx = {
+      asked: { current: 0 }, lastRead: {}, setSt(v) { result = v },
+      alert: { warning(_, __, options) { action = options.action; return 42 }, dismissAlert(id) { dismissed = id } },
+      async invoke(_, { recover }) {
+        if (!recover) throw 'The saved trims and volumes in edits.json are damaged.'
+        return 'recovered'
+      },
+    }
+    vm.runInNewContext(code + '\nglobalThis.read = readSounds', ctx)
+    await ctx.read(false)
+    assert.equal(action.label, 'Recover edits')
+    assert.equal(result, undefined)
+    action.onClick()
+    await ctx.lastRead.current
+    assert.equal(dismissed, 42)
+    assert.equal(result, 'recovered')
+  }
+  {
+    const code = declarations('custom/SoundsScreen.tsx', ['saveEdit'])
+    for (const hide of [true, false]) {
+      let plays = 0
+      const ctx = {
+        reading: {}, unsetting: {}, clearingRef: {}, revision: { current: 0 }, edited: { current: 0 }, asked: { current: 0 },
+        lastEdit: {}, playingNow: { current: { key: 'a:yours' } }, playToken: { current: 0 }, replay: { current: null },
+        setSt() {}, stop() { ctx.playToken.current++; ctx.playingNow.current = null; ctx.replay.current = null },
+        invoke: async () => {}, inOrder: f => f(), play: () => plays++, refresh: async () => { if (hide) ctx.stop() },
+      }
+      vm.runInNewContext(code + '\nglobalThis.save = saveEdit', ctx)
+      await Promise.all([ctx.save({ id: 'a' }, null), ctx.save({ id: 'a' }, null)])
+      assert.equal(plays, hide ? 0 : 1, 'leaving the editor during refresh cancels a replay')
+    }
+  }
   {
     const code = declarations('App.tsx', ['tagRead', 'pendingTags', 'beginTag', 'loadTags'])
     let filter = 'pending', tags = []

@@ -2819,7 +2819,10 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 .header[data-compact] .scan-status svg { margin: 0 !important; }
 /* its words stay, since an icon alone would not say what is being set up. Try again gives up its own, then these do for a mod scan */
 .header[data-compact] .stretch-status { padding: 0 12px 0 4px; gap: 6px; font-size: var(--fs-small); }
-@media (max-width: 1260px) { .header[data-compact] .stretch-status.is-warn { padding: 0; } .header[data-compact] .stretch-status.is-warn > svg { display: none; } }
+@media (max-width: 1260px) {
+  .header[data-compact] .stretch-status.is-warn { padding: 0; }
+  .header[data-compact] .stretch-status.is-warn:not(.scan-gen ~ .stretch-status) > svg { display: none; }
+}
 @media (max-width: 1360px) { .header[data-compact] .stretch-full { display: none; } .header[data-compact] .stretch-retry { width: 32px; padding: 0 !important; justify-content: center; gap: 0 !important; font-size: 0 !important; } }
 .header[data-compact] .scan-gen ~ .stretch-status { width: 32px; padding: 0; justify-content: center; gap: 0; font-size: 0; }
 @media (max-width: 860px) {

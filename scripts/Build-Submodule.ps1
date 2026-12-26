@@ -29,37 +29,25 @@ if (-not (Get-Command "dotnet" -ErrorAction SilentlyContinue)) {
 $vsInstaller = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer"
 if (Test-Path (Join-Path $vsInstaller "vswhere.exe")) { $env:PATH = "$vsInstaller;$env:PATH" }
 
-# Build and Publish
-# We use 'dotnet publish' to create a single-file, self-contained executable
+# A failed publish must never pick up a DLL left by a previous run.
+$output = Join-Path $targetDir ([Guid]::NewGuid().ToString('N'))
 Write-Host "`nRunning dotnet publish..." -ForegroundColor Cyan
 try {
     dotnet publish $projectPath `
         -c Release `
         -r win-x64 `
-        -o "$rootPath\temp_build"
-}
-catch {
-    Write-Error "Build failed. Check the output above."
-    exit 1
-}
+        -o $output
+    if ($LASTEXITCODE -ne 0) { throw "UAssetTool publish failed (exit $LASTEXITCODE)." }
+    $builtDll = Join-Path $output "UAssetTool.dll"
+    if (-not (Test-Path -LiteralPath $builtDll -PathType Leaf)) { throw "Missing output library at $builtDll" }
 
-# Move and Rename
-$builtDll = Join-Path "$rootPath\temp_build" "UAssetTool.dll"
-
-if (Test-Path $builtDll) {
-    if (-not (Test-Path $targetDir)) {
-        New-Item -ItemType Directory -Path $targetDir | Out-Null
+    # The standalone DLL and a patched command line are no longer a matched pair.
+    foreach ($dir in 'uassettool', 'uassettool-cli') {
+        $stamp = Join-Path $rootPath "target\$dir\UAssetTool.source"
+        if (Test-Path -LiteralPath $stamp) { Remove-Item -LiteralPath $stamp -Force }
     }
-    
-    Write-Host "Copying binary to target/uassettool..." -ForegroundColor Cyan
-    Copy-Item -Path $builtDll -Destination $targetSidecarPath -Force
-    
-    # Cleanup
-    Remove-Item "$rootPath\temp_build" -Recurse -Force
-    
+    Copy-Item -LiteralPath $builtDll -Destination $targetSidecarPath -Force
     Write-Host "SUCCESS! Sidecar updated." -ForegroundColor Green
-}
-else {
-    Write-Error "Build succeeded but could not find output library at $builtDll"
-    exit 1
+} finally {
+    if (Test-Path -LiteralPath $output) { Remove-Item -LiteralPath $output -Recurse -Force }
 }

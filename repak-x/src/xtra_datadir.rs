@@ -4,7 +4,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const MARKER: &str = "repakxtra-moved.json";
 /// Repak X's own, never moved (lowercase; mods.db*, logs and character data backups are matched in `kept`).
@@ -18,12 +18,228 @@ const WHOLE: [&str; 1] = ["preview-kit"];
 /// The install history (xtra_dupes.rs), a map the two folders' lists merge into.
 const SOURCES: &str = "installed_sources.json";
 const ERROR_NOT_SAME_DEVICE: i32 = 17;
+const FILE_CLOCK_MARGIN: std::time::Duration = std::time::Duration::from_secs(2);
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Marker {
     /// Unix milliseconds when the move started: files written to the old folder after it are an older build's.
     started: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    started_at: Option<SystemTime>,
     pending: Vec<String>,
+    // Only files already dated ahead of the clock need an exception on this run or a retry.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    ahead: std::collections::BTreeMap<PathBuf, (SystemTime, u64)>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    links: std::collections::BTreeMap<PathBuf, (PathBuf, LinkTime)>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    unresolved: std::collections::BTreeMap<PathBuf, (PathBuf, LinkTime)>,
+    // A shared tree can span filesystems whose clocks round writes to different ticks.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    shared: std::collections::BTreeMap<PathBuf, Option<[u8; 32]>>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    incomplete: std::collections::BTreeSet<PathBuf>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    locked: std::collections::BTreeMap<PathBuf, (LinkTime, u64)>,
+}
+
+fn digest(mut input: impl io::Read) -> io::Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    io::copy(&mut input, &mut hash)?;
+    Ok(hash.finalize().into())
+}
+
+fn shared_file_allowed(path: &Path, since: Option<&Marker>) -> bool {
+    let Some(m) = since else { return true };
+    if path.ancestors().any(|p| m.incomplete.contains(p)) { return false; }
+    match m.shared.get(path) {
+        Some(hash) => hash.is_some(),
+        None => !path.ancestors().skip(1).any(|p| m.shared.contains_key(p)),
+    }
+}
+
+fn shared_matches(path: &Path, since: Option<&Marker>, read: impl FnOnce() -> io::Result<[u8; 32]>) -> io::Result<bool> {
+    let Some(Some(expected)) = since.and_then(|m| m.shared.get(path)) else { return Ok(true) };
+    Ok(read()? == *expected)
+}
+
+// Existing markers use SystemTime, which serde cannot write for dates before 1970.
+#[derive(PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum LinkTime {
+    Normal(SystemTime),
+    Earlier { before_epoch: std::time::Duration },
+}
+
+impl From<SystemTime> for LinkTime {
+    fn from(time: SystemTime) -> Self {
+        match time.duration_since(UNIX_EPOCH) {
+            Ok(_) => Self::Normal(time),
+            Err(e) => Self::Earlier { before_epoch: e.duration() },
+        }
+    }
+}
+
+fn link_stamp(path: &Path, meta: &fs::Metadata) -> io::Result<(PathBuf, LinkTime)> {
+    Ok((fs::read_link(path)?, meta.modified()?.into()))
+}
+
+fn remember_ahead(path: &Path, now: SystemTime, m: &mut Marker, shared: bool, parents: &mut Vec<PathBuf>) {
+    if path.to_str().is_none() { return; }
+    let Ok(mut meta) = fs::symlink_metadata(path) else {
+        if shared { m.incomplete.insert(path.to_owned()); }
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        if !shared { return; }
+        if let Some(expected) = m.unresolved.get(path) {
+            match link_stamp(path, &meta) {
+                Ok(current) if current != *expected => return,
+                Err(_) => { m.incomplete.insert(path.to_owned()); return; }
+                Ok(_) => {}
+            }
+        } else if m.started_at.is_some() && !m.links.contains_key(path) && (!parents.is_empty() || late(path, &meta, Some(m))) {
+            return;
+        }
+        let real = match path.canonicalize() {
+            Ok(real) if real.to_str().is_some() => real,
+            Ok(_) => return,
+            Err(e) if missing_target(e.kind()) && !parents.is_empty() && !m.links.contains_key(path) => return,
+            Err(_) => {
+                if m.started_at.is_none() {
+                    if let Ok((raw, time)) = link_stamp(path, &meta) {
+                        if raw.to_str().is_some() { m.unresolved.insert(path.to_owned(), (raw, time)); }
+                    }
+                }
+                m.incomplete.insert(path.to_owned());
+                return;
+            }
+        };
+        let Ok(time) = meta.modified() else { m.incomplete.insert(path.to_owned()); return; };
+        m.links.entry(path.to_owned()).or_insert((real.clone(), time.into()));
+        m.unresolved.remove(path);
+        let Ok(target) = fs::metadata(&real) else { m.incomplete.insert(path.to_owned()); return; };
+        meta = target;
+    }
+    if shared && meta.is_file() && !m.shared.contains_key(path) {
+        if let Some(at) = m.started_at {
+            // Without a starting digest, a FAT timestamp within two seconds can belong to a later save.
+            let eligible = stamp(&meta).is_some_and(|(time, size)| {
+                at.duration_since(time).is_ok_and(|age| age > FILE_CLOCK_MARGIN)
+                    && m.locked.get(path).is_none_or(|initial| *initial == (time.into(), size))
+            });
+            if !eligible {
+                m.shared.insert(path.to_owned(), None);
+                return;
+            }
+        }
+        match fs::File::open(path).and_then(digest) {
+            Ok(hash) => { m.shared.insert(path.to_owned(), Some(hash)); }
+            Err(_) => {
+                if let Some((time, size)) = stamp(&meta) {
+                    m.locked.entry(path.to_owned()).or_insert((time.into(), size));
+                } else {
+                    m.shared.insert(path.to_owned(), None);
+                }
+                m.incomplete.insert(path.to_owned());
+            }
+        }
+    }
+    if let Some(stamp) = stamp(&meta).filter(|(time, _)| m.started_at.is_none() && *time > now) {
+        m.ahead.insert(path.to_owned(), stamp);
+    }
+    if meta.is_dir() {
+        if shared {
+            match enter_folder(path, parents) {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(_) => { m.incomplete.insert(path.to_owned()); return; }
+            }
+        }
+        let entries = fs::read_dir(path).and_then(|list| list.collect::<io::Result<Vec<_>>>());
+        if let Ok(entries) = entries {
+            for entry in entries {
+                remember_ahead(&entry.path(), now, m, shared, parents);
+            }
+            if shared { m.shared.insert(path.to_owned(), None); }
+        } else if shared {
+            m.incomplete.insert(path.to_owned());
+        }
+        if shared { parents.pop(); }
+    }
+}
+
+// Each shared file closes at its last verified read. The later clock tick governs ordinary moves.
+fn finish_scan(m: &mut Marker, began: SystemTime, clock: impl FnOnce() -> io::Result<SystemTime>) -> io::Result<SystemTime> {
+    for (path, hash) in &mut m.shared {
+        let Some(verified) = hash else { continue };
+        let modified = fs::metadata(path).and_then(|meta| meta.modified());
+        if modified.is_ok_and(|time| began.duration_since(time).is_ok_and(|age| age > FILE_CLOCK_MARGIN)) { continue; }
+        match fs::File::open(path).and_then(digest) {
+            Ok(current) => *verified = current,
+            Err(_) => { m.incomplete.insert(path.clone()); }
+        }
+    }
+    clock()
+}
+
+fn enter_folder(path: &Path, parents: &mut Vec<PathBuf>) -> io::Result<bool> {
+    let real = path.canonicalize()?;
+    if parents.contains(&real) { return Ok(false); }
+    parents.push(real);
+    Ok(true)
+}
+
+// Start on a new filesystem clock tick so even an immediate save is distinguishable from prior files.
+#[cfg(windows)]
+fn transfer_start(_old: &Path, _new: &Path) -> io::Result<SystemTime> {
+    use windows_sys::Win32::{Foundation::FILETIME, System::SystemInformation::GetSystemTimeAsFileTime};
+    let tick = || {
+        let mut t = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        // SAFETY: Windows fills one FILETIME in the provided storage.
+        unsafe { GetSystemTimeAsFileTime(&mut t) };
+        (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)
+    };
+    let initial = tick();
+    let wait = std::time::Instant::now();
+    loop {
+        let now = tick();
+        if now > initial {
+            let units = now.saturating_sub(116_444_736_000_000_000);
+            return Ok(UNIX_EPOCH + std::time::Duration::from_nanos(units.saturating_mul(100)));
+        }
+        if wait.elapsed().as_secs() >= 1 { return Err(io::Error::other("The file clock did not advance")); }
+        std::thread::yield_now();
+    }
+}
+
+#[cfg(not(windows))]
+fn transfer_start(old: &Path, new: &Path) -> io::Result<SystemTime> {
+    use std::os::unix::fs::MetadataExt;
+    let device = fs::metadata(old)?.dev();
+    let dirs = [Some(new), Some(old), old.parent()];
+    let Some(mut probe) = dirs.into_iter().flatten().filter(|p| fs::metadata(p).is_ok_and(|m| m.dev() == device))
+        .find_map(|p| tempfile::tempfile_in(p).ok()) else {
+        // Shared files are still checked by content on a read-only volume.
+        return Ok(SystemTime::now());
+    };
+    next_tick(|| {
+        io::Write::write_all(&mut probe, &[0])?;
+        probe.metadata()?.modified()
+    })
+}
+
+#[cfg(any(not(windows), test))]
+fn next_tick(mut read: impl FnMut() -> io::Result<SystemTime>) -> io::Result<SystemTime> {
+    let initial = read()?;
+    let wait = std::time::Instant::now();
+    loop {
+        std::thread::yield_now();
+        let now = read()?;
+        if now > initial { return Ok(now); }
+        if wait.elapsed().as_secs() >= 3 { return Err(io::Error::other("The file clock did not advance")); }
+    }
 }
 
 fn base() -> PathBuf {
@@ -82,10 +298,27 @@ pub fn move_out() -> Option<String> {
 /// Ok(None) when there was nothing to move, else the names still left after this run.
 fn move_between(old: &Path, new: &Path) -> io::Result<Option<Vec<String>>> {
     let marker = new.join(MARKER);
-    let mut first = false;
-    let mut m = match fs::read_to_string(&marker) {
+    let m = match fs::read_to_string(&marker) {
         // an unreadable marker moves nothing more: whatever is left stays safe in the old folder
-        Ok(text) => serde_json::from_str::<Marker>(&text).unwrap_or(Marker { started: 0, pending: Vec::new() }),
+        Ok(text) => {
+            let mut saved = serde_json::from_str::<Marker>(&text).unwrap_or_default();
+            if !saved.incomplete.is_empty() {
+                for path in std::mem::take(&mut saved.incomplete) {
+                    let Some(root) = saved.pending.iter().map(|name| old.join(name)).find(|root| path.starts_with(root)) else { continue };
+                    let offline = path.ancestors().skip(1).take_while(|p| p.starts_with(&root)).any(|p| {
+                        (p == root || saved.links.contains_key(p)) && fs::symlink_metadata(p).is_ok_and(|meta| meta.is_symlink()) && fs::metadata(p).is_err()
+                    });
+                    if offline {
+                        saved.incomplete.insert(path);
+                    } else if !gone(&path) {
+                        let mut parents = path.parent().filter(|p| *p != old).map(Path::to_owned).into_iter().collect();
+                        remember_ahead(&path, SystemTime::now(), &mut saved, true, &mut parents);
+                    }
+                }
+                write_atomic(&marker, &serde_json::to_string(&saved)?)?;
+            }
+            saved
+        }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let pending: Vec<String> = match fs::read_dir(old) {
                 Ok(list) => list.map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned())).collect::<io::Result<Vec<_>>>()?
@@ -93,34 +326,48 @@ fn move_between(old: &Path, new: &Path) -> io::Result<Option<Vec<String>>> {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(), // a new user: nothing to bring
                 Err(e) => return Err(e),
             };
-            let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            let mut m = Marker::default();
+            let now = SystemTime::now();
+            for name in &pending {
+                let lower = name.to_ascii_lowercase();
+                if WHOLE.contains(&lower.as_str()) { continue; }
+                remember_ahead(&old.join(name), now, &mut m, lower == SOURCES || COPY.contains(&lower.as_str()), &mut Vec::new());
+            }
             fs::create_dir_all(new)?;
-            let m = Marker { started, pending };
+            let at = if pending.is_empty() { now } else { finish_scan(&mut m, now, || transfer_start(old, new))? };
+            m.started_at = Some(at);
+            m.started = at.duration_since(UNIX_EPOCH).ok().and_then(|d| u64::try_from(d.as_millis()).ok()).unwrap_or(0);
+            m.pending = pending;
             write_atomic(&marker, &serde_json::to_string(&m)?)?;
-            first = true;
             m
         }
         Err(e) => return Err(e),
     };
+    move_pending(old, new, m)
+}
+
+fn move_pending(old: &Path, new: &Path, mut m: Marker) -> io::Result<Option<Vec<String>>> {
     // a list an earlier build set aside, which nothing reads (with one that still has to move, in move_name)
     let sources = new.join(SOURCES);
     if !gone(&beside(&sources)) && !m.pending.iter().any(|n| n.eq_ignore_ascii_case(SOURCES)) {
-        merge_sources(&[beside(&sources)], &sources);
+        merge_sources(&[beside(&sources)], &sources, None);
     }
     if m.pending.is_empty() {
         return Ok(None);
     }
-    // only a retry skips late files (a first run moves one dated ahead too), and one made in the start's own millisecond is not late
-    let since = (!first).then(|| UNIX_EPOCH + Duration::from_millis(m.started.saturating_add(1)));
     // the trash first: a swap journal's path into it is rewritten only once its entry is in the new folder
-    m.pending.sort_by_key(|n| !n.eq_ignore_ascii_case("trash"));
-    m.pending.retain(|n| !move_name(old, new, n, since));
-    write_atomic(&marker, &serde_json::to_string(&m)?)?;
+    let mut pending = std::mem::take(&mut m.pending);
+    pending.sort_by_key(|n| !n.eq_ignore_ascii_case("trash"));
+    pending.retain(|n| m.incomplete.iter().any(|p| p.starts_with(old.join(n))) || !move_name(old, new, n, &m));
+    m.pending = pending;
+    if m.pending.is_empty() { m.ahead.clear(); m.links.clear(); m.unresolved.clear(); m.shared.clear(); m.locked.clear(); }
+    write_atomic(&new.join(MARKER), &serde_json::to_string(&m)?)?;
     Ok(Some(m.pending))
 }
 
 /// True when nothing of `name` is left to move and the paths it stores point at the new folder.
-fn move_name(old: &Path, new: &Path, name: &str, since: Option<SystemTime>) -> bool {
+fn move_name(old: &Path, new: &Path, name: &str, marker: &Marker) -> bool {
+    let since = Some(marker);
     let (from, to) = (old.join(name), new.join(name));
     let lower = name.to_ascii_lowercase();
     let moved = if gone(&from) {
@@ -128,13 +375,15 @@ fn move_name(old: &Path, new: &Path, name: &str, since: Option<SystemTime>) -> b
     } else if lower == "trash" {
         move_trash(&from, &to, since)
     } else if COPY.contains(&lower.as_str()) {
-        copy_over(&from, &to).is_ok()
+        copy_over(&from, &to, since).is_ok()
     } else if WHOLE.contains(&lower.as_str()) {
         fs::symlink_metadata(&to).is_ok() || rename_whole(&from, &to) // one set up meanwhile wins, the old one is left
-    } else if lower == SOURCES && (!gone(&to) || !gone(&beside(&to))) && !fs::symlink_metadata(&from).is_ok_and(|m| late(&m, since)) {
-        match merge_sources(&[beside(&to), from.clone()], &to) {
+    } else if lower == SOURCES {
+        // An older app can replace its list during the import. Only the marker retires this input.
+        if gone(&to) && gone(&beside(&to)) { return copy_history(&from, &to, since).is_ok(); }
+        match merge_sources(&[beside(&to), from.clone()], &to, since) {
             Some(merged) => merged,
-            None => move_over(&from, &to, since, true), // not a list, or the one in use is not: the old one is set aside
+            None => copy_history(&from, &if gone(&to) { to.clone() } else { beside(&to) }, since).is_ok(),
         }
     } else {
         move_over(&from, &to, since, true)
@@ -144,9 +393,40 @@ fn move_name(old: &Path, new: &Path, name: &str, since: Option<SystemTime>) -> b
     moved && rewritten
 }
 
-/// merges install histories entry by entry, newest file wins: true when all are gone, false when one cannot be read now (none merged, so each list still counts by its own date at a later start)
-/// None when the last one is not a list (left to the caller); a start cut off midway merges the same entries again, harmlessly
-fn merge_sources(lists: &[PathBuf], to: &Path) -> Option<bool> {
+struct History {
+    real: PathBuf,
+    changed: SystemTime,
+    bytes: Vec<u8>,
+}
+
+fn read_history(path: &Path, since: Option<&Marker>) -> io::Result<Option<History>> {
+    use std::io::Read;
+    if !shared_file_allowed(path, since) { return Ok(None); }
+    let real = path.canonicalize()?;
+    if !still_bound(path, &real, since)? { return Ok(None); }
+    let mut file = fs::File::open(&real)?;
+    let meta = file.metadata()?;
+    if late(path, &meta, since) { return Ok(None); }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    if !shared_matches(path, since, || digest(bytes.as_slice()))? { return Ok(None); }
+    Ok(Some(History { real, changed: meta.modified()?, bytes }))
+}
+
+fn copy_history(from: &Path, to: &Path, since: Option<&Marker>) -> io::Result<()> {
+    if !gone(to) { return Ok(()); }
+    let Some(History { real, changed, bytes }) = read_history(from, since)? else { return Ok(()) };
+    let mut tmp = tempfile::NamedTempFile::new_in(to.parent().unwrap_or(Path::new(".")))?;
+    io::Write::write_all(&mut tmp, &bytes)?;
+    tmp.as_file().set_modified(changed)?;
+    tmp.as_file().sync_all()?;
+    if !still_bound(from, &real, since)? { return Ok(()); }
+    tmp.persist_noclobber(to).map_err(|e| e.error)?;
+    Ok(())
+}
+
+/// Newer histories win. None leaves an unreadable list for the caller to set aside.
+fn merge_sources(lists: &[PathBuf], to: &Path, since: Option<&Marker>) -> Option<bool> {
     // one start at a time: two at the same moment would each publish without the other's
     let lock = to.with_extension("json.lock");
     let mut one = fs::OpenOptions::new();
@@ -154,16 +434,20 @@ fn merge_sources(lists: &[PathBuf], to: &Path) -> Option<bool> {
     #[cfg(windows)]
     std::os::windows::fs::OpenOptionsExt::share_mode(&mut one, 0);
     let Ok(held) = one.open(&lock) else { return Some(false) };
-    let done = merge_sources_alone(lists, to);
+    let done = merge_sources_alone(lists, to, since, write_atomic);
     drop(held);
     let _ = fs::remove_file(&lock);
     done
 }
 
-fn merge_sources_alone(lists: &[PathBuf], to: &Path) -> Option<bool> {
-    let (mut found, mut bad) = (Vec::new(), Vec::new()); // (modified, where, its entries), and what is not a list
+fn merge_sources_alone(lists: &[PathBuf], to: &Path, since: Option<&Marker>, write: impl FnOnce(&Path, &str) -> io::Result<()>) -> Option<bool> {
+    let original = lists.last().filter(|_| since.is_some()).map(PathBuf::as_path);
+    let mut bound = None;
+    let (mut found, mut bad) = (Vec::new(), Vec::new());
     for p in lists.iter().map(PathBuf::as_path).chain([to]).filter(|p| !gone(p)) {
-        let (Ok(bytes), Ok(changed)) = (fs::read(p), fs::metadata(p).and_then(|m| m.modified())) else { return Some(false) };
+        let Ok(snapshot) = read_history(p, if original == Some(p) { since } else { None }) else { return Some(false) };
+        let Some(History { real, changed, bytes }) = snapshot else { continue };
+        if original == Some(p) { bound = Some((p, real)); }
         match serde_json::from_slice::<std::collections::BTreeMap<String, crate::xtra_dupes::Source>>(&bytes) { // as the app reads it
             Ok(list) => found.push((changed, p, list)),
             Err(_) => bad.push(p),
@@ -182,9 +466,17 @@ fn merge_sources_alone(lists: &[PathBuf], to: &Path) -> Option<bool> {
     let merged: std::collections::BTreeMap<String, crate::xtra_dupes::Source> = found.iter().flat_map(|f| f.2.clone()).collect();
     // dated as the newest of them before it takes its place, for another one that merges in later
     let part = to.with_extension("json.merging");
-    let published = serde_json::to_string(&merged).map_err(io::Error::other).and_then(|text| write_atomic(&part, &text))
-        .and_then(|()| fs::File::options().write(true).open(&part)?.set_modified(newest)).and_then(|()| fs::rename(&part, to));
-    let done = published.is_ok() && found.iter().filter(|f| f.1 != to).all(|f| fs::remove_file(f.1).is_ok());
+    let published = serde_json::to_string(&merged).map_err(io::Error::other).and_then(|text| write(&part, &text))
+        .and_then(|()| fs::File::options().write(true).open(&part)?.set_modified(newest)).and_then(|()| {
+            if let Some((p, real)) = bound {
+                if !still_bound(p, &real, since)? {
+                    fs::remove_file(&part)?;
+                    return Err(io::Error::other("Install history link changed during import"));
+                }
+            }
+            fs::rename(&part, to)
+        });
+    let done = published.is_ok() && found.iter().filter(|f| f.1 != to && Some(f.1) != original).all(|f| fs::remove_file(f.1).is_ok());
     if done && left { None } else { Some(done) }
 }
 
@@ -195,11 +487,11 @@ fn beside(to: &Path) -> PathBuf {
 
 /// Not there at all: any other error (denied, in use) is not "moved".
 fn gone(p: &Path) -> bool {
-    fs::symlink_metadata(p).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+    fs::symlink_metadata(p).is_err_and(|e| missing_target(e.kind()))
 }
 
 /// moves only repakxtra's entries: folders with .from records and no meta.json, or older flat name pairs; a partly moved one is ours too
-fn move_trash(from: &Path, to: &Path, since: Option<SystemTime>) -> bool {
+fn move_trash(from: &Path, to: &Path, since: Option<&Marker>) -> bool {
     let Ok(list) = fs::read_dir(from) else { return false };
     if fs::create_dir_all(to).is_err() {
         return false;
@@ -234,11 +526,11 @@ fn move_trash(from: &Path, to: &Path, since: Option<SystemTime>) -> bool {
                 }
             };
             // a file an older build made after the move started stays; otherwise the whole entry moves, so a deletion is never split
-            if !theirs && (has_record || dest.exists()) && !late(&meta, since) {
+            if !theirs && (has_record || dest.exists()) && !late(&path, &meta, since) {
                 done &= move_entry(&path, &dest);
             }
         } else if let Some(payload) = name.strip_suffix(".from") {
-            if late(&meta, since) {
+            if late(&path, &meta, since) {
                 continue; // an older build's deletion: its record is new, its file keeps the mod's old date, both stay
             }
             let file = from.join(payload);
@@ -259,10 +551,18 @@ fn move_entry(from: &Path, to: &Path) -> bool {
     if fs::symlink_metadata(to).is_ok() { move_over(from, to, None, false) } else { rename_whole(from, to) }
 }
 
+fn stamp(meta: &fs::Metadata) -> Option<(SystemTime, u64)> {
+    if meta.is_dir() { Some((meta.created().ok()?, 0)) } else { Some((meta.modified().ok()?, meta.len())) }
+}
+
 /// Written (a file) or made (a folder) after the move started: an older build's, so it stays in the old folder.
-fn late(meta: &fs::Metadata, since: Option<SystemTime>) -> bool {
-    let at = if meta.is_dir() { meta.created() } else { meta.modified() };
-    since.is_some_and(|s| at.is_ok_and(|t| t > s))
+fn late(path: &Path, meta: &fs::Metadata, since: Option<&Marker>) -> bool {
+    let (Some(m), Some((time, size))) = (since, stamp(meta)) else { return false };
+    let newer = match m.started_at {
+        Some(start) => time >= start,
+        None => time.duration_since(UNIX_EPOCH).is_ok_and(|d| d.as_millis() > u128::from(m.started)),
+    };
+    newer && m.ahead.get(path) != Some(&(time, size))
 }
 
 /// renames whole; across drives it copies to a staging name first so a half-copied entry never shows; false when in use
@@ -273,7 +573,7 @@ fn rename_whole(from: &Path, to: &Path) -> bool {
             let name = to.file_name().unwrap_or_default().to_string_lossy();
             let stage = to.with_file_name(format!("{name}.{}.repakxtra-copying", std::process::id()));
             let _ = remove_any(&stage);
-            if copy_over(from, &stage).is_err() || fs::rename(&stage, to).is_err() {
+            if copy_over(from, &stage, None).is_err() || fs::rename(&stage, to).is_err() {
                 let _ = remove_any(&stage);
                 return false;
             }
@@ -325,17 +625,25 @@ fn remove_any(p: &Path) -> io::Result<()> {
 
 /// a folder that cannot move whole (in use, or the target exists) merges file by file, never replacing; links are moved, not walked
 /// at the top level the old file is kept as name.from-Repak-X beside the new one; inside a folder the new one wins; true when nothing is left
-fn move_over(from: &Path, to: &Path, since: Option<SystemTime>, top: bool) -> bool {
+fn move_over(from: &Path, to: &Path, since: Option<&Marker>, top: bool) -> bool {
     let meta = match fs::symlink_metadata(from) {
         Ok(meta) => meta,
         Err(e) => return e.kind() == io::ErrorKind::NotFound,
     };
+    move_seen(from, to, since, top, meta)
+}
+
+fn move_seen(from: &Path, to: &Path, since: Option<&Marker>, top: bool, meta: fs::Metadata) -> bool {
     let folder = meta.is_dir() && !meta.file_type().is_symlink();
-    if late(&meta, since) {
+    if late(from, &meta, since) {
         return true;
     }
+    #[cfg(windows)]
+    if meta.is_file() && since.is_some() {
+        return move_checked(from, to, since, top).is_ok();
+    }
     if fs::symlink_metadata(to).is_err() {
-        // a retry walks folders instead of renaming them whole, so what an older build wrote into one since stays
+        // Walk dated folders so what an older build wrote into one since stays.
         if !(folder && since.is_some()) && rename_whole(from, to) {
             return true;
         }
@@ -360,22 +668,121 @@ fn move_over(from: &Path, to: &Path, since: Option<SystemTime>, top: bool) -> bo
     done
 }
 
+#[cfg(windows)]
+fn remove_source(file: &fs::File) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle};
+    let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+    let bytes = u32::try_from(size_of_val(&info)).map_err(io::Error::other)?;
+    // SAFETY: the handle and fixed-size disposition record live through the call.
+    let ok = unsafe { SetFileInformationByHandle(file.as_raw_handle(), FileDispositionInfo, std::ptr::from_ref(&info).cast(), bytes) };
+    if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
+/// Keep the file we checked until its name changes. An older app may replace the path at any time.
+#[cfg(windows)]
+fn move_checked(from: &Path, to: &Path, since: Option<&Marker>, top: bool) -> io::Result<()> {
+    use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+        FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle};
+    let file = fs::File::options().access_mode(DELETE | FILE_READ_ATTRIBUTES).share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(from)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || late(from, &meta, since) { return Ok(()); }
+    let remove = || remove_source(&file);
+    let mut dest = to.to_owned();
+    if fs::symlink_metadata(to).is_ok() {
+        if same_content(from, to) { return remove(); }
+        dest = beside(to);
+        if !top || fs::symlink_metadata(&dest).is_ok() { return Ok(()); }
+    }
+    let target = dest.parent().ok_or_else(|| io::Error::other("Missing destination folder"))?.canonicalize()?
+        .join(dest.file_name().ok_or_else(|| io::Error::other("Missing destination name"))?);
+    let name: Vec<u16> = target.as_os_str().encode_wide().collect();
+    let bytes = size_of_val(name.as_slice());
+    let total = u32::try_from(size_of::<FILE_RENAME_INFO>() + bytes).map_err(io::Error::other)?;
+    let mut buf = vec![0usize; (total as usize).div_ceil(size_of::<usize>())];
+    let info = buf.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // SAFETY: pointer-aligned storage covers the header and UTF-16 tail. Zeroed flags forbid replacement.
+    let ok = unsafe {
+        (*info).FileNameLength = u32::try_from(bytes).map_err(io::Error::other)?;
+        std::ptr::copy_nonoverlapping(name.as_ptr(), std::ptr::addr_of_mut!((*info).FileName).cast::<u16>(), name.len());
+        SetFileInformationByHandle(file.as_raw_handle(), FileRenameInfo, info.cast(), total)
+    };
+    if ok != 0 { return Ok(()); }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() != Some(ERROR_NOT_SAME_DEVICE) { return Err(error); }
+    copy_over(from, &dest, since)?;
+    if same_content(from, &dest) { remove() } else { Err(error) }
+}
+
 /// copies under a temporary name and checks the size, so a cut-off copy never leaves a short file that a retry would skip; files the target already has are skipped
-fn copy_over(from: &Path, to: &Path) -> io::Result<()> {
-    if from.is_dir() {
+fn copy_over(from: &Path, to: &Path, since: Option<&Marker>) -> io::Result<()> {
+    copy_bound(from, from, to, since, &mut Vec::new())
+}
+
+fn same_link(path: &Path, since: Option<&Marker>) -> io::Result<bool> {
+    let Some(m) = since else { return Ok(true) };
+    if m.unresolved.contains_key(path) { return Ok(false); }
+    let link = fs::symlink_metadata(path)?;
+    if let Some((_, time)) = m.links.get(path) {
+        return Ok(link.file_type().is_symlink() && LinkTime::from(link.modified()?) == *time);
+    }
+    if !link.is_symlink() { return Ok(true); }
+    // A moved link can retain an old timestamp. A scanned parent must have recorded its child links.
+    Ok(!path.parent().is_some_and(|parent| m.shared.contains_key(parent)) && !late(path, &link, since))
+}
+
+fn still_bound(path: &Path, real: &Path, since: Option<&Marker>) -> io::Result<bool> {
+    let Some(m) = since else { return Ok(true) };
+    if m.links.get(path).is_some_and(|(target, _)| target != real) { return Ok(false); }
+    Ok(same_link(path, since)? && path.canonicalize()? == real)
+}
+
+// Both names of a child can resolve to the same wrong file when a parent becomes a junction.
+fn parents_bound(from: &Path, parents: &[PathBuf], since: Option<&Marker>) -> io::Result<bool> {
+    for (path, real) in from.ancestors().skip(1).zip(parents.iter().rev()) {
+        if !still_bound(path, real, since)? { return Ok(false); }
+    }
+    Ok(true)
+}
+
+fn missing_target(kind: io::ErrorKind) -> bool {
+    matches!(kind, io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
+}
+
+fn copy_bound(from: &Path, source: &Path, to: &Path, since: Option<&Marker>, parents: &mut Vec<PathBuf>) -> io::Result<()> {
+    if since.is_some() && from.to_str().is_none() { return Ok(()); }
+    if !parents_bound(from, parents, since)? || !same_link(from, since)? { return Ok(()); }
+    let real = match source.canonicalize() {
+        Err(e) if since.is_some() && !parents.is_empty() && missing_target(e.kind()) && fs::symlink_metadata(source)?.is_symlink() => return Ok(()),
+        result => result?,
+    };
+    if !still_bound(from, &real, since)? { return Ok(()); }
+    let meta = fs::metadata(&real)?;
+    if late(from, &meta, since) { return Ok(()); }
+    if meta.is_dir() {
+        if parents.contains(&real) { return Ok(()); }
+        parents.push(real.clone());
         fs::create_dir_all(to)?;
-        for e in fs::read_dir(from)? {
+        for e in fs::read_dir(real)? {
             let e = e?;
-            copy_over(&e.path(), &to.join(e.file_name()))?;
+            copy_bound(&from.join(e.file_name()), &e.path(), &to.join(e.file_name()), since, parents)?;
         }
+        parents.pop();
         return Ok(());
     }
-    if to.exists() {
+    if to.exists() || !shared_file_allowed(from, since) {
         return Ok(());
     }
     let part = to.with_file_name(format!("{}.repakxtra-copying", to.file_name().unwrap_or_default().to_string_lossy()));
-    let copied = fs::copy(from, &part).and_then(|n| {
-        if n == fs::metadata(from)?.len() { fs::rename(&part, to) } else { Err(io::Error::other("copy came out short")) }
+    let copied = fs::copy(&real, &part).and_then(|n| {
+        let after = fs::metadata(&real)?;
+        if late(from, &after, since) || !still_bound(from, &real, since)? || !parents_bound(from, parents, since)?
+            || !shared_matches(from, since, || digest(fs::File::open(&part)?))? {
+            return fs::remove_file(&part);
+        }
+        if n == after.len() { fs::rename(&part, to) } else { Err(io::Error::other("copy came out short")) }
     });
     if copied.is_err() {
         let _ = fs::remove_file(&part);
@@ -453,7 +860,7 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     replace_with(path, |f| io::Write::write_all(f, text.as_bytes()))
 }
 
-fn replace_with(path: &Path, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<()> {
+pub(crate) fn replace_with(path: &Path, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<()> {
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     // a unique name per call: two writers at the same moment never share one temporary file, and a drop removes it
@@ -467,6 +874,7 @@ fn replace_with(path: &Path, fill: impl FnOnce(&mut fs::File) -> io::Result<()>)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     fn put(p: &Path, text: &str) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -487,7 +895,7 @@ mod tests {
     fn marker(new: &Path, pending: &[&str]) {
         std::thread::sleep(Duration::from_millis(100)); // file times trail the clock by up to a timer tick (15.6 ms)
         let started = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
-        put(&new.join(MARKER), &serde_json::to_string(&Marker { started, pending: pending.iter().map(|s| s.to_string()).collect() }).unwrap());
+        put(&new.join(MARKER), &serde_json::to_string(&Marker { started, pending: pending.iter().map(|s| s.to_string()).collect(), ..Marker::default() }).unwrap());
         std::thread::sleep(Duration::from_millis(100));
     }
 
@@ -634,7 +1042,10 @@ mod tests {
         put(&new.join("installed_sources.json"), &map(&[("b", "new"), ("c", "new")]));
         assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
         assert_eq!(hashes(), ["a=old", "b=new", "c=new"]);
-        assert!(!old.join("installed_sources.json").exists() && !aside.exists(), "nothing is left to be stranded");
+        assert!(old.join(SOURCES).exists() && !aside.exists(), "the old app keeps its list");
+        put(&old.join(SOURCES), &map(&[("late", "later")]));
+        assert_eq!(move_between(&old, &new).unwrap(), None);
+        assert_eq!(hashes(), ["a=old", "b=new", "c=new"], "the completed import does not repeat");
         // set aside by a build before this one, whose move is done: it comes back at the next start, once
         put(&aside, &map(&[("c", "aside"), ("d", "aside")]));
         hour_old(&aside);
@@ -656,7 +1067,7 @@ mod tests {
         marker(&new, &["installed_sources.json"]);
         assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
         assert_eq!(hashes(), ["a=newest", "b=new", "c=new", "d=aside", "e=old", "f=aside"]);
-        assert!(!aside.exists() && !old.join("installed_sources.json").exists() && fs::read_dir(&new).unwrap().count() == 2, "the list and the marker");
+        assert!(!aside.exists() && old.join(SOURCES).exists() && fs::read_dir(&new).unwrap().count() == 2, "the list and the marker");
         // one that is not a list stays where it is, and so does the list in use
         put(&aside, r#"{"a": {}}"#);
         assert_eq!(move_between(&old, &new).unwrap(), None);
@@ -668,7 +1079,7 @@ mod tests {
         marker(&new, &["installed_sources.json"]);
         assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
         assert_eq!((hashes(), read(&new.join("installed_sources.json.bad"))), (vec!["x=old".into(), "y=aside".into()], "torn".into()));
-        assert!(!aside.exists() && !old.join("installed_sources.json").exists());
+        assert!(!aside.exists() && old.join(SOURCES).exists());
         put(&aside, &map(&[("w", "aside")]));
         fs::remove_file(new.join("installed_sources.json")).unwrap();
         put(&old.join("installed_sources.json"), "torn");
@@ -707,13 +1118,697 @@ mod tests {
     }
 
     #[test]
+    fn linked_history_merges_without_changing_the_original() {
+        let (tmp, old, new) = dirs();
+        let history = tmp.path().join("history.json");
+        put(&history, r#"{"linked":{"size":1,"hash":"a"}}"#);
+        fs::create_dir_all(&old).unwrap();
+        #[cfg(windows)]
+        if let Err(e) = std::os::windows::fs::symlink_file(&history, old.join(SOURCES)) {
+            if e.raw_os_error() == Some(1314) { return; }
+            panic!("{e}");
+        }
+        #[cfg(not(windows))]
+        std::os::unix::fs::symlink(&history, old.join(SOURCES)).unwrap();
+        put(&new.join(SOURCES), "{}");
+        move_between(&old, &new).unwrap();
+        assert!(read(&new.join(SOURCES)).contains("linked"));
+        assert_eq!(read(&history), read(&old.join(SOURCES)));
+    }
+
+    #[test]
+    fn merging_histories_never_deletes_a_replacement() {
+        let (_tmp, old, new) = dirs();
+        let (source, target) = (old.join(SOURCES), new.join(SOURCES));
+        put(&source, r#"{"old":{"size":1,"hash":"a"}}"#);
+        put(&target, "{}");
+        marker(&new, &[SOURCES]);
+        let m = serde_json::from_str(&read(&new.join(MARKER))).unwrap();
+        let result = merge_sources_alone(std::slice::from_ref(&source), &target, Some(&m), |part, text| {
+            let tmp = source.with_extension("json.tmp");
+            fs::write(&tmp, "newer").unwrap();
+            fs::rename(tmp, &source).unwrap();
+            write_atomic(part, text)
+        });
+        assert_eq!(result, Some(true));
+        assert_eq!(read(&source), "newer");
+        assert!(read(&target).contains("old"));
+        write_atomic(&source, "next save").unwrap();
+    }
+
+    #[test]
+    fn offline_top_level_link_retries_when_the_drive_returns() {
+        let (tmp, old, new) = dirs();
+        let target = tmp.path().join("offline");
+        let link = old.join("hero");
+        let saved = tmp.path().join("unplugged");
+        put(&saved.join("keep"), "picture");
+        fs::File::options().write(true).open(saved.join("keep")).unwrap().set_modified(UNIX_EPOCH).unwrap();
+        fs::create_dir_all(&old).unwrap();
+        #[cfg(windows)]
+        assert!(crate::hidden_command("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&target).output().unwrap().status.success());
+        #[cfg(not(windows))]
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec!["hero".to_owned()]));
+        fs::rename(saved, &target).unwrap();
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(read(&new.join("hero/keep")), "picture");
+    }
+
+    #[test]
+    fn broken_link_targets_include_a_parent_replaced_by_a_file() {
+        assert!(missing_target(io::ErrorKind::NotADirectory));
+        assert!(!missing_target(io::ErrorKind::PermissionDenied));
+    }
+
+    #[test]
+    fn a_shared_save_with_the_same_coarse_timestamp_stays_behind() {
+        let (_tmp, old, new) = dirs();
+        let file = old.join("hero").join("image");
+        let tick = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let save = |text| {
+            put(&file, text);
+            fs::File::options().write(true).open(&file).unwrap().set_modified(tick).unwrap();
+        };
+        save("old");
+        let mut m = Marker::default();
+        remember_ahead(&old.join("hero"), tick, &mut m, true, &mut Vec::new());
+        m.started_at = Some(tick + Duration::from_millis(10));
+        save("new");
+        copy_over(&old.join("hero"), &new.join("hero"), Some(&m)).unwrap();
+        assert!(!new.join("hero/image").exists());
+        assert_eq!(read(&file), "new");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_read_only_source_can_share_the_destination_clock() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_tmp, old, new) = dirs();
+        put(&old.join("hero/keep"), "picture");
+        fs::set_permissions(&old, fs::Permissions::from_mode(0o555)).unwrap();
+        let result = move_between(&old, &new);
+        fs::set_permissions(&old, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(result.unwrap(), Some(vec![]));
+        assert_eq!(read(&new.join("hero/keep")), "picture");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_file_does_not_authorize_a_replacement() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (_tmp, old, new) = dirs();
+        let file = old.join("hero").join("image");
+        let tick = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        put(&file, "old");
+        let mut saved = Marker::default();
+        let held = fs::File::options().write(true).share_mode(0).open(&file).unwrap();
+        held.set_modified(tick).unwrap();
+        remember_ahead(&old.join("hero"), tick, &mut saved, true, &mut Vec::new());
+        drop(held);
+        saved.started_at = Some(tick + Duration::from_millis(10));
+        put(&file, "new");
+        fs::File::options().write(true).open(&file).unwrap().set_modified(tick).unwrap();
+        let _ = copy_over(&old.join("hero"), &new.join("hero"), Some(&saved));
+        assert!(!new.join("hero/image").exists());
+        saved.pending.push("hero".into());
+        put(&new.join(MARKER), &serde_json::to_string(&saved).unwrap());
+        move_between(&old, &new).unwrap();
+        assert!(!new.join("hero/image").exists(), "retry trusted a replacement");
+    }
+
+    #[test]
+    fn a_verified_older_file_can_retry_after_a_lock() {
+        let (_tmp, old, new) = dirs();
+        let file = old.join("hero").join("image");
+        put(&file, "older");
+        let time = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
+        let mut saved = Marker { pending: vec!["hero".into()], started_at: Some(SystemTime::now() + Duration::from_secs(1)), ..Marker::default() };
+        saved.incomplete.insert(file.clone());
+        saved.locked.insert(file, (time.into(), 5));
+        put(&new.join(MARKER), &serde_json::to_string(&saved).unwrap());
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(read(&new.join("hero/image")), "older");
+    }
+
+    #[test]
+    fn a_failed_listing_is_retried_before_the_folder_is_retired() {
+        let (_tmp, old, new) = dirs();
+        let hero = old.join("hero");
+        put(&hero.join("keep"), "picture");
+        marker(&new, &["hero"]);
+        let mut saved: Marker = serde_json::from_str(&read(&new.join(MARKER))).unwrap();
+        saved.incomplete.insert(hero.clone());
+        assert_eq!(move_pending(&old, &new, saved).unwrap(), Some(vec!["hero".to_owned()]));
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(read(&new.join("hero/keep")), "picture");
+    }
+
+    #[test]
+    fn a_history_save_during_the_scan_is_included() {
+        let (_tmp, old, new) = dirs();
+        let file = old.join(SOURCES);
+        put(&file, "first");
+        let began = SystemTime::now() - Duration::from_secs(1);
+        let mut saved = Marker::default();
+        remember_ahead(&file, began, &mut saved, true, &mut Vec::new());
+        put(&file, "second");
+        let at = SystemTime::now() + Duration::from_secs(1);
+        finish_scan(&mut saved, began, || Ok(at)).unwrap();
+        saved.started_at = Some(at);
+        fs::create_dir_all(&new).unwrap();
+        copy_history(&file, &new.join(SOURCES), Some(&saved)).unwrap();
+        assert_eq!(read(&new.join(SOURCES)), "second");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_child_stays_behind_without_blocking_the_marker() {
+        use std::os::unix::ffi::OsStrExt;
+        let (_tmp, old, new) = dirs();
+        let invalid = old.join("hero").join(std::ffi::OsStr::from_bytes(b"\xff"));
+        put(&invalid, "unknown");
+        put(&old.join("hero/keep"), "picture");
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert!(invalid.exists());
+        assert_eq!(read(&new.join("hero/keep")), "picture");
+    }
+
+    #[test]
+    fn first_seen_on_retry_requires_an_unambiguous_date() {
+        let (_tmp, old, new) = dirs();
+        let hero = old.join("hero");
+        let tick = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        for (name, time) in [("late", tick), ("keep", tick - Duration::from_secs(4))] {
+            put(&hero.join(name), name);
+            fs::File::options().write(true).open(hero.join(name)).unwrap().set_modified(time).unwrap();
+        }
+        let mut saved = Marker { pending: vec!["hero".into()], started_at: Some(tick + Duration::from_millis(250)), ..Marker::default() };
+        if let Some(stamp) = stamp(&fs::metadata(&hero).unwrap()) { saved.ahead.insert(hero.clone(), stamp); }
+        saved.incomplete.insert(hero.clone());
+        put(&new.join(MARKER), &serde_json::to_string(&saved).unwrap());
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(read(&new.join("hero/keep")), "keep");
+        assert!(!new.join("hero/late").exists());
+        assert_eq!(read(&hero.join("late")), "late");
+    }
+
+    #[test]
+    fn refresh_does_not_admit_a_replacement_after_the_cutoff() {
+        let (_tmp, old, new) = dirs();
+        let file = old.join(SOURCES);
+        let tick = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let began = tick - Duration::from_millis(100);
+        put(&file, "old");
+        fs::File::options().write(true).open(&file).unwrap().set_modified(tick).unwrap();
+        let mut saved = Marker::default();
+        remember_ahead(&file, began, &mut saved, true, &mut Vec::new());
+        let at = finish_scan(&mut saved, began, || {
+            let cutoff = tick + Duration::from_millis(250);
+            put(&file, "new");
+            fs::File::options().write(true).open(&file)?.set_modified(tick)?;
+            Ok(cutoff)
+        }).unwrap();
+        saved.started_at = Some(at);
+        fs::create_dir_all(&new).unwrap();
+        copy_history(&file, &new.join(SOURCES), Some(&saved)).unwrap();
+        assert!(!new.join(SOURCES).exists());
+        assert_eq!(read(&file), "new");
+    }
+
+    #[test]
+    fn vanished_child_does_not_keep_its_parent_pending() {
+        let (_tmp, old, new) = dirs();
+        let hero = old.join("hero");
+        put(&hero.join("sub"), "now a file");
+        put(&hero.join("keep"), "picture");
+        marker(&new, &["hero"]);
+        let mut saved: Marker = serde_json::from_str(&read(&new.join(MARKER))).unwrap();
+        saved.incomplete.insert(hero.join("sub/file"));
+        put(&new.join(MARKER), &serde_json::to_string(&saved).unwrap());
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(read(&new.join("hero/keep")), "picture");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_final_read_preserves_the_last_verified_history() {
+        check_locked_history("first");
+        check_locked_history("other");
+    }
+
+    #[cfg(windows)]
+    fn check_locked_history(contents: &str) {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (_tmp, old, new) = dirs();
+        let path = old.join(SOURCES);
+        let began = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let at = began + Duration::from_secs(5);
+        let mut saved = Marker { pending: vec![SOURCES.into()], ..Marker::default() };
+        put(&path, "first");
+        remember_ahead(&path, began, &mut saved, true, &mut Vec::new());
+        put(&path, contents);
+        let held = fs::File::options().write(true).share_mode(0).open(&path).unwrap();
+        held.set_modified(began + Duration::from_secs(1)).unwrap();
+        finish_scan(&mut saved, began, || Ok(at)).unwrap();
+        saved.started_at = Some(at);
+        drop(held);
+        assert!(saved.incomplete.contains(&path));
+        put(&new.join(MARKER), &serde_json::to_string(&saved).unwrap());
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(read(&path), contents);
+        if contents == "first" {
+            assert_eq!(read(&new.join(SOURCES)), "first");
+        } else {
+            assert!(!new.join(SOURCES).exists(), "a failed refresh authorized a replacement");
+        }
+    }
+
+    #[test]
+    fn retry_skips_a_broken_child_and_a_new_link_to_old_files() {
+        let (tmp, old, new) = dirs();
+        let hero = old.join("hero");
+        let target = tmp.path().join("target");
+        let broken = hero.join("broken");
+        let fresh = hero.join("fresh");
+        let missing = tmp.path().join("missing");
+        put(&hero.join("keep"), "picture");
+        put(&target.join("old"), "unrelated");
+        fs::File::options().write(true).open(target.join("old")).unwrap().set_modified(UNIX_EPOCH).unwrap();
+        let link = |path: &Path, to: &Path| {
+            #[cfg(windows)]
+            assert!(crate::hidden_command("cmd").args(["/c", "mklink", "/J"]).arg(path).arg(to).output().unwrap().status.success());
+            #[cfg(not(windows))]
+            std::os::unix::fs::symlink(to, path).unwrap();
+        };
+        link(&broken, &missing);
+        fs::create_dir_all(&new).unwrap();
+        let at = transfer_start(&old, &new).unwrap();
+        let mut saved = Marker { pending: vec!["hero".into()], started_at: Some(at), ..Marker::default() };
+        saved.incomplete.insert(broken);
+        saved.incomplete.insert(fresh.clone());
+        link(&fresh, &target);
+        put(&new.join(MARKER), &serde_json::to_string(&saved).unwrap());
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(read(&new.join("hero/keep")), "picture");
+        assert!(!new.join("hero/fresh/old").exists());
+    }
+
+    #[test]
+    fn coarse_save_before_the_final_read_is_included() {
+        let (_tmp, old, new) = dirs();
+        let file = old.join(SOURCES);
+        let tick = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let began = tick + Duration::from_millis(300);
+        put(&file, "old");
+        let mut saved = Marker::default();
+        remember_ahead(&file, began, &mut saved, true, &mut Vec::new());
+        put(&file, "new");
+        fs::File::options().write(true).open(&file).unwrap().set_modified(tick).unwrap();
+        let at = finish_scan(&mut saved, began, || Ok(began + Duration::from_secs(1))).unwrap();
+        saved.started_at = Some(at);
+        fs::create_dir_all(&new).unwrap();
+        copy_history(&file, &new.join(SOURCES), Some(&saved)).unwrap();
+        assert_eq!(read(&new.join(SOURCES)), "new");
+        let mut next = Marker::default();
+        remember_ahead(&file, began, &mut next, true, &mut Vec::new());
+        let at = finish_scan(&mut next, began, || {
+            put(&file, "later");
+            fs::File::options().write(true).open(&file)?.set_modified(tick)?;
+            Ok(began + Duration::from_secs(1))
+        }).unwrap();
+        next.started_at = Some(at);
+        assert!(read_history(&file, Some(&next)).unwrap().is_none());
+    }
+
+    #[test]
+    fn offline_parent_keeps_a_pending_child_until_reconnected() {
+        for folder in [PathBuf::from("hero"), PathBuf::from("hero").join("sub")] {
+            check_offline_parent(&folder);
+        }
+    }
+
+    fn check_offline_parent(folder: &Path) {
+        let (tmp, old, new) = dirs();
+        let target = tmp.path().join("drive");
+        let offline = tmp.path().join("offline");
+        let parent = old.join(folder);
+        let child = parent.join("image");
+        put(&target.join("image"), "picture");
+        fs::create_dir_all(parent.parent().unwrap()).unwrap();
+        #[cfg(windows)]
+        assert!(crate::hidden_command("cmd").args(["/c", "mklink", "/J"]).arg(&parent).arg(&target).output().unwrap().status.success());
+        #[cfg(not(windows))]
+        std::os::unix::fs::symlink(&target, &parent).unwrap();
+        let mut saved = Marker { pending: vec!["hero".into()], ..Marker::default() };
+        remember_ahead(&old.join("hero"), SystemTime::now(), &mut saved, true, &mut Vec::new());
+        saved.started_at = Some(SystemTime::now() + Duration::from_secs(4));
+        saved.shared.remove(&child);
+        saved.incomplete.insert(child.clone());
+        put(&new.join(MARKER), &serde_json::to_string(&saved).unwrap());
+        fs::rename(&target, &offline).unwrap();
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec!["hero".to_owned()]));
+        fs::rename(&offline, &target).unwrap();
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(read(&new.join(folder).join("image")), "picture");
+    }
+
+    #[test]
+    fn retry_does_not_adopt_a_moved_child_link() {
+        let (tmp, old, new) = dirs();
+        let hero = old.join("hero");
+        let target = tmp.path().join("target");
+        let link = tmp.path().join("link");
+        put(&target.join("unrelated"), "old");
+        put(&hero.join("keep"), "picture");
+        #[cfg(windows)]
+        assert!(crate::hidden_command("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&target).output().unwrap().status.success());
+        #[cfg(not(windows))]
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let mut saved = Marker { pending: vec!["hero".into()], started_at: Some(SystemTime::now() + Duration::from_secs(4)), ..Marker::default() };
+        saved.incomplete.insert(hero.clone());
+        put(&new.join(MARKER), &serde_json::to_string(&saved).unwrap());
+        fs::rename(link, hero.join("moved")).unwrap();
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert!(!new.join("hero/moved/unrelated").exists());
+        assert_eq!(read(&new.join("hero/keep")), "picture");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejected_locked_files_do_not_hold_up_the_transfer() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (_tmp, old, new) = dirs();
+        let hero = old.join("hero");
+        let image = hero.join("a");
+        let history = old.join(SOURCES);
+        put(&image, "locked");
+        put(&history, "locked");
+        put(&hero.join("keep"), "picture");
+        let mut saved = Marker { pending: vec!["hero".into(), SOURCES.into()], started_at: Some(SystemTime::now() + Duration::from_secs(1)), ..Marker::default() };
+        saved.shared.insert(image.clone(), None);
+        saved.shared.insert(history.clone(), None);
+        put(&new.join(MARKER), &serde_json::to_string(&saved).unwrap());
+        let _image = fs::File::options().write(true).share_mode(0).open(image).unwrap();
+        let _history = fs::File::options().write(true).share_mode(0).open(history).unwrap();
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(read(&new.join("hero/keep")), "picture");
+        assert!(!new.join(SOURCES).exists());
+    }
+
+    #[test]
+    fn an_unresolved_child_link_needs_its_original_target_and_date() {
+        let (tmp, old, new) = dirs();
+        let hero = old.join("hero");
+        let target = tmp.path().join("drive");
+        put(&target.join("image"), "picture");
+        fs::create_dir_all(&hero).unwrap();
+        let mut saved = Marker { pending: vec!["hero".into()], started_at: Some(SystemTime::now() + Duration::from_secs(4)), ..Marker::default() };
+        saved.shared.insert(hero.clone(), None);
+        let mut unresolved = serde_json::Map::new();
+        for name in ["same", "changed", "redated"] {
+            let link = hero.join(name);
+            #[cfg(windows)]
+            assert!(crate::hidden_command("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&target).output().unwrap().status.success());
+            #[cfg(not(windows))]
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            let raw = if name == "changed" { tmp.path().join("other") } else { fs::read_link(&link).unwrap() };
+            let time = if name == "redated" { UNIX_EPOCH } else { fs::symlink_metadata(&link).unwrap().modified().unwrap() };
+            unresolved.insert(link.to_str().unwrap().to_owned(), serde_json::json!([raw, time]));
+            saved.incomplete.insert(link);
+        }
+        let mut marker = serde_json::to_value(&saved).unwrap();
+        marker["unresolved"] = unresolved.into();
+        put(&new.join(MARKER), &marker.to_string());
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(read(&new.join("hero/same/image")), "picture");
+        assert!(!new.join("hero/changed").exists());
+        assert!(!new.join("hero/redated").exists());
+    }
+
+    #[test]
+    fn transfer_waits_for_the_source_clock_to_advance() {
+        let prior = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let first = prior + Duration::from_millis(4);
+        let mut ticks = [prior, prior, first].into_iter();
+        assert_eq!(next_tick(|| Ok(ticks.next().unwrap())).unwrap(), first);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pre_epoch_link_survives_a_marker_round_trip() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_ATTRIBUTES};
+        let (tmp, old, new) = dirs();
+        let shared = tmp.path().join("shared");
+        let link = old.join("hero");
+        put(&shared.join("keep"), "picture");
+        fs::create_dir_all(&old).unwrap();
+        assert!(crate::hidden_command("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&shared).output().unwrap().status.success());
+        let file = fs::File::options().access_mode(FILE_WRITE_ATTRIBUTES).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&link).unwrap();
+        file.set_modified(UNIX_EPOCH - Duration::from_secs(3600)).unwrap();
+        drop(file);
+        let mut saved = Marker::default();
+        remember_ahead(&link, SystemTime::now(), &mut saved, true, &mut Vec::new());
+        let restored = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert!(same_link(&link, Some(&restored)).unwrap());
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(read(&new.join("hero/keep")), "picture");
+    }
+
+    #[test]
+    fn broken_shared_link_does_not_block_the_other_files() {
+        let (tmp, old, new) = dirs();
+        let link = old.join("hero").join("a-broken");
+        let missing = tmp.path().join("missing");
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        #[cfg(windows)]
+        assert!(crate::hidden_command("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&missing).output().unwrap().status.success());
+        #[cfg(not(windows))]
+        std::os::unix::fs::symlink(&missing, &link).unwrap();
+        put(&old.join("hero/z-keep"), "picture");
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(read(&new.join("hero/z-keep")), "picture");
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    }
+
+    #[test]
+    fn shared_copy_rechecks_the_folder_before_accepting_a_child() {
+        let (tmp, old, new) = dirs();
+        let folder = tmp.path().join("first");
+        let other = tmp.path().join("second");
+        let link = old.join("hero");
+        #[cfg(windows)]
+        let point = |link: &Path, target: &Path| assert!(crate::hidden_command("cmd").args(["/c", "mklink", "/J"]).arg(link).arg(target).output().unwrap().status.success());
+        #[cfg(not(windows))]
+        let point = |link: &Path, target: &Path| std::os::unix::fs::symlink(target, link).unwrap();
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        put(&other.join("image"), "wrong folder");
+        point(&link, &folder);
+        put(&folder.join("keep"), "original");
+        marker(&new, &["hero"]);
+        let mut m: Marker = serde_json::from_str(&read(&new.join(MARKER))).unwrap();
+        remember_ahead(&link, SystemTime::now(), &mut m, true, &mut Vec::new());
+        point(&folder.join("dangling"), &tmp.path().join("missing"));
+        copy_over(&link, &new.join("hero"), Some(&m)).unwrap();
+        assert_eq!(read(&new.join("hero/keep")), "original");
+        let checked = link.canonicalize().unwrap();
+        assert!(still_bound(&link, &checked, Some(&m)).unwrap());
+        fs::rename(&folder, tmp.path().join("saved")).unwrap();
+        point(&folder, &other);
+        let child = checked.join("image");
+        let dest = new.join("image");
+        copy_bound(&link.join("image"), &child, &dest, Some(&m), &mut vec![checked]).unwrap();
+        assert!(!dest.exists());
+    }
+
+    #[test]
+    fn shared_links_changed_after_the_marker_are_not_followed() {
+        let (t, old, new) = dirs();
+        let original = t.path().join("one");
+        let replacement = t.path().join("two");
+        for dir in [&original, &replacement] { put(&dir.join("image"), "old picture"); }
+        put(&replacement.join("other"), "wrong folder");
+        put(&original.join(SOURCES), r#"{"first":{"size":1,"hash":"a"}}"#);
+        put(&replacement.join(SOURCES), "{}");
+        fs::create_dir_all(&old).unwrap();
+        let link = old.join("hero");
+        #[cfg(windows)]
+        let point = |target: &Path| assert!(crate::hidden_command("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(target).output().unwrap().status.success());
+        #[cfg(not(windows))]
+        let point = |target: &Path| std::os::unix::fs::symlink(target, &link).unwrap();
+        point(&original);
+        let checked = link.canonicalize().unwrap();
+        let mut saved = Marker::default();
+        remember_ahead(&link, SystemTime::now(), &mut saved, true, &mut Vec::new());
+        saved.started_at = Some(SystemTime::now() + Duration::from_secs(1));
+        marker(&new, &["hero"]);
+        let target = new.join(SOURCES);
+        put(&target, "{}");
+        let result = merge_sources_alone(&[link.join(SOURCES)], &target, Some(&saved), |part, text| {
+            #[cfg(windows)]
+            fs::remove_dir(&link)?;
+            #[cfg(not(windows))]
+            fs::remove_file(&link)?;
+            point(&replacement);
+            write_atomic(part, text)
+        });
+        assert_eq!(result, Some(false));
+        assert_eq!(read(&target), "{}");
+        copy_bound(&link, &checked, &new.join("during"), Some(&saved), &mut Vec::new()).unwrap();
+        assert!(!new.join("during/other").exists());
+        move_between(&old, &new).unwrap();
+        assert!(!new.join("hero/image").exists());
+    }
+
+    #[test]
+    fn a_save_on_the_first_tick_of_a_new_marker_is_late() {
+        let (_tmp, old, new) = dirs();
+        let file = old.join("labels.json");
+        let at = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        put(&file, "later");
+        fs::File::options().write(true).open(&file).unwrap().set_modified(at).unwrap();
+        put(&new.join(MARKER), &serde_json::json!({"started":1700000000000u64,"started_at":at,"pending":["labels.json"]}).to_string());
+        move_between(&old, &new).unwrap();
+        assert!(file.exists() && !new.join("labels.json").exists());
+    }
+
+    #[test]
+    fn a_replacement_later_in_the_same_millisecond_stays_behind() {
+        let (_tmp, old, new) = dirs();
+        let file = old.join("labels.json");
+        put(&file, "old");
+        let started = 1700000000000u64;
+        let at = UNIX_EPOCH + Duration::from_millis(started) + Duration::from_micros(200);
+        put(&new.join(MARKER), &serde_json::json!({"started":started,"started_at":at,"pending":["labels.json"]}).to_string());
+        write_atomic(&file, "replacement").unwrap();
+        fs::File::options().write(true).open(&file).unwrap().set_modified(at + Duration::from_micros(200)).unwrap();
+        move_between(&old, &new).unwrap();
+        assert!(file.exists() && !new.join("labels.json").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn long_destinations_move_too() {
+        let (_tmp, old, new) = dirs();
+        let path = PathBuf::from("x".repeat(160)).join("y".repeat(140)).join("a.png");
+        put(&old.join(&path), "content");
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(read(&new.join(path)), "content");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_atomic_save_between_inspection_and_move_stays_with_the_old_app() {
+        let (_tmp, old, new) = dirs();
+        let (file, dest) = (old.join("labels.json"), new.join("labels.json"));
+        put(&file, "initial");
+        marker(&new, &["labels.json"]);
+        let saved = serde_json::from_str(&read(&new.join(MARKER))).unwrap();
+        let seen = fs::symlink_metadata(&file).unwrap();
+        write_atomic(&file, "another app").unwrap();
+        assert!(move_seen(&file, &dest, Some(&saved), true, seen));
+        assert!(file.exists() && !dest.exists());
+        assert_eq!(read(&file), "another app");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn future_created_folders_and_deletions_are_not_new_writes() {
+        use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
+        let (_tmp, old, new) = dirs();
+        for name in ["hero", "previews", "trash/entry"] {
+            let dir = old.join(name);
+            put(&dir.join("a.pak.from"), "original");
+            let f = fs::File::options().access_mode(0x100).custom_flags(0x0200_0000).open(&dir).unwrap();
+            f.set_times(fs::FileTimes::new().set_created(SystemTime::now() + Duration::from_secs(3600))).unwrap();
+        }
+        move_between(&old, &new).unwrap();
+        for name in ["hero", "previews", "trash/entry"] { assert_eq!(read(&new.join(name).join("a.pak.from")), "original"); }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_shared_junction_copies_without_moving_its_target() {
+        let (t, old, new) = dirs();
+        let shared = t.path().join("shared");
+        put(&shared.join("keep.png"), "picture");
+        fs::File::options().write(true).open(shared.join("keep.png")).unwrap().set_modified(SystemTime::now() + Duration::from_secs(3600)).unwrap();
+        fs::create_dir_all(&old).unwrap();
+        assert!(crate::hidden_command("cmd").args(["/c", "mklink", "/J"]).arg(shared.join("loop")).arg(&shared).output().unwrap().status.success());
+        assert!(crate::hidden_command("cmd").args(["/c", "mklink", "/J"]).arg(old.join("hero")).arg(&shared).output().unwrap().status.success());
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_ATTRIBUTES};
+        let link = fs::File::options().access_mode(FILE_WRITE_ATTRIBUTES).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(old.join("hero")).unwrap();
+        link.set_modified(SystemTime::now() + Duration::from_secs(7200)).unwrap();
+        drop(link);
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert_eq!(read(&new.join("hero/keep.png")), "picture");
+        assert!(!new.join("hero/loop").exists());
+        assert!(shared.join("keep.png").is_file());
+    }
+
+    #[test]
+    fn a_late_write_stays_behind_even_on_the_first_transfer() {
+        let (_tmp, old, new) = dirs();
+        let file = old.join("labels.json");
+        put(&file, "first");
+        marker(&new, &["labels.json"]);
+        let saved = serde_json::from_str(&read(&new.join(MARKER))).unwrap();
+        put(&file, "later");
+        move_pending(&old, &new, saved).unwrap();
+        assert_eq!(read(&file), "later");
+        assert!(!new.join("labels.json").exists());
+    }
+
+    #[test]
+    fn shared_copies_also_respect_the_transfer_cutoff() {
+        let (_tmp, old, new) = dirs();
+        for name in ["vfx_settings.json", "hero/picture.png"] { put(&old.join(name), "first"); }
+        marker(&new, &["vfx_settings.json", "hero"]);
+        let saved = serde_json::from_str(&read(&new.join(MARKER))).unwrap();
+        for name in ["vfx_settings.json", "hero/picture.png"] { put(&old.join(name), "later"); }
+        move_pending(&old, &new, saved).unwrap();
+        assert!(!new.join("vfx_settings.json").exists() && !new.join("hero/picture.png").exists());
+    }
+
+    #[test]
+    fn files_already_dated_ahead_come_over_on_the_first_transfer() {
+        let (_tmp, old, new) = dirs();
+        for name in ["labels.json", "previews/a.png", "hero/a.png"] {
+            let file = old.join(name);
+            put(&file, "original");
+            fs::File::options().write(true).open(file).unwrap().set_modified(SystemTime::now() + Duration::from_secs(60)).unwrap();
+        }
+        move_between(&old, &new).unwrap();
+        for name in ["labels.json", "previews/a.png", "hero/a.png"] { assert_eq!(read(&new.join(name)), "original"); }
+    }
+
+    #[test]
+    fn a_write_at_the_next_millisecond_stays_behind() {
+        let (_t, old, new) = dirs();
+        let file = old.join("labels.json");
+        put(&file, "later");
+        let started = 1700000000000;
+        fs::File::options().write(true).open(&file).unwrap().set_modified(UNIX_EPOCH + Duration::from_millis(started + 1)).unwrap();
+        put(&new.join(MARKER), &serde_json::to_string(&Marker { started, pending: vec!["labels.json".into()], ..Marker::default() }).unwrap());
+        assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
+        assert!(file.exists() && !new.join("labels.json").exists());
+    }
+
+    #[test]
     fn what_was_made_in_the_millisecond_the_move_started_still_moves() {
         let (_t, old, new) = dirs();
         put(&old.join(r"trash\held\a.pak"), "mod");
         put(&old.join(r"trash\held\a.pak.from"), r"C:\mods\a.pak");
         let made = fs::metadata(old.join(r"trash\held")).unwrap().created().unwrap();
         let started = made.duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
-        put(&new.join(MARKER), &serde_json::to_string(&Marker { started, pending: vec!["trash".into()] }).unwrap());
+        put(&new.join(MARKER), &serde_json::to_string(&Marker { started, pending: vec!["trash".into()], ..Marker::default() }).unwrap());
         assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
         assert_eq!(read(&new.join(r"trash\held\a.pak")), "mod");
     }

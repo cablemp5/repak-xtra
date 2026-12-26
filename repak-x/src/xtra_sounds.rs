@@ -69,8 +69,24 @@ impl Edit {
 }
 
 fn edits(dir: &Path) -> Result<BTreeMap<String, Edit>, String> {
-    let saved: BTreeMap<String, Edit> = read_list(dir, "edits.json")?.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    Ok(saved.into_iter().filter(|(_, e)| e.checked().is_ok()).collect())
+    read_edits(dir, false)
+}
+
+fn read_edits(dir: &Path, recover: bool) -> Result<BTreeMap<String, Edit>, String> {
+    let Some(bytes) = read_list(dir, "edits.json")? else { return Ok(BTreeMap::new()) };
+    if let Ok(saved) = serde_json::from_slice::<BTreeMap<String, Edit>>(&bytes) {
+        if saved.values().all(|edit| edit.checked().is_ok()) { return Ok(saved); }
+    }
+    if !recover { return Err("The saved trims and volumes in edits.json are damaged.".into()); }
+    // Only an explicit recovery can replace this list. Keep the exact bytes even for a truncated file.
+    use std::io::Write;
+    let mut copy = tempfile::Builder::new().prefix("edits-damaged-").suffix(".json").tempfile_in(dir).map_err(|e| e.to_string())?;
+    copy.write_all(&bytes).and_then(|()| copy.as_file().sync_all()).map_err(|e| e.to_string())?;
+    copy.keep().map_err(|e| e.to_string())?;
+    let saved = serde_json::from_slice::<BTreeMap<String, &serde_json::value::RawValue>>(&bytes).unwrap_or_default()
+        .into_iter().filter_map(|(slot, value)| Some((slot, serde_json::from_str::<Edit>(value.get()).ok()?.checked().ok()?))).collect();
+    save_list(dir, "edits.json", &saved)?;
+    Ok(saved)
 }
 
 fn read_list(dir: &Path, file: &str) -> Result<Option<Vec<u8>>, String> {
@@ -301,9 +317,9 @@ pub(crate) fn vgmstream() -> PathBuf {
 }
 
 #[tauri::command(async)]
-pub fn sounds_state() -> Result<SoundsState, String> {
+pub fn sounds_state(recover: Option<bool>) -> Result<SoundsState, String> {
     let _one = one();
-    let (names, mut edits) = (filled(&dir())?, edits(&dir())?);
+    let (names, mut edits) = (filled(&dir())?, read_edits(&dir(), recover.unwrap_or(false))?);
     edits.retain(|slot, _| names.contains_key(slot));
     let seconds = names.keys().filter_map(|slot| Some((slot.clone(), wav_seconds(&wav_in(&dir(), slot))?))).collect();
     Ok(SoundsState { names, edits, seconds, can_play_original: vgmstream().is_file() })
@@ -712,11 +728,35 @@ mod tests {
         assert_eq!(edits(dir).unwrap().len(), 0, "another upload is never cut like the last one");
         put(dir, id, "a.wav".into(), b"a", Some(cut)).unwrap();
         assert_eq!(edits(dir).unwrap()[id], cut, "Undo brings the edit back");
-        std::fs::write(dir.join("edits.json"), b"{\"comb").unwrap();
-        assert_eq!((edits(dir).unwrap().len(), filled(dir).unwrap().len()), (0, 1), "a list cut short loses the edits, not the sounds");
-        set_edit(dir, id, Some(cut)).unwrap();
         clear(dir, id).unwrap();
         assert_eq!(edits(dir).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn damaged_edits_are_never_replaced_or_built_as_whole_sounds() {
+        let d = tempfile::tempdir().unwrap();
+        let (dir, all) = (d.path(), slots());
+        let id = &all[0].id;
+        let cut = Edit { start: 0.5, end: 1.0, db: 3.0 };
+        put(dir, id, "a.wav".into(), b"a", Some(cut)).unwrap();
+        let file = dir.join("edits.json");
+        for bad in ["{".into(), format!(r#"{{"{id}":{},"bad":{{"db":1e999}}}}"#, serde_json::to_string(&cut).unwrap()),
+            serde_json::json!({id: cut, (&all[1].id): {"start": 0}}).to_string(),
+            serde_json::json!({id: cut, (&all[1].id): Edit { db: 30.0, ..cut }}).to_string()] {
+            std::fs::write(&file, &bad).unwrap();
+            assert!(chosen(dir).is_err());
+            assert!(set_edit(dir, id, None).is_err());
+            assert!(put(dir, id, "b.wav".into(), b"b", None).is_err());
+            assert!(clear(dir, id).is_err());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), bad);
+            assert_eq!(std::fs::read(wav_in(dir, id)).unwrap(), b"a");
+            let kept = read_edits(dir, true).unwrap();
+            assert_eq!(kept.get(id), (bad != "{").then_some(&cut));
+            assert_eq!(edits(dir).unwrap(), kept);
+            assert!(std::fs::read_dir(dir).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with("edits-damaged-")
+                && std::fs::read_to_string(entry.path()).unwrap() == bad));
+            assert_eq!(chosen(dir).unwrap().len(), 1);
+        }
     }
 
     #[test]

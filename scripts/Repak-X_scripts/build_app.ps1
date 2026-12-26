@@ -19,7 +19,7 @@ if (Test-Path $initScript) {
 }
 
 # Publish UAssetTool.dll to target\uassettool, where repak-x\build.rs copies it from
-& (Join-Path $workspaceRoot "scripts\Build-Submodule.ps1")
+try { & (Join-Path $workspaceRoot "scripts\Build-Submodule.ps1") } catch { Write-Error $_; exit 1 }
 if (-not (Test-Path (Join-Path $workspaceRoot "target\uassettool\UAssetTool.dll"))) {
     Write-Host "UAssetTool build failed!" -ForegroundColor Red
     exit 1

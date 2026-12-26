@@ -5699,13 +5699,13 @@ async fn add_tag_to_catalog(
 }
 
 #[tauri::command]
-async fn delete_tag_from_all_mods(
-    tag: String,
+async fn delete_tags_from_all_mods(
+    tags: Vec<String>,
     state: State<'_, Arc<Mutex<AppState>>>,
-) -> Result<xtra_tags::DeletedTag, String> {
+) -> Result<Vec<xtra_tags::DeletedTag>, String> {
     let mut state = state.lock().unwrap();
 
-    xtra_tags::delete_everywhere(&mut state, &tag, save_state).map_err(|e| e.to_string())
+    xtra_tags::delete_everywhere(&mut state, tags, save_state).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -6308,25 +6308,16 @@ fn game_start_info() -> Option<(Option<u64>, u32)> {
         .map(|(time, pid)| ((time > 0).then_some(time), pid))
 }
 
-/// Launch Marvel Rivals via Steam, temporarily skipping the launcher
-///
-/// This function:
-/// 1. Backs up the current launch_record value
-/// 2. DELETES the launch_record file
-/// 3. RECREATES it with "0" to skip the launcher
-/// 4. Launches the game via Steam protocol
-/// 5. Restores the original launch_record after game starts
-///
-/// This ensures the game launches without the launcher when using our app,
-/// but preserves the user's Steam launch settings for manual launches
+/// Skip the launcher for this start while preserving the player's manual launch settings.
 #[tauri::command]
 async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>>>, stretch: Option<[u32; 2]>) -> Result<(), String> {
     use std::process::Command;
+    // repakxtra: a second start can reuse the display guard only after the first
+    // command succeeded or rolled back. The delayed record restore runs separately.
+    static START: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _start = START.lock().await;
     #[cfg(not(windows))]
     let _ = stretch;
-    #[cfg(windows)]
-    let stretch = xtra_stretch::prepare(stretch);
-
     // Get game path (this is the ~mods folder inside Paks)
     let (mods_path, launcher_type) = {
         let state = state.lock().unwrap();
@@ -6335,8 +6326,8 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
 
     #[cfg(windows)]
     let epic_link = if launcher_type == "epic" {
-        let link = xtra_installs::epic_link(&xtra_installs::epic_manifests());
-        Some(link.ok_or("Epic Games has no Marvel Rivals install on this PC. Check Launcher in Settings, or press Play in the Epic Games Launcher.")?)
+        let link = mods_path.parent().and_then(|paks| xtra_installs::epic_link(&xtra_installs::epic_manifests(), paks));
+        Some(link.ok_or("Epic Games has no Marvel Rivals install in the selected folder. Check the game folder and Launcher in Settings.")?)
     } else {
         None
     };
@@ -6365,9 +6356,11 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
         .ok_or_else(|| "Could not determine game root directory".to_string())?;
 
     // Path to launch_record file (in the game root, next to MarvelRivals_Launcher.exe)
-    let launch_record_path = game_root.join("launch_record");
+    let launch_record_path = xtra_launch::record_in(game_root).map_err(|e| e.to_string())?;
 
     // repakxtra: the screen can take a while to change, so nothing waits on launch_record meanwhile
+    #[cfg(windows)]
+    let stretch = xtra_stretch::prepare(stretch);
     #[cfg(windows)]
     if let Some(request) = stretch {
         let app = app.clone();
@@ -6375,39 +6368,13 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
     }
     let failed = |error: String| {
         #[cfg(windows)]
-        if let Some((id, _)) = stretch { xtra_stretch::cancel_stretch(Some(id)); }
+        if let Some((id, _)) = stretch { xtra_stretch::launch_failed(id); }
         error
     };
 
     // Backup original value
     let _launch_record = xtra_launch::file_lock(); // repakxtra
-    let original_value = match std::fs::read_to_string(&launch_record_path) {
-        Ok(content) => {
-            info!("Backed up launch_record value: {}", content.trim());
-            Some(content)
-        }
-        Err(e) => {
-            warn!("Could not read launch_record (file may not exist): {}", e);
-            None
-        }
-    };
-    let launch_id = xtra_launch::begin(original_value); // repakxtra: a second launch or a toggle takes over the restore
-
-    // DELETE the launch_record file
-    if launch_record_path.exists() {
-        if let Err(e) = std::fs::remove_file(&launch_record_path) {
-            error!("Failed to delete launch_record: {}", e);
-            return Err(failed(format!("Failed to delete launch_record: {}", e)));
-        }
-        info!("Deleted launch_record file");
-    }
-
-    // RECREATE it with "0" to skip launcher
-    if let Err(e) = std::fs::write(&launch_record_path, "0") {
-        error!("Failed to recreate launch_record: {}", e);
-        return Err(failed(format!("Failed to recreate launch_record: {}", e)));
-    }
-    info!("Recreated launch_record with value 0 (skip launcher)");
+    let original_value = xtra_launch::skip(&launch_record_path).map_err(|e| failed(format!("Could not set launch_record: {e}")))?;
 
     // Launch the game via selected launcher (running with parent admin rights)
     #[cfg(target_os = "windows")]
@@ -6455,6 +6422,7 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
     // Check launch result
     match launch_result {
         Ok(_) => {
+            let launch_id = xtra_launch::begin(&launch_record_path, original_value);
             info!("Successfully launched Marvel Rivals via Steam");
 
             // Spawn a background task to restore the launch_record after the game starts
@@ -6485,39 +6453,29 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
                         }
                     };
 
-                    let s = System::new_with_specifics(
+                    let mut s = System::new_with_specifics(
                         RefreshKind::new().with_processes(process_refresh),
                     );
 
-                    let mut found = false;
-                    for (_pid, process) in s.processes() {
-                        // CMD parsing for linux
-                        #[cfg(target_os = "linux")]
-                        for arg in process.cmd() {
-                            let arg = arg.to_str().unwrap_or("").to_string();
-                            if arg.to_lowercase().contains("marvel-win64-shipping.exe") {
-                                std::thread::sleep(std::time::Duration::from_secs(2));
-                                found = true;
-                                game_started = true;
-                                break;
-                            }
+                    #[cfg(target_os = "linux")]
+                    let found = s.processes().values().any(|p| p.cmd().iter().any(|arg| {
+                        xtra_launch::game_argument(&arg.to_string_lossy(), p.environ())
+                            .is_some_and(|exe| xtra_launch::started_here(&launch_record_path_clone, &exe))
+                    }));
+                    #[cfg(not(target_os = "linux"))]
+                    let found = {
+                        // Only query executable paths for game processes. An inaccessible
+                        // path uses the timeout instead of releasing another install early.
+                        let ids: Vec<_> = s.processes().values().filter(|p| p.name().to_string_lossy().eq_ignore_ascii_case("marvel-win64-shipping.exe")).map(|p| p.pid()).collect();
+                        if !ids.is_empty() {
+                            s.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&ids), true, ProcessRefreshKind::new().with_exe(sysinfo::UpdateKind::Always));
                         }
-
-                        // for macos and windows
-                        #[cfg(not(target_os = "linux"))]
-                        {
-                            let process_name = process.name().to_string_lossy().to_lowercase();
-                            if process_name == "marvel-win64-shipping.exe" {
-                                info!("Game process detected, waiting 2 more seconds before restoring launch_record");
-                                std::thread::sleep(std::time::Duration::from_secs(2));
-                                found = true;
-                                game_started = true;
-                                break;
-                            }
-                        }
-                    }
-
+                        ids.iter().filter_map(|pid| s.process(*pid)?.exe()).any(|exe| xtra_launch::started_here(&launch_record_path_clone, exe))
+                    };
                     if found {
+                        info!("Game process detected, waiting 2 more seconds before restoring launch_record");
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        game_started = true;
                         break;
                     }
                 }
@@ -6526,17 +6484,9 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
                     warn!("Timeout waiting for game to start, restoring launch_record anyway");
                 }
 
-                // DELETE and RECREATE with original value
                 let _launch_record = xtra_launch::file_lock(); // repakxtra
-                if let Some(original) = xtra_launch::finish(launch_id) { // repakxtra
-                    if launch_record_path_clone.exists() {
-                        if let Err(e) = std::fs::remove_file(&launch_record_path_clone) {
-                            warn!("Failed to delete launch_record for restoration: {}", e);
-                            return;
-                        }
-                    }
-
-                    if let Err(e) = std::fs::write(&launch_record_path_clone, original.trim()) {
+                if let Some(original) = xtra_launch::finish(&launch_record_path_clone, launch_id) { // repakxtra
+                    if let Err(e) = xtra_launch::undo_skip(&launch_record_path_clone, Some(original)) {
                         warn!(
                             "Failed to recreate launch_record with original value: {}",
                             e
@@ -6554,6 +6504,9 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
         }
         Err(e) => {
             error!("Failed to launch game: {}", e);
+            if let Err(restore) = xtra_launch::undo_skip(&launch_record_path, original_value) {
+                return Err(failed(format!("Could not launch the game ({e}) or restore launch_record ({restore}).")));
+            }
             Err(failed(format!(
                 "Failed to launch game. Please ensure Steam is installed. Error: {}",
                 e
@@ -6567,7 +6520,6 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
 #[tauri::command]
 async fn skip_launcher_patch(state: State<'_, Arc<Mutex<AppState>>>) -> Result<bool, String> {
     let _launch_record = xtra_launch::file_lock(); // repakxtra
-    xtra_launch::cancel(); // repakxtra: a launch's pending restore must not undo this toggle
     // Get game path (this is the ~mods folder inside Paks)
     let mods_path = {
         let state = state.lock().unwrap();
@@ -6585,7 +6537,7 @@ async fn skip_launcher_patch(state: State<'_, Arc<Mutex<AppState>>>) -> Result<b
         .ok_or_else(|| "Could not determine game root directory".to_string())?;
 
     // Path to launch_record file
-    let launch_record_path = game_root.join("launch_record");
+    let launch_record_path = xtra_launch::record_in(game_root).map_err(|e| e.to_string())?;
 
     info!("Mods path: {:?}", mods_path);
     info!("Game root: {:?}", game_root);
@@ -6616,6 +6568,7 @@ async fn skip_launcher_patch(state: State<'_, Arc<Mutex<AppState>>>) -> Result<b
     std::fs::write(&launch_record_path, &new_value)
         .map_err(|e| format!("Failed to write launch_record: {}", e))?;
 
+    xtra_launch::cancel(&launch_record_path); // a pending restore must not undo this toggle
     let skip_enabled = new_value == "0";
     info!(
         "Skip launcher patch toggled: {} (value: {})",
@@ -10004,7 +9957,7 @@ fn main() {
             remove_custom_tag,
             get_all_tags,
             add_tag_to_catalog,
-            delete_tag_from_all_mods,
+            delete_tags_from_all_mods,
             xtra_tags::restore_deleted_tags,
             toggle_mod,
             find_project_galacta_in_paks,
