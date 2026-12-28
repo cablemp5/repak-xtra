@@ -889,15 +889,12 @@ mod tests {
         assert!(r.complete && r.files.is_empty() && r.untold.is_empty());
     }
 
-    /// test over the catboy eyes material, cooked before the update; run with --ignored on a PC with the game and an old copy
+    /// test over the catboy eyes material, cooked before the update; run with --ignored on a PC with the game and REPAKXTRA_OLD_LAYOUT_MOD set
     #[tokio::test]
     #[ignore]
     async fn the_catboy_eyes_material_moves_to_the_new_layout() {
         let paks = r"C:\Program Files (x86)\Steam\steamapps\common\MarvelRivals\MarvelGame\Marvel\Content\Paks";
-        let utoc = std::env::var("REPAKXTRA_OLD_LAYOUT_MOD").unwrap_or_else(|_| {
-            let home = std::env::var("USERPROFILE").unwrap_or_default();
-            format!(r"{home}\Programming\Modding\Claude Assisted Mods\Misc\vfxupdate_20261022\iostore\CatboyPantherBodyLights_9999999_P.utoc")
-        });
+        let utoc = std::env::var("REPAKXTRA_OLD_LAYOUT_MOD").expect("set REPAKXTRA_OLD_LAYOUT_MOD to an old mod's .utoc");
         let usmap = crate::vfx_updater::commands::saved_usmap_path().expect("a saved USMAP");
         let work = std::env::temp_dir().join("repakxtra-relayout-test");
         let _ = std::fs::remove_dir_all(&work);
