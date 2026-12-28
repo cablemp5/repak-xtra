@@ -5,6 +5,11 @@
   font-weight: 100 900;
   font-display: swap;
 }
+@font-face {
+  font-family: "BBH Bartle";
+  src: url("fonts/BBHBartle-Regular.ttf") format("truetype");
+  font-display: swap;
+}
 :root {
   --accent: #a855f7; 
   --accent-hover: #b977fa;
@@ -137,6 +142,13 @@ a.pill:hover { color: var(--text); background: var(--hover); }
 b.xt, b.xo { font-weight: inherit; }
 b.xt { color: var(--xtra); }
 b.xo { color: var(--accent); }
+.rx { font-family: "BBH Bartle", sans-serif; font-size: 0.8em; font-weight: 400; letter-spacing: 0; white-space: nowrap; }
+.vs .rx { font-size: 15px; font-weight: 400; letter-spacing: 0; }
+.rx b { font-weight: inherit; color: transparent; background: linear-gradient(to right, #be1c1c, #ff9800, #ffcc00, #ff6b35, #be1c1c) 30% center / 400% auto; -webkit-background-clip: text; background-clip: text; }
+@media (prefers-reduced-motion: no-preference) {
+  .rx b { animation: rx-flow 10s linear infinite; }
+  @keyframes rx-flow { from { background-position: 0% center; } to { background-position: -400% center; } }
+}
 .vs .what { color: var(--muted); font-size: 15px; font-weight: 500; }
 .vs .n { display: block; font-size: 19px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 20px; }
 .vs .price { display: block; margin: 8px 0 0; font-size: clamp(30px, 3.4vw, 44px); font-weight: 800; letter-spacing: -0.04em; line-height: 1; }
@@ -203,6 +215,12 @@ b.xo { color: var(--accent); }
 .shot-img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; }
 .shot figcaption { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; color: var(--muted); }
 .compare, .get, .how { padding: 80px 0 0; }
+.compare { padding-top: 120px; }
+.thanks { padding-top: 104px; }
+.thanks + .tms { padding-top: 136px; }
+.compare h2 + .vs { margin-top: 32px; }
+.vs + .carry-over { margin-top: 20px; font-size: 14px; color: var(--muted); }
+.thanks .carry-over { margin-top: 20px; max-width: 66ch; margin-inline: auto; font-size: 17px; }
 .compare h2, .get h2, .how h2, .faq-sec h2 { font-size: clamp(30px, 3.4vw, 44px); letter-spacing: -0.035em; line-height: 1.05; font-weight: 750; max-width: 22ch; }
 .compare h2 { text-align: center; margin-inline: auto; }
 .get h2 { max-width: none; }
@@ -346,6 +364,8 @@ body:not(.xt-page) video.shot-img { background: var(--panel) url("/og.png") cent
   .pair { gap: 16px; }
   .row { padding: 32px 0; }
   .compare, .get, .how { padding-top: 64px; }
+  .compare:not(.thanks), .thanks + .tms { padding-top: 88px; }
+  .thanks { padding-top: 72px; }
   .nums { gap: 8px; }
   .pill { min-height: 40px; padding: 0 14px 0 12px; font-size: 14px; }
   .pill b { font-size: 15px; }
@@ -356,6 +376,7 @@ body:not(.xt-page) video.shot-img { background: var(--panel) url("/og.png") cent
   .vs .both { display: none; }
   .vs th, .vs td { padding: 12px 8px; }
   .vs .plan { font-size: 15px; }
+  .vs .rx { font-size: 10px; }
   .vs .price { font-size: 24px; }
   .vs :is(td, thead th:not(:first-child)) { width: 25%; text-align: center; }
   .vs td svg { margin-inline: auto; }
@@ -586,7 +607,7 @@ html:has(.lb[open] .lb-controls) { overflow: hidden; }
   .js .vs svg.yes path { stroke-dasharray: 24; stroke-dashoffset: 24; transition: stroke-dashoffset 0.5s var(--ease-out); }
   .js .vs.in svg.yes path { stroke-dashoffset: 0; }
   .vs tbody tr:nth-child(1) svg.yes path { transition-delay: 0.15s; }
-  .vs tbody tr:nth-child(2) svg.yes path { transition-delay: 0.22999999999999998s; }
+  .vs tbody tr:nth-child(2) svg.yes path { transition-delay: 0.23s; }
   .vs tbody tr:nth-child(3) svg.yes path { transition-delay: 0.31s; }
   .vs tbody tr:nth-child(4) svg.yes path { transition-delay: 0.39s; }
   .vs tbody tr:nth-child(5) svg.yes path { transition-delay: 0.47s; }
@@ -596,6 +617,7 @@ html:has(.lb[open] .lb-controls) { overflow: hidden; }
   .vs tbody tr:nth-child(9) svg.yes path { transition-delay: 0.79s; }
   .vs tbody tr:nth-child(10) svg.yes path { transition-delay: 0.87s; }
   .vs tbody tr:nth-child(11) svg.yes path { transition-delay: 0.95s; }
+  .vs tbody tr:nth-child(12) svg.yes path { transition-delay: 1.03s; }
   .shot-img { transition: translate 0.3s var(--ease-out), border-color 0.3s; }
   .shot-img:hover { translate: 0 -4px; border-color: var(--line-strong); }
 }

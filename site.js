@@ -10,7 +10,7 @@
   }
 }
 
-// Live counts, repakxtra page only: shown only when the call answers, never a stale or made-up number. Cached in this tab for 5 minutes.
+// Live counts, repakxtra page only: shown only when the call answers. Cached in this tab for 5 minutes.
 async function cached(key, get) {
   try { const c = JSON.parse(sessionStorage.getItem(key)); if (c && Date.now() - c.t < 300000) return c.v } catch { /* storage off */ }
   const v = await get()
