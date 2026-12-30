@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import Switch from '../components/ui/Switch'
+import Checkbox from '../components/ui/Checkbox'
 import type { LoadoutProps } from './Loadouts'
 import { BLOCKED, BuiltinStatus, PartlyBuilt, TryAgain, builtinAbout, loadBuiltins, retryable, switchedOn, toggleBuiltin, useBuiltinStatus, useBuiltins, useFlash, useRevealed, type Builtin } from './BuiltinMods'
 import { inSettings } from './builtinHome'
@@ -18,16 +18,11 @@ function GameRow({ b, busy, building, blocked, alert, revealed }: RowProps) {
   // working, or off: what it does. Anything else: where it stands
   const plain = !building && !slow && !warn && (!b.on || b.current)
   return (
-    <div ref={row} className={`xs-row gm-row${blocked ? ' is-locked' : ''}`} title={blocked ? BLOCKED : undefined}
-      onClick={e => { if (!(e.target as Element).closest('button, .repakx-switch')) toggle() }}>
-      <div className="xs-text">
-        <span className="xs-label">{name}<PartlyBuilt b={b} /></span>
-        {plain ? <span className="setting-subtext" title={text}>{what}</span> : <BuiltinStatus text={text} warn={warn} building={building} />}
-      </div>
-      <div className="gm-side">
-        {warn && !building && retryable(b.error) && <TryAgain b={b} blocked={blocked} alert={alert} />}
-        <Switch size="sm" checked={on} isDisabled={blocked} disabled={busy || blocked} onChange={toggle} aria-label={name} title={blocked ? BLOCKED : on ? 'Turn off' : 'Turn on'} />
-      </div>
+    <div ref={row} className="setting-item gm-row" title={blocked ? BLOCKED : undefined}>
+      <Checkbox checked={on} isDisabled={blocked} disabled={busy || blocked} onChange={toggle}><span>{name}<PartlyBuilt b={b} /></span></Checkbox>
+      {plain ? <p className="setting-subtext" title={text}>{what}</p>
+        : <div className="setting-subtext gm-state"><BuiltinStatus text={text} warn={warn} building={building} />
+          {warn && !building && retryable(b.error) && <TryAgain b={b} blocked={blocked} alert={alert} />}</div>}
     </div>
   )
 }
@@ -45,18 +40,16 @@ function ShaderCache({ blocked, alert }: Pick<RowProps, 'blocked' | 'alert'>) {
       setBusy(false)
     }
   }
-  return <div className="xs-row gm-row gm-cache">
+  return <div className="xs-row">
     <div className="xs-text">
       <span className="xs-label">Shader cache</span>
       <span className="setting-subtext">{blocked ? 'Close Marvel Rivals to clear its shader cache.' : 'Can fix flicker and crashes. The next launch may stutter.'}</span>
     </div>
-    <div className="gm-side">
-      <button type="button" className="action-btn" disabled={blocked || busy} onClick={() => void clear()}>{busy ? 'Clearing…' : 'Clear shader cache'}</button>
-    </div>
+    <button type="button" className="action-btn" disabled={blocked || busy} onClick={() => void clear()}>{busy ? 'Clearing…' : 'Clear shader cache'}</button>
   </div>
 }
 
-/** Settings > General > Game: the built-in mods as switches, and stretched resolution with its own options. */
+/** Settings > General > Game: the built-in mods as checkboxes, and stretched resolution with its own options. */
 export default function GameGroup({ blocked, alert }: { blocked: boolean; alert: LoadoutProps['alert'] }) {
   const { list: all, busy, building } = useBuiltins()
   const list = all.filter(b => inSettings(b.id))
@@ -66,7 +59,7 @@ export default function GameGroup({ blocked, alert }: { blocked: boolean; alert:
   return (
     <div className="setting-section" data-search="built-in mods">
       <h3>Game</h3>
-      <div className="setting-group gm-group">
+      <div className="setting-group">
         {list.map(b => <GameRow key={b.id} b={b} busy={busy.has(b.id)} building={building.has(b.id)} blocked={blocked} alert={alert} revealed={revealed === b.id} />)}
         {supportsStretch() && <ShaderCache blocked={blocked} alert={alert} />}
         {supportsStretch() && <StretchSetting gameRunning={blocked} alert={alert} />}

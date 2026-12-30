@@ -119,7 +119,7 @@ export default function StretchSetting({ gameRunning, alert }: { gameRunning: bo
     : gameRunning ? `${CLOSE_FIRST}.${choice ? ' You can still turn it off.' : ''}`
     : choice && partial ? 'Only some of your monitors support this shape.' : '')
   return <div className="setting-item gm-stretch">
-      <span className="xs-label-row"><span className="xs-label">Stretched resolution</span><span className="exp-tag"><TriangleAlert size={12} aria-hidden="true" />Experimental</span></span>
+      <h4>Stretched resolution<span className="exp-tag"><TriangleAlert size={12} aria-hidden="true" />Experimental</span></h4>
       <p className="setting-hint">Launching from here switches Rivals to Borderless. Your desktop stretches too, from Launch until you close the game.</p>
       <div className="segmented-control" role="group" aria-label="Stretched resolution on launch" style={{ maxWidth: '520px' }}>
         {['Off', '16:10', '4:3'].map(label => {

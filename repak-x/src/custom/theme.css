@@ -2326,7 +2326,7 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .ia-caret { flex: none; transition: transform 150ms ease; }
 .ia.is-open .ia-caret { transform: rotate(90deg); }
 .ia-on { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
-.sr-adv { max-width: 520px; padding: 0 !important; border: none !important; }
+.sr-adv { max-width: 520px; padding: 12px 0 0 !important; border: none !important; }
 .sr-adv .t-acc-panel-inner > :first-child { margin-top: 12px; }
 .sr-adv .t-acc-panel-inner:has(.custom-dropdown-menu, :focus-visible) { overflow: visible; position: relative; z-index: 1; }   /* the open list and the focus ring reach past the fold */
 .sr-row { display: flex; align-items: center; gap: 12px; margin: 8px 0; font-size: var(--fs-body); }
@@ -2584,17 +2584,14 @@ button.btn-icon, .copy-paths-btn.icon-only { width: 36px !important; min-width: 
 
 /* Settings > Help & Community: rows like every other section (label, gray note, button); buttons in regular weight */
 .settings-content .xs-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; }
-/* Settings > General > Game (GameGroup.tsx): one switch per row, hairlines between, the whole row clickable */
-.settings-content .gm-group { gap: 0 !important; }
-.settings-content .gm-row { padding: 8px 0; min-height: 56px; box-sizing: border-box; cursor: pointer; }
-.settings-content .gm-row.gm-cache { cursor: default; }
-.settings-content .gm-row.is-locked { cursor: not-allowed; }
-.settings-content .gm-row + .gm-row, .settings-content .gm-row + .gm-stretch { border-top: 1px solid var(--panel-border); }
+/* Settings > General > Game (GameGroup.tsx): the checkbox rows of the other pages, with a built-in's state in place of its description */
 .settings-content .gm-row.is-flash { box-shadow: 0 0 0 1px var(--accent-primary); transition: box-shadow var(--reveal-dur) var(--reveal-ease); }
-.settings-content .gm-side { flex: none; display: flex; align-items: center; gap: 12px; }
-.settings-content .gm-side .repakx-switch-control { height: 24px !important; min-height: 0 !important; }
-.settings-content .gm-row .bi-status { white-space: normal; }
-.settings-content .gm-stretch { padding: 16px 0 0; }
+.settings-content .gm-state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.settings-content .gm-state .bi-status { font-size: inherit; white-space: normal; }
+.settings-content .gm-stretch { margin-top: 8px; }
+.gm-stretch h4 { display: flex; align-items: center; gap: 8px; }
+.gm-stretch .segmented-control { margin-top: 8px; }
+.gm-stretch .segmented-control + .setting-hint { margin-top: 8px; }
 .gm-stretch .setting-warn:has(button) { align-items: center; }   /* the button makes the line taller than the icon's */
 .gm-stretch .setting-warn button { vertical-align: middle; }
 /* Support and Star stand apart from the Discord servers above them: a group of their own (Common Region) */
