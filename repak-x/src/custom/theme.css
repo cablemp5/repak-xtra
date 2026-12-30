@@ -2984,12 +2984,12 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 .mod-type-badge.broken-badge.is-waiting, [data-theme="light"] .mod-type-badge.broken-badge.is-waiting { color: var(--text-secondary) !important; border-color: color-mix(in srgb, var(--text-secondary), transparent 60%) !important; }
 /* the Mod Updater tab's count while mods need an update (custom/vfx/VfxNotice.tsx) */
 .view-tabs .hdr-count { margin-left: 8px; }
-/* a header button's count: the filter chip in amber (mods to update) or red (conflicts) */
+/* a header button's count: the filter chip in yellow (mods to update) or red (conflicts) */
 .hdr-count { margin-left: 0; font-weight: 600; pointer-events: none; animation: t-rise-in var(--stagger-dur) var(--stagger-ease) backwards; }
-.hdr-count.is-amber { background: color-mix(in srgb, #f5a524, transparent 84%); color: #f5a524; }
+.hdr-count.is-amber { background: color-mix(in srgb, #f5d342, transparent 84%); color: #f5d342; }   /* .vfx-notice's yellow (vfx.css) */
 .hdr-count.is-red { background: color-mix(in srgb, #f2555a, transparent 84%); color: #ff7b7f; }
 html[data-motion="off"] .hdr-count { animation: none; }
-[data-theme="light"] .hdr-count.is-amber { color: #b26b00; }
+[data-theme="light"] .hdr-count.is-amber { color: #665400; }
 [data-theme="light"] .hdr-count.is-red { color: #c4282e; }
 .mod-state-filter button.is-broken { color: #f5d342; }
 .mod-state-filter button.is-broken .mod-state-count { color: #f5d342; }
@@ -3168,7 +3168,7 @@ button.mod-type-badge { display: inline-flex; align-items: center; min-height: 0
 
 /* Every loading bar in the app has a plain accent fill: no shimmer or light on a bar, its movement is the work's own
    (it eases to each report). The text that says what is loading shimmers (transitions.dev: Shimmer): install
-   progress toasts, the log bar, the app update, the tools. */
+   progress toasts, the log bar, the app update, the tools. A toast with a second line shimmers there, its title stays still. */
 .toast-item.is-working .toast-progress-bar,
 .log-drawer-progress-bar:not(.indeterminate),
 .progress-bar-fill,
@@ -3179,7 +3179,8 @@ button.mod-type-badge { display: inline-flex; align-items: center; min-height: 0
   animation: none !important;
 }
 .toast-item.is-working .toast-progress-bar { transition: transform 0.3s ease-out; } /* its reports come seconds apart: it eased 0.1 s, a jump */
-.toast-item.is-working .toast-title,
+.toast-item.is-working .toast-description,
+.toast-item.is-working .toast-title:last-child,
 .log-drawer-header.is-loading .log-drawer-status-text,
 .transfer-progress-view .progress-info span:first-child,
 .download-progress .progress-text,
@@ -3191,10 +3192,11 @@ button.mod-type-badge { display: inline-flex; align-items: center; min-height: 0
   -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
   animation: t-shimmer var(--shimmer-dur, 2s) var(--shimmer-ease, linear) infinite;
 }
+.toast-item.is-working .toast-description .su-link { -webkit-text-fill-color: currentColor; }   /* its link keeps its own color */
 html[data-motion="off"] .toast-item.is-working .toast-progress-bar, html[data-motion="off"] .log-drawer-progress-bar,
 html[data-motion="off"] .progress-bar-fill, html[data-motion="off"] .download-progress .progress-fill,
 html[data-motion="off"] .repakx-progress-indicator, html[data-motion="off"] .upd-bar i, html[data-motion="off"] .su-bar i,
-html[data-motion="off"] .toast-item.is-working .toast-title, html[data-motion="off"] .log-drawer-header.is-loading .log-drawer-status-text,
+html[data-motion="off"] .toast-item.is-working .toast-description, html[data-motion="off"] .toast-item.is-working .toast-title:last-child, html[data-motion="off"] .log-drawer-header.is-loading .log-drawer-status-text,
 html[data-motion="off"] .transfer-progress-view .progress-info span:first-child, html[data-motion="off"] .download-progress .progress-text,
 html[data-motion="off"] .upd-progress > span, html[data-motion="off"] .repakx-progress-label { animation: none !important; background-position: 50% 0 !important; }
 
