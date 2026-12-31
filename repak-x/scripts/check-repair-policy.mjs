@@ -27,7 +27,7 @@ function declaration(file, name) {
   const check = declaration(file, 'usmapCheck')
   const browse = declaration(file, 'browseUsmap').replace("await import('@tauri-apps/plugin-dialog')", "dialog")
   let finish, choice = 'A'
-  const api = { selection: { current: 0 }, dialog: { open: async () => 'B' },
+  const api = { selection: { current: 0 }, usmapRef: { current: 'A' }, dialog: { open: async () => 'B' },
     invoke: async name => name === 'vfx_check_usmap_update' ? new Promise(resolve => { finish = resolve }) : {},
     setChecking() {}, setUsmapInfo() {}, setReload() {}, mappingsChanged() {}, addLog() {}, setUsmap(path) { choice = path } }
   const ui = vm.runInNewContext(compile(`({check: ${check}, browse: ${browse}})`), api)

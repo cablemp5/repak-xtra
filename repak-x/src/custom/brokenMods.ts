@@ -136,12 +136,12 @@ export const VERDICTS_CHANGED = 'xtra-verdicts-changed'
 export const verdictsChanged = () => emit(VERDICTS_CHANGED).catch(() => {})
 export const mappingsChanged = async () => {
   await emit(VERDICTS_CHANGED, 'mappings').catch(() => {})
-  await rescanVerdicts()
+  await rescanVerdicts('mappings')
 }
 
 /** Scan sends it: the Library runs every check again; force names the mods whose records were dropped and must be read fresh */
 export const VERDICTS_RESCAN = 'xtra-verdicts-rescan'
-export const rescanVerdicts = () => emit(VERDICTS_RESCAN, []).catch(() => {})
+export const rescanVerdicts = (reason?: 'mappings') => emit(VERDICTS_RESCAN, reason ?? []).catch(() => {})
 export const rescanForced = (force: string[]) => emit(VERDICTS_RESCAN, force)
 export const SCAN_FINDINGS = 'repakxtra-scan-findings'
 /** a Mod Updater Scan that stopped with mods left: Resume scans those again; any other run scans every mod and drops them */
@@ -210,7 +210,7 @@ export function useBrokenWatch(mods: Row[], details: () => Promise<void>) {
     if (!key) {
       if (seen) seen = new Set()
       // A cancelled scan can outlive the last mod. Resume must still release the backend hold.
-      const off = listen(VERDICTS_RESCAN, () => { void releaseScan().then(() => scanEnded(true, false)) })
+      const off = listen(VERDICTS_RESCAN, e => { if (e.payload !== 'mappings' || !scanHeld()) void releaseScan().then(() => scanEnded(true, false)) })
       return () => { void off.then(f => f()) }
     }
     let live = true
@@ -386,10 +386,11 @@ export function useBrokenWatch(mods: Row[], details: () => Promise<void>) {
     })
     const again = listen(VERDICTS_CHANGED, () => { void check() })
     // a forced refresh or Resume: checks the header paused or cancelled run again
-    const rescan = listen<string[] | null>(VERDICTS_RESCAN, e => {
+    const rescan = listen<string[] | 'mappings' | null>(VERDICTS_RESCAN, e => {
+      if (e.payload === 'mappings' && scanHeld()) return
       // The Library owns the stopped scope even when Resume was clicked in Mod Updater.
       if (e.payload === null) stoppedScope.forEach(p => forced.add(norm(p)))
-      else if (!e.payload.length) whole = asked = true
+      else if (e.payload === 'mappings' || !e.payload.length) whole = asked = true
       else for (const p of e.payload) { forced.add(norm(p)); fresh.add(norm(p)) }
       void releaseScan().then(() => full())
     })

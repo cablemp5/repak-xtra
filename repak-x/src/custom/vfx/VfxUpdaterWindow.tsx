@@ -16,7 +16,7 @@ import { FIXED_EVENT, PROGRESS_EVENT, STOP_EVENT, onHandoff, onReport, takeHando
 import { WAITS, cantText, patchDay, plural, progressText } from './updaterText'
 import { canRetry, failText } from './failureText'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, setUpdateActive, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
-import { NEVER_TOUCH, leftOut, neverStates, STEPS, failedNext, fixVfxMod, neverTouched, readAhead, readAheadDone, refusal, repairOutcome, runsAhead, type AssetKind, type FixOptions, type VfxReport } from './pipeline'
+import { NEVER_TOUCH, compareMappingBuild, leftOut, neverStates, STEPS, failedNext, fixVfxMod, neverTouched, readAhead, readAheadDone, refusal, repairOutcome, runsAhead, type AssetKind, type FixOptions, type VfxReport } from './pipeline'
 import { live as dismissals, noticeKey as norm, reasonHash } from '../updateDismiss'
 import { actionNeeds, addRows, dismissedKeys, keepAsked, moveModRow, riskyRowVerdicts, sameFiles, shownNeeds } from './queue'
 import { endUpdate, ENCRYPTED, onItsWay as updateOnItsWay, startUpdates, SCAN_FINDINGS, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, mappingsChanged, rescanForced, resumeScan, skipsUpdater, useBrokenVersion, verdictsChanged } from '../brokenMods'
@@ -451,7 +451,7 @@ export function VfxUpdaterPanel() {
       setReload(n => n + 1)
     }
     // VERDICTS_RESCAN: the main window's USMAP watch downloaded new mappings (usmapWatch.ts)
-    const uns = [listen(VERDICTS_CHANGED, again), listen<string[] | null>(VERDICTS_RESCAN, e => { if (!e.payload?.length) again() })]
+    const uns = [listen(VERDICTS_CHANGED, again), listen<string[] | 'mappings' | null>(VERDICTS_RESCAN, e => { if (e.payload === 'mappings' || !e.payload?.length) again() })]
     return () => { uns.forEach(un => void un.then(f => f())) }
   }, [])
   const [loadError, setLoadError] = useState<string | null>(null) // the mods folder could not be read (the last list stays)
@@ -514,7 +514,15 @@ export function VfxUpdaterPanel() {
     const before = selection.current
     const set = invoke<{ usmapPath?: string | null }>('vfx_get_settings').then(s => { if (before === selection.current && s?.usmapPath) setUsmap(s.usmapPath) }).catch(() => {})
     const check = invoke<Usmap>('vfx_check_usmap_update', { force: false })
-      .then(r => { if (before !== selection.current) return; setUsmapInfo(r); if (r.localPath && !r.skipped) setUsmap(r.localPath) })
+      .then(r => {
+        if (before !== selection.current) return
+        setUsmapInfo(r)
+        if (r.localPath && !r.skipped) {
+          const changed = r.updated || r.localPath !== usmapRef.current
+          setUsmap(r.localPath)
+          if (changed) void mappingsChanged()
+        }
+      })
       .catch(e => addLog(`USMAP check failed: ${e}`, 'warning'))
     void Promise.all([set, check]).then(() => setChecking(false)) // both: until then a missing file is not known to be missing
   }, [addLog])
@@ -690,13 +698,16 @@ export function VfxUpdaterPanel() {
 
   const usmapCheck = async (force: boolean) => {
     const before = selection.current
+    const previous = usmapRef.current
     setChecking(true)
     try {
       const r = await invoke<Usmap>('vfx_check_usmap_update', { force })
       if (before !== selection.current) return
       setUsmapInfo(r)
-      if (r.localPath && !r.skipped) setUsmap(r.localPath)
-      if (r.updated) { setReload(n => n + 1); void mappingsChanged() } // the same path can hold new mappings
+      if (r.localPath && !r.skipped) {
+        setUsmap(r.localPath)
+        if (r.updated || r.localPath !== previous) { setReload(n => n + 1); void mappingsChanged() }
+      }
       addLog(r.message, r.updated || r.upToDate ? 'success' : 'warning')
     } catch (e) { addLog(`USMAP fetch failed: ${e}`, 'warning') } finally { setChecking(false) }
   }
@@ -1062,7 +1073,9 @@ export function VfxUpdaterPanel() {
   const todo = [...new Set([...sent.filter(m => !waits.has(rowKey(m)) && !onItsWay(m)), ...needing])].filter(ticked)
   const tick = (ms: Mod[], on: boolean) => setTicks(t => new Map([...t, ...ms.map(m => [rowKey(m), on] as const)]))
   const cl = usmapCl(usmap ? fileName(usmap) : null) // the file in use, not the last download
-  const behind = cl && build?.cl && cl < build.cl
+  const mappingOrder = compareMappingBuild(cl, build?.cl)
+  const behind = mappingOrder === -1
+  const mismatched = mappingOrder !== null && mappingOrder !== 0
   const idle = !busy && !holding && !job
   const update = (keys: string[], own: boolean, policy?: RepairPolicy) => { if (!idle) return; cue('select'); setNow({ phase: 'starting', total: keys.length }); setJob({ keys, own, policy }) }
 
@@ -1234,13 +1247,12 @@ export function VfxUpdaterPanel() {
             </Section>
             <Section title="Game mappings" about="A file that lets updates read the game. Get newer ones if updates keep failing.">
               <div className="vf-usmap">
-                {/* older than the game: a warning mark, never the green check */}
-                <span className={`su-part-mark${usmapOk && !behind ? ' is-ok' : ''}${usmapOk && behind ? ' is-behind' : ''}`} role="img" aria-label={!usmapOk ? 'Missing' : behind ? 'Older than the game' : 'Ready'}>
-                  {usmapOk && (behind ? <AlertTriangle size={13} strokeWidth={2.25} /> : <Check size={14} strokeWidth={2.5} />)}
+                <span className={`su-part-mark${usmapOk && !mismatched ? ' is-ok' : ''}${usmapOk && mismatched ? ' is-behind' : ''}`} role="img" aria-label={!usmapOk ? 'Missing' : mismatched ? 'Different game build' : 'Ready'}>
+                  {usmapOk && (mismatched ? <AlertTriangle size={13} strokeWidth={2.25} /> : <Check size={14} strokeWidth={2.5} />)}
                 </span>
                 <div className="su-part-text">
-                  <b title={usmap ?? undefined}>{!usmap ? 'No game mappings chosen' : behind ? 'Older than your game' : cl && build?.cl ? 'Matches your game' : usmapRelease(fileName(usmap)) ?? fileName(usmap)}</b>
-                  <span>{usmap ? [cl && `Build ${cl}`, behind && `the game is on ${build!.cl}`].filter(Boolean).join(' · ') || fileName(usmap) : 'Get newer mappings downloads them from rivals-depot'}</span>
+                  <b title={usmap ?? undefined}>{!usmap ? 'No game mappings chosen' : behind ? 'Older than your game' : mismatched ? 'Newer than your game' : mappingOrder === 0 ? 'Matches your game' : usmapRelease(fileName(usmap)) ?? fileName(usmap)}</b>
+                  <span>{usmap ? [cl && `Build ${cl}`, mismatched && `the game is on ${build!.cl}`].filter(Boolean).join(' · ') || fileName(usmap) : 'Get newer mappings downloads them from rivals-depot'}</span>
                 </div>
                 <span className="su-part-links">
                   <button type="button" className="su-link" disabled={checking || busy} onClick={() => usmapCheck(true)} title="Download the newest game mappings from rivals-depot and use them">{checking ? 'Checking…' : 'Get newer mappings'}</button>

@@ -20,13 +20,26 @@ function declarations(file, names) {
 
 export default async function checkLibrary(server) {
   {
+    const code = declarations('custom/vfx/VfxUpdaterWindow.tsx', ['usmapCheck'])
+    let restarted = 0
+    const context = {
+      selection: { current: 0 }, usmapRef: { current: 'old.usmap' },
+      invoke: async () => ({ updated: false, upToDate: true, skipped: false, localPath: 'cached-current.usmap' }),
+      setChecking() {}, setUsmapInfo() {}, setUsmap() {}, setReload() {}, addLog() {},
+      mappingsChanged: async () => { restarted++ },
+    }
+    vm.runInNewContext(code + '\nglobalThis.fetchMappings = usmapCheck', context)
+    await context.fetchMappings(true)
+    assert.equal(restarted, 1, 'an already-downloaded mapping that is selected still restarts layout checks')
+  }
+  {
     const code = declarations('custom/brokenMods.ts', ['VERDICTS_CHANGED', 'mappingsChanged', 'VERDICTS_RESCAN', 'rescanVerdicts'])
     const calls = []
     const context = { emit: async (...args) => { calls.push(args) } }
     vm.runInNewContext(code.replace(/^export /gm, '') + '\nglobalThis.publishMappings = mappingsChanged', context)
     await context.publishMappings()
     assert.equal(JSON.stringify(calls), JSON.stringify([
-      ['xtra-verdicts-changed', 'mappings'], ['xtra-verdicts-rescan', []],
+      ['xtra-verdicts-changed', 'mappings'], ['xtra-verdicts-rescan', 'mappings'],
     ]), 'selecting mappings starts the waiting layout checks again')
   }
   {
