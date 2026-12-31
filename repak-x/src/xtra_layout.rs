@@ -1,5 +1,5 @@
 //! repakxtra: May crash from what a game update changed, not from dates. A Blueprint mod carries whole copies of game
-//! classes. When an update gives the game's copy a function, a variable, a widget or a table row the mod's copy lacks,
+//! classes. When an update gives the game's copy a function, a variable or a widget the mod's copy lacks,
 //! or saves an object in a layout the mod's copy no longer reads as, the game's other code reaches for what is not
 //! there and the game can crash. So the mod's copy and the game's current copy of each Blueprint, Widget, DataTable and
 //! StringTable package it replaces are read as JSON through UAssetTool with the game's USMAP and compared (the way
@@ -28,11 +28,8 @@ pub(crate) enum Kind {
     Signature,
     /// The class a Blueprint class derives from
     Parent,
-    Row,
     /// A DataTable's row struct
     RowStruct,
-    /// A StringTable key
-    Key,
     /// An object the package imports. Not a verdict on its own (a mod may drop a reference on purpose)
     Import,
     /// An object the game's current layout reads in the game's copy but not in the mod's: saved for an older layout
@@ -62,17 +59,6 @@ fn has_flag(p: &Value, flag: &str) -> bool {
 
 fn arr(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or(&[])
-}
-
-/// The names `of` each item holds.
-fn names<'a>(items: &'a [Value], of: fn(&Value) -> &Value) -> Vec<&'a str> {
-    items.iter().filter_map(|i| of(i).as_str()).collect()
-}
-
-/// Those of `game` that `ours` lacks, without case.
-fn lacking<'a>(game: &[&'a str], ours: &[&str]) -> impl Iterator<Item = &'a str> {
-    let ours: HashSet<String> = ours.iter().map(|s| s.to_ascii_lowercase()).collect();
-    game.to_vec().into_iter().filter(move |s| !ours.contains(&s.to_ascii_lowercase()))
 }
 
 /// A package's JSON (UAssetTool to_json): its exports and imports, addressed the way the package does (1-based exports,
@@ -253,14 +239,6 @@ pub(crate) fn compare<'a>(game: &'a Value, ours: &'a Value) -> Vec<Finding> {
                         out.push(found(Kind::RowStruct, "row struct", true));
                     }
                 }
-                // Columns are not compared: a row leaves out the values at their default, so no row lists them all. A
-                // changed row struct leaves the mod's table unreadable (Layout) instead
-                let (grows, orows) = (arr(&e["Table"]["Data"]), arr(&oe["Table"]["Data"]));
-                out.extend(lacking(&names(grows, |r| &r["Name"]), &names(orows, |r| &r["Name"])).map(|r| found(Kind::Row, r, false)));
-            }
-            "StringTableExport" => {
-                let keys = |x: &'a Value| names(arr(&x["Table"]["Value"]), |kv| &kv[0]);
-                out.extend(lacking(&keys(e), &keys(oe)).map(|k| found(Kind::Key, k, false)));
             }
             _ => {}
         }
@@ -305,9 +283,7 @@ fn noun(kind: Kind) -> &'static str {
         Kind::Function => "function",
         Kind::Signature => "function signature",
         Kind::Parent => "parent class",
-        Kind::Row => "row",
         Kind::RowStruct => "row struct",
-        Kind::Key => "text key",
         Kind::Import => "import",
         Kind::Layout => "object",
     }
@@ -564,7 +540,7 @@ fn again(d: &Done, key: &str) -> bool {
 
 fn current<'a>(all: &'a HashMap<String, Done>, utoc: &Path, game_updated: u64, usmap: &str, generation: &str) -> Option<&'a Done> {
     crate::xtra_broken::record_of(all, utoc, usmap)
-        .filter(|d| crate::xtra_broken::file_stamp(utoc) == Some((d.size, d.modified)) && game_updated <= d.game && d.usmap == usmap && d.generation == generation)
+        .filter(|d| crate::xtra_broken::file_stamp(utoc) == Some((d.size, d.modified)) && game_updated <= d.game && d.usmap == usmap && d.generation == generation && d.parser == crate::xtra_vfx::parser_id())
 }
 
 /// This decoder's newest record for the mod at `utoc` as the file it is now, from an earlier game or USMAP: it carries
@@ -853,7 +829,7 @@ mod tests {
     }
 
     #[test]
-    fn table_rows_row_structs_and_text_keys_the_mod_lacks() {
+    fn a_table_entry_removal_needs_its_own_layout_evidence() {
         let table = |rows: &[&str], cols: &[&str], strukt: &str| {
             let rows: Vec<Value> = rows.iter().map(|r| json!({ "Name": r, "Value": cols.iter().map(|c| json!({ "Name": c })).collect::<Vec<_>>() })).collect();
             json!({
@@ -865,13 +841,16 @@ mod tests {
         let game = table(&["1011", "1026"], &["HeroName", "SkinSpecs"], "MarvelHeroSkinTable");
         assert_eq!(
             kinds(&compare(&game, &table(&["1011"], &["HeroName"], "MarvelHeroSkinTable"))),
-            vec![(Kind::Row, "1026", false)],
-            "a row without SkinSpecs left it at its default: not a missing column"
+            vec![],
+            "a removed row and a field left at its default do not change the format"
         );
         assert_eq!(kinds(&compare(&game, &table(&["1011", "1026"], &["HeroName", "SkinSpecs"], "OldStruct"))), vec![(Kind::RowStruct, "row struct", true)]);
         let st = |keys: &[&str]| json!({ "Exports": [{ "$type": "UAssetAPI.ExportTypes.StringTableExport, UAssetAPI", "ObjectName": "ST", "OuterIndex": 0,
             "Table": { "Value": keys.iter().map(|k| json!([k, "text"])).collect::<Vec<_>>() } }], "Imports": [] });
-        assert_eq!(kinds(&compare(&st(&["A_Name", "B_Name"]), &st(&["a_name"]))), vec![(Kind::Key, "B_Name", false)], "keys compare without case");
+        assert!(compare(&st(&["A_Name", "B_Name"]), &st(&["a_name"])).is_empty());
+        let mut unreadable = game.clone();
+        unreadable["Exports"][0]["$type"] = json!("UAssetAPI.ExportTypes.RawExport, UAssetAPI");
+        assert_eq!(kinds(&compare(&game, &unreadable)), vec![(Kind::Layout, "SkinTable", true)]);
     }
 
     #[test]
@@ -896,7 +875,7 @@ mod tests {
         let after = reason(&[("WBP_X".into(), funcs.clone())], false).unwrap();
         assert!(after.contains("It was made from older game files, and the game can crash") && !after.contains("before a game update"), "{after}");
         let mixed = vec![f(Kind::Variable, "V"), f(Kind::Function, "F"), Finding { kind: Kind::Layout, what: "Default__X".into(), changed: true }];
-        let r = reason(&[("BP_Small".into(), vec![f(Kind::Row, "1")]), ("BP_X".into(), mixed)], true).unwrap();
+        let r = reason(&[("BP_Small".into(), vec![f(Kind::Variable, "1")]), ("BP_X".into(), mixed)], true).unwrap();
         assert!(r.starts_with("The game's BP_X has 1 variable and 1 function this copy lacks (V, F). 1 object in it is saved in an older layout"), "{r}");
         assert!(r.contains("1 more of its files differs from"), "{r}");
         let layout: Vec<Finding> = (0..5).map(|i| Finding { kind: Kind::Layout, what: format!("O{i}"), changed: true }).collect();
@@ -935,7 +914,7 @@ mod tests {
         file("Odd_UPDATED.pak");
         let update = file("Odd_UPDATED.utoc");
         let (size, modified) = crate::xtra_broken::file_stamp(&own).unwrap();
-        let done = Done { size, modified, game: 200, generation: "stock".into(), usmap: "u1".into(), reason: Some("changed".into()), partial: false, parser: String::new() };
+        let done = Done { size, modified, game: 200, generation: "stock".into(), usmap: "u1".into(), reason: Some("changed".into()), partial: false, parser: crate::xtra_vfx::parser_id().into() };
         let mut all = HashMap::from([(crate::xtra_broken::decoder_key(&update, "u1"), done.clone())]);
         assert_eq!(unchecked_toc(&original, &all, 200, "u1", "stock"), Some(own.clone()));
         all.insert(crate::xtra_broken::decoder_key(&own, "u1"), done);
@@ -948,7 +927,7 @@ mod tests {
         let (store, utoc) = (dir.path().join("layout.json"), dir.path().join("Bp_9999999_P.utoc"));
         std::fs::write(&utoc, b"toc").unwrap();
         let (size, modified) = crate::xtra_broken::file_stamp(&utoc).unwrap();
-        let done = |reason: Option<&str>, partial| Done { size, modified, game: 200, generation: "stock".into(), usmap: "u1".into(), reason: reason.map(Into::into), partial, parser: String::new() };
+        let done = |reason: Option<&str>, partial| Done { size, modified, game: 200, generation: "stock".into(), usmap: "u1".into(), reason: reason.map(Into::into), partial, parser: crate::xtra_vfx::parser_id().into() };
         let mut all = HashMap::new();
         assert_eq!(found_now(&all, &utoc, 200, "u1", "stock"), None, "never checked");
         remember(&store, &mut all, &utoc, done(Some("why"), false));
