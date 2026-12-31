@@ -33,7 +33,7 @@ export default async function checkLibrary(server) {
     assert.equal(restarted, 1, 'an already-downloaded mapping that is selected still restarts layout checks')
   }
   {
-    const code = declarations('custom/brokenMods.ts', ['VERDICTS_CHANGED', 'mappingsChanged', 'VERDICTS_RESCAN', 'rescanVerdicts'])
+    const code = declarations('custom/brokenMods.ts', ['VERDICTS_CHANGED', 'mappingsChanged', 'VERDICTS_RESCAN', 'rescanAfterMappings'])
     const calls = []
     const context = { emit: async (...args) => { calls.push(args) } }
     vm.runInNewContext(code.replace(/^export /gm, '') + '\nglobalThis.publishMappings = mappingsChanged', context)
