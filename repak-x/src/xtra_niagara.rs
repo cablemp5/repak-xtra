@@ -74,27 +74,59 @@ fn find_all(hay: &[u8], needle: &[u8]) -> Vec<usize> {
     found
 }
 
-/// Why a file is not carried. `shape`: the two files decode differently (the wrong USMAP, or a layout change), not
-/// just a value that cannot be placed.
+#[derive(Debug, PartialEq)]
+enum RejectKind { Layout, Values, MissingExport }
+
 #[derive(Debug)]
 struct Reject {
-    shape: bool,
+    kind: RejectKind,
     why: String,
+}
+
+impl Reject {
+    fn missing_export(&self) -> bool { self.kind == RejectKind::MissingExport }
+}
+
+struct ProvenEffect {
+    staged: PathBuf,
+    build: Option<u64>,
+    head: usize,
+    edits: usize,
 }
 
 #[derive(Default)]
 struct EffectResult {
     outcome: Option<EffectOutcome>,
     refusal: Option<Reject>,
+    candidate: Option<ProvenEffect>,
+    unavailable: bool,
     build: Option<u64>,
 }
 
+const AMBIGUOUS: &str = "Older game mappings give this effect different values";
+
 impl EffectResult {
+    fn should_retry(&self) -> bool { self.unavailable }
+
+    fn agrees_with(previous: &[u8], next: &[u8]) -> bool { previous == next }
+
+    fn consider(&mut self, bytes: Vec<u8>, candidate: ProvenEffect) -> std::io::Result<()> {
+        if let Some(first) = &self.candidate {
+            if !Self::agrees_with(&std::fs::read(&first.staged)?, &bytes) {
+                self.outcome = Some(Err((AMBIGUOUS.into(), false)));
+            }
+        } else {
+            std::fs::write(&candidate.staged, bytes)?;
+            self.candidate = Some(candidate);
+        }
+        Ok(())
+    }
+
     fn checked<T>(&mut self, attempt: Result<T, Reject>) -> Option<T> {
         match attempt {
             Ok(value) => Some(value),
             Err(e) => {
-                if self.refusal.as_ref().is_none_or(|earlier| earlier.shape && !e.shape) {
+                if self.refusal.as_ref().is_none_or(|earlier| earlier.kind == RejectKind::Layout && e.kind != RejectKind::Layout) {
                     self.refusal = Some(e);
                 }
                 None
@@ -104,7 +136,7 @@ impl EffectResult {
 }
 
 fn shape(why: String) -> Reject {
-    Reject { shape: true, why }
+    Reject { kind: RejectKind::Layout, why }
 }
 
 struct Ctx<'a> {
@@ -165,15 +197,15 @@ fn walk(m: &Value, g: &Value, path: &str, c: &mut Ctx) -> Result<(), Reject> {
             return Ok(());
         }
         if mb.len() != gb.len() {
-            return Err(Reject { shape: false, why: format!("{path} has a different length in the game's file") });
+            return Err(Reject { kind: RejectKind::Values, why: format!("{path} has a different length in the game's file") });
         }
         let (at_mod, at_game) = (find_all(c.mod_raw, &mb), find_all(c.game_raw, &gb));
         if at_mod.len() != 1 || at_game.len() != 1 {
-            return Err(Reject { shape: false, why: format!("{path} could not be found once in both files") });
+            return Err(Reject { kind: RejectKind::Values, why: format!("{path} could not be found once in both files") });
         }
         let at = c.game_at + at_game[0];
         if c.written.iter().any(|r| r.start < at + gb.len() && at < r.end) {
-            return Err(Reject { shape: false, why: format!("{path} overlaps another table") });
+            return Err(Reject { kind: RejectKind::Values, why: format!("{path} overlaps another table") });
         }
         c.written.push(at..at + gb.len());
         c.out[at..at + gb.len()].copy_from_slice(&mb);
@@ -226,7 +258,7 @@ fn walk(m: &Value, g: &Value, path: &str, c: &mut Ctx) -> Result<(), Reject> {
         }
         _ if m == g => Ok(()),
         // a property that is not a list of numbers: its old value cannot be found in the file to carry it
-        _ => Err(Reject { shape: false, why: format!("{path} changed outside a value table") }),
+        _ => Err(Reject { kind: RejectKind::Values, why: format!("{path} changed outside a value table") }),
     }
 }
 
@@ -311,7 +343,7 @@ fn carry(mod_json: &Value, game_json: &Value, mod_bytes: &[u8], game_bytes: &[u8
         return Err(shape("The Niagara exports could not be matched to the game's file".into()));
     }
     if let Some(p) = mp.iter().find(|p| !gp.contains(p)) {
-        return Err(shape(format!("{p}{GONE}")));
+        return Err(Reject { kind: RejectKind::MissingExport, why: format!("{p}{GONE}") });
     }
     let range = |e: &Value, len: usize| -> Option<std::ops::Range<usize>> {
         let (at, size) = (usize::try_from(num(e.get("SerialOffset"))?).ok()?, usize::try_from(num(e.get("SerialSize"))?).ok()?);
@@ -333,7 +365,7 @@ fn carry(mod_json: &Value, game_json: &Value, mod_bytes: &[u8], game_bytes: &[u8
             // a file where one differs is not carried
             if mod_raw != game_raw {
                 return Err(if is_raw(me) && is_raw(ge) {
-                    Reject { shape: false, why: format!("{} differs in a part UAssetTool could not decode", gp[i]) }
+                    Reject { kind: RejectKind::Values, why: format!("{} differs in a part UAssetTool could not decode", gp[i]) }
                 } else {
                     shape(format!("{} could not be read", gp[i]))
                 });
@@ -349,7 +381,7 @@ fn carry(mod_json: &Value, game_json: &Value, mod_bytes: &[u8], game_bytes: &[u8
             let gpu_shader = gp[i].rsplit('/').next().is_some_and(|n| n.starts_with("GPUComputeScript"));
             if gpu_shader {
             } else if !pixels || b64_len(mx) != n || n > mod_raw.len() || n > game_raw.len() {
-                return Err(Reject { shape: false, why: format!("{} has data UAssetTool does not read", gp[i]) });
+                return Err(Reject { kind: RejectKind::Values, why: format!("{} has data UAssetTool does not read", gp[i]) });
             } else {
                 out[gr.end - n..gr.end].copy_from_slice(&mod_raw[mod_raw.len() - n..]);
                 edits += 1;
@@ -1300,8 +1332,9 @@ async fn rebuild_effects(
         let have = dirs.game_json.join(format!("{r}.json")).is_file() && dirs.game.join(format!("{r}.uasset")).is_file();
         EffectResult { outcome: (!have).then(|| Err(("The game's copy could not be read".into(), true))), ..Default::default() }
     }).collect();
-    let mut unavailable = false;
     let mut read_any = false;
+    std::fs::create_dir_all(&dirs.work).map_err(|e| e.to_string())?;
+    let staged = tempfile::tempdir_in(&dirs.work).map_err(|e| e.to_string())?;
     let count = candidates.len() + usize::from(current.is_some());
     let maps = current.into_iter().map(|_| None).chain(candidates.into_iter().map(Some));
     for (n, candidate) in maps.enumerate() {
@@ -1314,7 +1347,10 @@ async fn rebuild_effects(
             Some(c) => c.fetch().await,
             None => current.map(str::to_owned),
         };
-        let Some(map) = map else { unavailable = true; continue };
+        let Some(map) = map else {
+            for (i, _) in pending { results[i].unavailable = true; }
+            continue;
+        };
         let build = usmap_build(&map);
         read_any = true;
         let mut left: Vec<String> = pending.iter().map(|(_, rel)| rel.clone()).collect();
@@ -1323,30 +1359,28 @@ async fn rebuild_effects(
             let refused = tauri::async_runtime::spawn_blocking(move || crate::xtra_native_route::refusals(&paks, &old, &now, &toc, &asked)).await.map_err(|e| e.to_string())?;
             left = pending.iter().zip(refused.into_iter().chain(std::iter::repeat(None))).filter_map(|((i, rel), why)| {
                 let Some(why) = why else { return Some(rel.clone()) };
-                if why.ends_with(GONE) {
-                    results[*i].outcome = Some(Err((why, false)));
-                } else {
-                    results[*i].checked::<()>(Err(Reject { why, shape: false }));
-                }
+                results[*i].checked::<()>(Err(Reject { why, kind: RejectKind::Values }));
                 None
             }).collect();
         }
         if left.is_empty() {
             continue;
         }
-        std::fs::create_dir_all(&dirs.work).map_err(|e| e.to_string())?;
         let temp = tempfile::tempdir_in(&dirs.work).map_err(|e| e.to_string())?;
         let (input, json) = (temp.path().join("mod"), temp.path().join("mod_json"));
         stage_links(&dirs.source, &input, &left)?;
-        // The converter can write complete JSON for other files before reporting an unreadable one.
-        unavailable |= to_json(&map, &input, &json, progress).await.is_err();
-        let (batch, rels) = (dirs.clone(), rels.to_vec());
+        let interrupted = crate::vfx_updater::uasset_tool::convert_json_batch(&PathBuf::new(), &map, &input.to_string_lossy(), &json.to_string_lossy(), progress)
+            .await.is_err_and(|e| !e.finished);
+        let (batch, rels, stage) = (dirs.clone(), rels.to_vec(), staged.path().to_path_buf());
         let left: std::collections::HashSet<String> = left.into_iter().collect();
         results = tauri::async_runtime::spawn_blocking(move || {
             use rayon::prelude::*;
             let mut results = results;
-            rels.par_iter().zip(&mut results).filter(|(r, _)| left.contains(*r)).for_each(|(r, result)| {
-                let Ok(m) = read_json(&json.join(format!("{r}.json"))) else { return };
+            rels.par_iter().zip(&mut results).enumerate().filter(|(_, (r, _))| left.contains(*r)).for_each(|(i, (r, result))| {
+                let Ok(m) = read_json(&json.join(format!("{r}.json"))) else {
+                    result.unavailable |= interrupted;
+                    return;
+                };
                 let read = || -> Result<_, String> {
                     let g = read_json(&batch.game_json.join(format!("{r}.json")))?;
                     let (mb, _) = read_package(&batch.source.join(format!("{r}.uasset")))?;
@@ -1358,26 +1392,30 @@ async fn rebuild_effects(
                     Err(e) => { result.outcome = Some(Err((e, true))); return }
                 };
                 let attempt = carry(&m, &g, &mb, &gb, is_atlas(r));
-                if attempt.as_ref().is_err_and(|e| e.why.ends_with(GONE)) {
+                if attempt.as_ref().is_err_and(Reject::missing_export) {
                     result.outcome = Some(attempt.map(|(_, edits)| edits).map_err(|e| (e.why, false)));
                 } else if let Some((bytes, edits)) = result.checked(attempt) {
-                    let written = write_effect(&batch, r, &bytes, head);
-                    if written.is_ok() {
-                        result.build = build;
+                    let candidate = ProvenEffect { staged: stage.join(i.to_string()), build, head, edits };
+                    if let Err(e) = result.consider(bytes, candidate) {
+                        result.outcome = Some(Err((format!("Could not check the rebuilt effect ({e})"), true)));
                     }
-                    result.outcome = Some(written.map(|()| edits).map_err(|e| (format!("Could not be written ({e})"), true)));
                 }
             });
             results
         }).await.map_err(|e| e.to_string())?;
     }
-    for r in &mut results {
-        if r.outcome.is_none() {
-            let retry = unavailable || r.refusal.is_none();
-            let why = r.refusal.take().map_or_else(|| {
-                if read_any { "No older game mappings read the mod's Niagara file" } else { "No mappings for an older game build could be downloaded" }.into()
-            }, |e| e.why);
-            r.outcome = Some(Err((why, retry)));
+    for (rel, r) in rels.iter().zip(&mut results) {
+        if r.outcome.is_some() { continue }
+        if r.should_retry() {
+            let why = if read_any { "Some game mappings could not be checked for this effect" } else { "No mappings for an older game build could be downloaded" };
+            r.outcome = Some(Err((why.into(), true)));
+        } else if let Some(c) = r.candidate.take() {
+            let written = std::fs::read(c.staged).and_then(|b| write_effect(&dirs, rel, &b, c.head));
+            if written.is_ok() { r.build = c.build; }
+            r.outcome = Some(written.map(|()| c.edits).map_err(|e| (format!("Could not be written ({e})"), true)));
+        } else {
+            let why = r.refusal.take().map_or_else(|| "No known game mappings could read this effect".into(), |e| e.why);
+            r.outcome = Some(Err((why, false)));
         }
     }
     Ok(results)
@@ -1614,6 +1652,44 @@ mod tests {
     }
 
     #[test]
+    fn effect_choices_need_the_same_values_at_the_same_destination() {
+        let game = json!({"Exports": [export(0, 16, vec![floats("A", &[1.0, 2.0]), floats("B", &[3.0, 4.0])]) ]});
+        let read_as = |name| json!({"Exports": [export(0, 8, vec![floats(name, &[5.0, 6.0])]) ]});
+        let mod_bytes = bytes(&[5.0, 6.0]);
+        let game_bytes = bytes(&[1.0, 2.0, 3.0, 4.0]);
+        let a = carry(&read_as("A"), &game, &mod_bytes, &game_bytes, false).unwrap().0;
+        let b = carry(&read_as("B"), &game, &mod_bytes, &game_bytes, false).unwrap().0;
+        assert_eq!(a, bytes(&[5.0, 6.0, 3.0, 4.0]));
+        assert_eq!(b, bytes(&[1.0, 2.0, 5.0, 6.0]));
+        let dir = tempfile::tempdir().unwrap();
+        let pick = |build| ProvenEffect { staged: dir.path().join("candidate"), build: Some(build), head: 0, edits: 1 };
+        let mut r = EffectResult::default();
+        r.consider(a.clone(), pick(4)).unwrap();
+        r.consider(a, pick(3)).unwrap();
+        assert!(r.outcome.is_none(), "equivalent readings agree");
+        r.consider(b, pick(2)).unwrap();
+        assert_eq!(r.outcome, Some(Err((AMBIGUOUS.into(), false))));
+    }
+
+    #[test]
+    fn a_nested_field_missing_from_one_mapping_is_not_a_missing_export() {
+        let (m, g) = (json!({"OnlyInThisReading":false}), json!({}));
+        let mut c = Ctx { mod_raw: &[], game_raw: &[], game_at: 0, out: &mut [], edits: 0, written: &mut Vec::new(), same_program: false };
+        assert!(!walk(&m, &g, "Emitter", &mut c).unwrap_err().missing_export());
+        let m = json!({"Exports": [export(0, 0, vec![])]});
+        let mut g = m.clone();
+        g["Exports"][0]["ObjectName"] = json!("Other");
+        assert!(carry(&m, &g, &[], &[], false).unwrap_err().missing_export());
+    }
+
+    #[test]
+    fn a_file_no_available_mapping_can_read_is_final_but_an_unavailable_mapping_may_pass() {
+        let unread = EffectResult::default();
+        assert!(!unread.should_retry());
+        assert!(EffectResult { unavailable: true, ..unread }.should_retry());
+    }
+
+    #[test]
     fn each_effect_needs_a_mapping_that_carries_every_edit() {
         let package = |zero, colors: [f32; 2]| json!({ "Exports": [export(0, 8, vec![
             json!({ "Name": "bScaleSpawnCountTeammate", "IsZero": zero, "Value": false }),
@@ -1665,11 +1741,13 @@ mod tests {
                         by_build.entry(build).or_default().push(rel.clone());
                         recovered += usize::from(!old["error"].is_null());
                     } else if let Err((why, _)) = r.outcome.as_ref().unwrap() {
+                        if why == AMBIGUOUS { println!("Conflicting mappings, left out: {name}/{rel}"); }
                         let reason = [GONE, "could not be found once in both files", "changed outside a value table"]
                             .into_iter().find(|suffix| why.ends_with(suffix)).unwrap_or(why);
                         *left.entry(reason).or_default() += 1;
                     }
-                    if rel.ends_with("/NS_102631_Heal_01") && (name.starts_with("bp-electric-violet") || name.starts_with("JackedVoidPantherVfx")) {
+                    if rel.ends_with("/NS_102631_Heal_01") && (name.starts_with("bp-electric-violet") || name.starts_with("JackedVoidPantherVfx"))
+                        && !r.outcome.as_ref().unwrap().as_ref().is_err_and(|(why, _)| why == AMBIGUOUS) {
                         assert!(r.build.is_some_and(|b| b <= 4159728), "{name}: {:?}", r.outcome);
                         assert!(r.outcome.as_ref().unwrap().as_ref().is_ok_and(|edits| *edits > 0), "{name}: {:?}", r.outcome);
                     }
@@ -1752,9 +1830,9 @@ mod tests {
         let m = json!({ "Exports": [export(0, 4, vec![json!({ "$type": "F", "Name": "Scale", "Value": 2.0 })])] });
         let g = json!({ "Exports": [export(0, 4, vec![json!({ "$type": "F", "Name": "Scale", "Value": 1.0 })])] });
         let e = carry(&m, &g, &2f32.to_le_bytes(), &1f32.to_le_bytes(), false).unwrap_err();
-        assert!(!e.shape, "a lone value is not a sign of the wrong USMAP");
+        assert_eq!(e.kind, RejectKind::Values, "a lone value is not a sign of the wrong USMAP");
         let other = json!({ "Exports": [export(0, 4, vec![json!({ "$type": "G", "Name": "Scale", "Value": 1.0 })])] });
-        assert!(carry(&other, &g, &[0; 4], &[0; 4], false).unwrap_err().shape, "decoded in another shape: the wrong USMAP");
+        assert_eq!(carry(&other, &g, &[0; 4], &[0; 4], false).unwrap_err().kind, RejectKind::Layout, "decoded in another shape: the wrong USMAP");
         // the same table twice in the game's export: which one is the mod's cannot be told
         let twice = [bytes(&[0.1]), bytes(&[0.1])].concat();
         let m = json!({ "Exports": [export(0, 4, vec![floats("A", &[0.5])])] });
@@ -1763,10 +1841,10 @@ mod tests {
         // a table in another property's place (the properties moved between builds) is never carried into it
         let m = json!({ "Exports": [export(0, 4, vec![floats("A", &[0.5])])] });
         let g = json!({ "Exports": [export(0, 4, vec![floats("B", &[0.1])])] });
-        assert!(carry(&m, &g, &bytes(&[0.5]), &bytes(&[0.1]), false).unwrap_err().shape);
+        assert_eq!(carry(&m, &g, &bytes(&[0.5]), &bytes(&[0.1]), false).unwrap_err().kind, RejectKind::Layout);
         // a GPU script neither build's can be decoded: a difference may be the mod's, so the file is not carried
         let raw = |at: usize| json!({ "Exports": [{ "$type": "UAssetAPI.ExportTypes.RawExport, UAssetAPI", "ObjectName": "GPUComputeScript", "OuterIndex": 0, "SerialOffset": at, "SerialSize": 4 }] });
-        assert!(!carry(&raw(0), &raw(0), &[1, 2, 3, 4], &[1, 2, 3, 5], false).unwrap_err().shape);
+        assert_eq!(carry(&raw(0), &raw(0), &[1, 2, 3, 4], &[1, 2, 3, 5], false).unwrap_err().kind, RejectKind::Values);
         assert!(carry(&raw(0), &raw(0), &[1, 2, 3, 4], &[1, 2, 3, 4], false).is_ok(), "the same bytes: nothing to carry");
     }
 

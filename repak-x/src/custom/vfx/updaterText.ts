@@ -32,7 +32,9 @@ export function progressText(p: Progress): Said {
   const { total, fixed = 0, partial = 0, waiting = 0, failed = 0, off = 0, risky = 0, retry = 0 } = p
   const waits = waiting && `${waiting === total ? (waiting === 1 ? 'It waits' : 'They wait') : `${waiting} ${waiting === 1 ? 'waits' : 'wait'}`} for the game's new files.`
   const left = partial && PARTLY
-  const updated = total === 1 ? 'Your mod is updated' : `${plural(fixed, 'mod')} updated`
+  const updated = partial
+    ? (total === 1 ? 'Your mod is partially updated' : [fixed > partial && `${plural(fixed - partial, 'mod')} updated`, `${fixed > partial ? partial : plural(partial, 'mod')} partially updated`].filter(Boolean).join(', '))
+    : total === 1 ? 'Your mod is updated' : `${plural(fixed, 'mod')} updated`
   switch (p.phase) {
     case 'game': return { tone: 'run', head: 'Waiting for the game to close', sub: 'The update starts by itself after that.' }
     case 'running': return { tone: 'run', head: total === 1 ? 'Updating your mod' : `Updating ${p.at} of ${total}`, sub: p.name ?? '' }
@@ -42,8 +44,8 @@ export function progressText(p: Progress): Said {
     }
     case 'failed': return {
       tone: 'need',
-      head: failed ? (fixed ? `${plural(fixed, 'mod')} updated, ${failed} can't be updated` : `${total === 1 ? 'Your mod' : plural(failed, 'mod')} can't be updated`)
-        : `${fixed ? `${plural(fixed, 'mod')} updated, ${retry}` : total === 1 ? 'Your mod' : plural(retry, 'mod')} still ${retry === 1 ? 'needs' : 'need'} an update`,
+      head: failed ? (fixed ? `${updated}, ${failed} can't be updated` : `${total === 1 ? 'Your mod' : plural(failed, 'mod')} can't be updated`)
+        : `${fixed ? `${updated}, ${retry}` : total === 1 ? 'Your mod' : plural(retry, 'mod')} still ${retry === 1 ? 'needs' : 'need'} an update`,
       sub: [failed && cantText(failed, off, risky), failed && retry && `${retry} still ${retry === 1 ? 'needs' : 'need'} an update.`, !failed && retry && p.why, left, waits].filter(Boolean).join(' '),
     }
     case 'blocked': return { tone: 'need', head: 'The update did not start', sub: p.why ?? '' }
@@ -61,9 +63,10 @@ if (import.meta.env.DEV) {
   is(needLine(1, 0, true), 'It may crash the game. If it cannot be repaired, it is turned off.')
   is(say({ phase: 'running', at: 3, name: 'Lime' }), 'Updating 3 of 5 | Lime')
   is(say({ fixed: 5 }), '5 mods updated | You are ready to play.')
-  is(say({ fixed: 2, total: 2, partial: 1 }), '2 mods updated | Some effects look like the normal game.')
-  is(say({ fixed: 1, total: 2, partial: 1, waiting: 1 }), "1 mod updated | Some effects look like the normal game. 1 waits for the game's new files.")
+  is(say({ fixed: 2, total: 2, partial: 1 }), '1 mod updated, 1 partially updated | Some effects look like the normal game.')
+  is(say({ fixed: 1, total: 2, partial: 1, waiting: 1 }), "1 mod partially updated | Some effects look like the normal game. 1 waits for the game's new files.")
   is(say({ fixed: 1, total: 1 }), 'Your mod is updated | You are ready to play.')
+  is(say({ fixed: 1, total: 1, partial: 1 }), 'Your mod is partially updated | Some effects look like the normal game.')
   is(say({}), 'All 5 mods are up to date | You are ready to play.')
   is(say({ total: 2, waiting: 2 }), "No mods were changed | They wait for the game's new files.")
   const fails = (p: Partial<Progress>) => say({ phase: 'failed', ...p })

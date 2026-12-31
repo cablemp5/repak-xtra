@@ -1964,7 +1964,7 @@ fn load_outcomes(store: &Path) -> HashMap<String, Outcome> {
 
 /// A USMAP file's name, size and time (never its folder): an outcome made with other mappings no longer holds, a file
 /// replaced under the same name included.
-fn usmap_id(path: &str) -> String {
+pub(crate) fn usmap_id(path: &str) -> String {
     let p = Path::new(path);
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     match file_stamp(p) { Some((size, modified)) => format!("{name}|{size}|{modified}"), None => name }
@@ -2237,14 +2237,15 @@ pub(crate) async fn broken_mods(updater_list: Option<bool>, judged: Option<bool>
                     installed_mods.contains(&base(&newer)) && crate::xtra_stamp::of_in(&stamps, &newer).is_some_and(|s| s.current(game_updated, &build))
                 })
         };
-        // a partial update whose original was kept: once the USMAP matches the game, the original's Niagara files can be
-        // carried over too (xtra_niagara.rs), and updating the partial one starts from its original
+        // A stable refusal needs changed game files or mappings before the kept original is useful again.
         let full_possible = crate::xtra_niagara::saved_usmap_matches(&paks);
+        let current_mappings = usmap_name();
         let can_finish = |path: &Path| {
             let stem = crate::xtra_bundle::stem_of(path);
             full_possible
                 && crate::xtra_vfx::partial_stem(&stem).eq_ignore_ascii_case(&stem)
                 && installed_mods.contains(&base(&path.with_file_name(format!("{}.pak", crate::xtra_vfx::original_stem(&stem)))))
+                && crate::xtra_stamp::of_in(&stamps, path).is_none_or(|s| s.can_retry_effects(game_updated, &build, &current_mappings))
         };
         // every mod that has a container has it listed for class marks (class_marks_of)
         use rayon::prelude::*;
@@ -2313,7 +2314,7 @@ pub(crate) async fn broken_mods(updater_list: Option<bool>, judged: Option<bool>
                     return Some(Verdict {
                         path: p.clone(),
                         kind: "vfx",
-                        reason: "Updated without its Niagara effects while the game mappings were older than the game. They match it now, so the Mod Updater can try a full update from its kept original.".into(),
+                        reason: "Some Niagara effects were left out. The Mod Updater can try a full update from the kept original.".into(),
                         stale_niagara: 0,
                         usmap_wait: 0,
                     off_only: false, crash: false

@@ -16,7 +16,7 @@ import { FIXED_EVENT, PROGRESS_EVENT, STOP_EVENT, onHandoff, onReport, takeHando
 import { PARTLY, WAITS, cantText, patchDay, plural, progressText } from './updaterText'
 import { canRetry, failText } from './failureText'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, setUpdateActive, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
-import { NEVER_TOUCH, leftOut, neverStates, STEPS, failedNext, fixVfxMod, neverTouched, readAhead, readAheadDone, refusal, repairOutcome, runsAhead, type AssetKind, type FixOptions, type VfxReport } from './pipeline'
+import { NEVER_TOUCH, leftOut, neverStates, STEPS, failedNext, fixVfxMod, isPartialRepair, neverTouched, readAhead, readAheadDone, refusal, repairOutcome, runsAhead, type AssetKind, type FixOptions, type VfxReport } from './pipeline'
 import { live as dismissals, noticeKey as norm, reasonHash } from '../updateDismiss'
 import { actionNeeds, addRows, dismissedKeys, keepAsked, moveModRow, riskyRowVerdicts, sameFiles, shownNeeds } from './queue'
 import { endUpdate, ENCRYPTED, onItsWay as updateOnItsWay, startUpdates, SCAN_FINDINGS, VERDICTS_CHANGED, VERDICTS_RESCAN, isUnsupported, keptVerdict, mappingsChanged, rescanForced, resumeScan, skipsUpdater, useBrokenVersion, verdictsChanged } from '../brokenMods'
@@ -137,7 +137,6 @@ const STATUS: Record<Status, string> = { waiting: 'Queued', running: 'Updating',
 const KIND_ORDER: AssetKind[] = ['failed', 'left', 'unreadable', 'added', 'updated', 'same', 'passed']
 const KIND_LABEL: Record<AssetKind, string> = { updated: 'Rebuilt', same: 'Match the game', added: 'The mod\'s own', passed: 'Kept as they were', left: 'Left out', unreadable: 'Could not be read', failed: 'Not updated' }
 /** An update that left out Niagara files made for an older game build: it works, without those effects' colors */
-const isPartial = (r?: VfxReport) => r?.status === 'fixed' && (r.counts.left + r.counts.ownGame + r.counts.unreadable > 0 || r.assets.some(a => a.kind === 'failed') || Boolean(r.lost) || Boolean(r.gray))
 const statusText = (r: VfxReport) => (r.turnedOff && r.status !== 'fixed' ? `${r.counts.relaid ? 'Not updated' : 'May crash'}, turned off` : r.status === 'fixed' || r.status === 'failed' || r.status === 'mappings' || r.status === 'refused' ? repairOutcome(r) : STATUS[r.status])
 const leftText = (r: VfxReport) => `Left out ${plural(r.counts.left, 'effect file')} made for an older game build, so the game uses its own and ${r.counts.left === 1 ? 'that effect shows' : 'those effects show'} their usual colors.`
 /** Niagara files the update could not carry with today's USMAP: the game's own effect, for good (a partial repair). */
@@ -863,7 +862,7 @@ export function VfxUpdaterPanel() {
           try { renameModKey(modKey(r.placed.source), modKey(r.placed.fixed)); renameSource(nameKey(r.placed.source), nameKey(r.placed.fixed), nameKey(r.placed.original)) } catch (e) { addLog(`${r.name}: your loadouts could not be saved, so they may still point at the old copy. Add the updated mod to them again: ${e}`, 'warning') }
         }
         end(key, { status: r.status, report: r }, r.status !== 'cancelled')
-        const partly = isPartial(r)
+        const partly = r.status === 'fixed' && isPartialRepair(r)
         if (r.status === 'fixed') setBatch(b => new Map(b).set(key, partly ? 'partial' : 'full'))
         // a decrypt alone says nothing about how long a rebuild takes, so it is not timed
         if (r.status !== 'cancelled' && r.ms > 0 && !r.decrypted) rememberTime(r.assets.some(a => /^(NS|NE)_/i.test(a.name)), r.ms)

@@ -3907,7 +3907,7 @@ mod tests {
             "xtra_vfx_place" => json!(xtra_vfx_place(s(a, "source"), s(a, "sourceSnapshot"), s(a, "selected"), s(a, "selectedSnapshot"), s(a, "stagedBase"), s(a, "stagedSnapshot"), a["turnOffOriginal"] == true, arg(a, "keepName")?, arg(a, "trashOriginal")?, arg(a, "partial")?, arg(a, "automatic")?, state()).await?),
             "xtra_vfx_turn_on" => json!(xtra_vfx_turn_on(s(a, "modPath"), s(a, "snapshot"), state()).await?),
             "xtra_vfx_turn_off" => json!(xtra_vfx_turn_off(s(a, "modPath"), arg(a, "reason")?, arg(a, "snapshot")?, state()).await?),
-            "xtra_vfx_stamp" => json!(crate::xtra_stamp::xtra_vfx_stamp(s(a, "modPath"), s(a, "snapshot"), s(a, "gamePaks"), s(a, "usmapPath"), arg(a, "gameUpdated")?, s(a, "generation"))?),
+            "xtra_vfx_stamp" => json!(crate::xtra_stamp::xtra_vfx_stamp(s(a, "modPath"), s(a, "snapshot"), s(a, "gamePaks"), s(a, "usmapPath"), arg(a, "gameUpdated")?, s(a, "generation"), arg(a, "repair")?)?),
             "xtra_vfx_no_update" => json!(crate::xtra_broken::xtra_vfx_no_update(s(a, "modPath"), s(a, "snapshot"), arg(a, "animsTold")?, arg(a, "game")?, s(a, "generation"), state())?),
             "xtra_vfx_outcome" => json!(crate::xtra_broken::xtra_vfx_outcome(s(a, "modPath"), arg(a, "status")?, arg(a, "error")?, arg(a, "next")?, arg(a, "usmap")?, arg(a, "game")?, arg(a, "generation")?, arg(a, "snapshot")?, arg(a, "sourceSnapshot")?, arg(a, "decryptOnly")?, state())?),
             "xtra_vfx_outcomes" => json!(crate::xtra_broken::xtra_vfx_outcomes(paths(), state())),

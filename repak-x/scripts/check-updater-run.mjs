@@ -14,6 +14,11 @@ const visit = node => {
   ts.forEachChild(node, visit)
 }
 visit(tree)
+const pipeline = ts.createSourceFile('pipeline.ts', readFileSync(new URL('../src/custom/vfx/pipeline.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true)
+for (const statement of pipeline.statements.filter(ts.isVariableStatement)) for (const decl of statement.declarationList.declarations) {
+  const name = decl.name.getText(pipeline)
+  if (['incompleteAssets', 'isPartialRepair'].includes(name)) parts.set(name, decl.initializer.getText(pipeline))
+}
 const part = name => { assert.ok(parts.has(name), `${name} exists`); return parts.get(name) }
 
 // Closing Advanced detaches the log without losing new entries or changing a published snapshot.
@@ -37,7 +42,7 @@ const part = name => { assert.ok(parts.has(name), `${name} exists`); return part
 }
 
 const code = ts.transpileModule([
-  part('runGroups'), ...['fileName', 'rowKey', 'isDone', 'bareReport', 'isPartial', 'settled'].map(n => `const ${n} = ${part(n)}`), `globalThis.run = ${part('run')}`,
+  part('runGroups'), ...['fileName', 'rowKey', 'isDone', 'bareReport', 'incompleteAssets', 'isPartialRepair', 'settled'].map(n => `const ${n} = ${part(n)}`), `globalThis.run = ${part('run')}`,
 ].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText
 
 const norm = p => p.replace(/\\/g, '/').toLowerCase()

@@ -46,7 +46,8 @@ export function knownFailure(why: string): string | undefined {
   return plain && `Not updated: ${plain}. The mod was not changed. An updated copy from its author is needed.`
 }
 
-export const repairOutcome =(r: VfxReport) => (r.status === 'mappings' ? 'Waiting for mappings' : r.status === 'refused' ? 'Not updated' : r.status !== 'fixed' ? 'Failed' : 'Updated')
+export const isPartialRepair = (r: VfxReport) => incompleteAssets(r) > 0 || Boolean(r.lost || r.gray)
+export const repairOutcome = (r: VfxReport) => (r.status === 'mappings' ? 'Waiting for mappings' : r.status === 'refused' ? 'Not updated' : r.status !== 'fixed' ? 'Failed' : isPartialRepair(r) ? 'Partially updated' : 'Updated')
 
 /** what a Failed row offers: Retry in Best effort for a Strict-only rejection, Try again if another try may pass, else the mod's page */
 export const failedNext = (r: Pick<VfxReport, 'status' | 'error' | 'strictOnly' | 'next'>): 'best' | 'again' | 'page' =>
@@ -897,7 +898,7 @@ async function attempt(o: FixOptions, engineOn: boolean, alone = false): Promise
         check() // the last moment a cancel keeps the original as it was
         // assets not rebuilt keep the original, turned off, since a later update starts from it; a damaged copy never becomes the original
         const retainOriginal = missing > 0
-        report.placed = await invoke<Placed>('xtra_vfx_place', { source: src, sourceSnapshot, selected: o.modPath, selectedSnapshot, stagedBase: base, stagedSnapshot, turnOffOriginal: retainOriginal || (o.turnOffOriginal ?? true), keepName: o.keepName ?? true, trashOriginal: !retainOriginal && (from !== src || (o.trashOriginal ?? false)), partial: report.counts.left > 0, automatic: Boolean(o.automatic) })
+        report.placed = await invoke<Placed>('xtra_vfx_place', { source: src, sourceSnapshot, selected: o.modPath, selectedSnapshot, stagedBase: base, stagedSnapshot, turnOffOriginal: retainOriginal || (o.turnOffOriginal ?? true), keepName: o.keepName ?? true, trashOriginal: !retainOriginal && (from !== src || (o.trashOriginal ?? false)), partial: report.counts.left + report.counts.ownGame > 0, automatic: Boolean(o.automatic) })
         const installed = report.placed
         // Turned off earlier because it could crash: restore the safe update to its original state.
         const enabledSnapshot = kept && installed.fixedSnapshot && /\.bak_repak$/i.test(installed.fixed)
@@ -911,7 +912,7 @@ async function attempt(o: FixOptions, engineOn: boolean, alone = false): Promise
         report.output = report.placed.fixed
         // xtra_stamp reads the installed files to date the update, so the run folder can retire alongside it.
         ending = endRun()
-        if (installed.fixedSnapshot) await invoke('xtra_vfx_stamp', { modPath: installed.fixed, snapshot: installed.fixedSnapshot, gamePaks: o.gamePaksPath, usmapPath: o.usmapPath, gameUpdated: buildAt || null, generation }).catch(e => log(`Could not stamp the update: ${e}`, 'warning'))
+        if (installed.fixedSnapshot) await invoke('xtra_vfx_stamp', { modPath: installed.fixed, snapshot: installed.fixedSnapshot, gamePaks: o.gamePaksPath, usmapPath: o.usmapPath, gameUpdated: buildAt || null, generation, repair: { partial: isPartialRepair(report), retryEffects: report.counts.left > 0 } }).catch(e => log(`Could not stamp the update: ${e}`, 'warning'))
         if (report.placed.warning) warn(report.placed.warning)
       }
       correctedNamesOnly = namesOnly && !asIs
@@ -1284,7 +1285,7 @@ async function attempt(o: FixOptions, engineOn: boolean, alone = false): Promise
         : { modPath: o.modPath, status: null, error: null, next: null, usmap: null, game: null }).then(() => { report.kept = failed || report.status === 'mappings' }, e => log(`Could not save how the update ended: ${e}`, 'warning'))
     }
     // What changed? before a crash (crashTimeline.ts): an installed update, or an attempt that left the mod as it was
-    if (!o.outputDir && report.status === 'fixed' && report.placed) void recordActivity('update', [report.placed.fixed], [], incompleteAssets(report) || report.lost || report.gray ? 'partial' : '')
+    if (!o.outputDir && report.status === 'fixed' && report.placed) void recordActivity('update', [report.placed.fixed], [], isPartialRepair(report) ? 'partial' : '')
     else if (!o.outputDir && report.status === 'failed') void recordActivity('update_failed', [], [o.modPath])
   }
   return engineOff ? null : report
@@ -1295,6 +1296,7 @@ if (import.meta.env.DEV) {
   console.assert(relaidSuffix('x/a/b', relaid) && relaidSuffix('x/c', relaid) && !relaidSuffix('xa/b', relaid) && !relaidSuffix('a/b', relaid), 'rewritten paths match only after a slash')
   console.assert(mayDrawGray('c', 'material_instance', relaid) && !mayDrawGray('c', 'blueprint', relaid), 'a kept blueprint is not told as a gray material')
   const sample: VfxReport = { mod: '', name: '', status: 'fixed', assets: [], warnings: [], counts: { updated: 0, same: 0, added: 0, passed: 1, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 1 }, ms: 0, steps: [] }
+  console.assert(repairOutcome({ ...sample, counts: { ...sample.counts, ownGame: 1 } }) === 'Partially updated', 'a permanent effect omission is visible in the update title')
   const placed = { fixed: 'updated.pak', source: 'old.pak', original: 'old.bak_repak', turnedOff: true, replaced: true }
   console.assert(repairedPaths({ ...sample, placed }).join() === 'updated.pak,old.bak_repak', 'an installed update clears itself and its original')
   console.assert(!repairedPaths(sample).length && !repairedPaths({ ...sample, placed, status: 'failed' }).length, 'uninstalled and failed repairs clear nothing here')
@@ -1305,7 +1307,6 @@ if (import.meta.env.DEV) {
   console.assert(plainToastError('Not updated: x. If the USMAP in Advanced is current, a newer copy of the mod may be needed.') === 'Not updated: x. If the game mappings are current, a newer copy of the mod may be needed.'
     && !/USMAP/.test(plainReportError("2 rebuilt files do not read back with the new game build's USMAP").text) && plainReportError('Check the USMAP in Advanced, then try again.').text === 'Check the game mappings in Advanced, then try again.', 'errors say game mappings, and the main window has no Advanced')
   console.assert(repairOutcome(sample) === 'Updated', 'preserved structural repair')
-  console.assert(repairOutcome({ ...sample, counts: { ...sample.counts, ownGame: 1 } }) === 'Updated', 'a permanent omission still reads Updated')
   console.assert(repairOutcome({ ...sample, warnings: ['lost parameter'] }) === 'Updated', 'warnings alone are still Updated')
   console.assert(repairOutcome({ ...sample, status: 'failed' }) === 'Failed' && repairOutcome({ ...sample, status: 'mappings' }) === 'Waiting for mappings', 'failed is never repaired, waiting never failed')
   console.assert(failedNext({ status: 'failed', strictOnly: true, error: 'Not updated: Strict' }) === 'best' && failedNext({ status: 'failed', error: 'Stopped on an unexpected problem: x.' }) === 'again'

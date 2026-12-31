@@ -154,7 +154,7 @@ fn a_whole_library_scan() {
                 protected.insert(m.as_str());
                 if let Some((paks, generation, updated)) = &stamp {
                     let snapshot = crate::xtra_vfx_names::snapshot_at(p).unwrap();
-                    crate::xtra_stamp::xtra_vfx_stamp(m.clone(), snapshot, paks.display().to_string(), String::new(), Some(*updated), generation.clone()).unwrap();
+                    crate::xtra_stamp::xtra_vfx_stamp(m.clone(), snapshot, paks.display().to_string(), String::new(), Some(*updated), generation.clone(), None).unwrap();
                 }
             }
         }

@@ -360,6 +360,25 @@ pub async fn convert_uassets_to_json(
     output_dir: &str,
     progress: &dyn VfxProgressSink,
 ) -> Result<Vec<String>, String> {
+    convert_json_batch(tool_path, usmap_path, input_dir, output_dir, progress).await.map_err(|e| e.why)
+}
+
+pub(crate) struct JsonBatchError {
+    pub(crate) why: String,
+    pub(crate) finished: bool,
+}
+
+impl From<String> for JsonBatchError {
+    fn from(why: String) -> Self { Self { why, finished: false } }
+}
+
+pub(crate) async fn convert_json_batch(
+    tool_path: &Path,
+    usmap_path: &str,
+    input_dir: &str,
+    output_dir: &str,
+    progress: &dyn VfxProgressSink,
+) -> Result<Vec<String>, JsonBatchError> {
     fs::create_dir_all(output_dir).map_err(|e| e.to_string())?;
 
     progress.emit(VfxPipelineProgress {
@@ -456,16 +475,18 @@ pub async fn convert_uassets_to_json(
                     })
                     .unwrap_or_default();
                 vfx_error(&format!("Batch to_json failed: {}", response.message));
-                return Err(if sample.is_empty() {
+                let why = if sample.is_empty() {
                     format!("Batch conversion failed: {}", response.message)
                 } else {
                     format!("Batch conversion failed: {} (first errors: {})", response.message, sample)
-                });
+                };
+                let finished = response.data.as_ref().and_then(|d| d.get("fail_count")).and_then(serde_json::Value::as_u64).is_some();
+                return Err(JsonBatchError { why, finished });
             }
         }
         Err(e) => {
             vfx_error(&format!("Batch to_json request failed: {}", e));
-            return Err(format!("Batch conversion failed: {}", e));
+            return Err(format!("Batch conversion failed: {}", e).into());
         }
     }
 
