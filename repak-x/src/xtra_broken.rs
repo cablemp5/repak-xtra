@@ -1179,13 +1179,12 @@ pub(crate) fn usmap_wait(paks: &Path, usmap: &str, utoc: &Path) -> usize {
     changed_since_usmap(paks, usmap, &files).map_or(files.len().max(1), |c| c.len())
 }
 
-/// The VFX Updater's gate for one mod (pipeline.ts): Some while the USMAP is older than the game, with the builds and
-/// how many files the update would decode that the newer patch rewrote (it waits when that is not 0).
+/// The VFX Updater's gate for one mod. A newer mapping always waits. An older one can read files no newer patch rewrote.
 #[tauri::command(async)]
 pub fn xtra_vfx_usmap_wait(mod_path: String, game_paks: String, usmap_path: String) -> Option<UsmapWait> {
     let paks = Path::new(&game_paks);
-    let (usmap, game) = crate::xtra_niagara::usmap_behind(&usmap_path, paks)?;
-    let changed = usmap_wait(paks, &usmap_path, &companion(Path::new(&mod_path), "utoc"));
+    let (usmap, game) = crate::xtra_niagara::usmap_mismatch(&usmap_path, paks)?;
+    let changed = if usmap > game { 1 } else { usmap_wait(paks, &usmap_path, &companion(Path::new(&mod_path), "utoc")) };
     Some(UsmapWait { usmap, game, changed })
 }
 
@@ -2440,13 +2439,15 @@ pub(crate) async fn broken_mods(updater_list: Option<bool>, judged: Option<bool>
         // A mod that needs an update can be updated with the saved USMAP when no patch newer than it rewrote the files
         // the update decodes. Otherwise it waits for the USMAP of the installed build, and its reason says which
         let usmap = crate::vfx_updater::commands::saved_usmap_path().filter(|u| Path::new(u).is_file());
-        if let Some((u, g)) = usmap.as_deref().and_then(|u| crate::xtra_niagara::usmap_behind(u, &paks)) {
+        if let Some((u, g)) = usmap.as_deref().and_then(|u| crate::xtra_niagara::usmap_mismatch(u, &paks)) {
             for v in verdicts.iter_mut().filter(|v| v.kind == "vfx" && v.reason != ENCRYPTED) {
                 if stop() { return Err(crate::xtra_vfx::LIST_PAUSED.into()); }
                 let Ok(utoc) = selected_toc(Path::new(&v.path)) else { continue };
                 if crate::xtra_never_touch::never_touch_at(Path::new(&v.path), &build) != Some(false) { continue; }
-                v.usmap_wait = usmap_wait(&paks, usmap.as_deref().unwrap_or_default(), &utoc);
-                v.reason += &if v.usmap_wait > 0 {
+                v.usmap_wait = if u > g { 1 } else { usmap_wait(&paks, usmap.as_deref().unwrap_or_default(), &utoc) };
+                v.reason += &if u > g {
+                    format!(" The saved mappings are for game build {u}. Select mappings for the installed game build {g} to update it.")
+                } else if v.usmap_wait > 0 {
                     format!(" It waits for the mappings of game build {g}: the update changed {} of the files it rebuilds, which the saved ones (build {u}) would read wrong.", v.usmap_wait)
                 } else {
                     format!(" No patch newer than the saved game mappings (build {u}) changed the files the Mod Updater rebuilds, so it can be updated now, before the mappings of game build {g} are out.")

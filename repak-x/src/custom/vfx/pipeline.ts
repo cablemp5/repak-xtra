@@ -145,11 +145,12 @@ export type FixOptions = {
   cancelled?: () => boolean
 }
 
-/** the update waits when the patch rewrote any file it decodes and the USMAP is older than the game */
+/** A newer mapping always waits. With an older mapping, changed counts the files a newer patch rewrote. */
 export type UsmapWait = { usmap: number; game: number; changed: number }
 /** an older USMAP reads every property after an inserted one under the wrong name, silently; only changed files make a mod wait */
-export const usmapWaitText = (w: UsmapWait) =>
-  `The game update changed ${plural(w.changed, 'file')} it rebuilds, and the saved USMAP (game build ${w.usmap}) would read ${w.changed === 1 ? 'it' : 'them'} wrong. It can be updated once the USMAP for game build ${w.game} is out.`
+export const usmapWaitText = (w: UsmapWait) => w.usmap > w.game
+  ? `The saved USMAP is for game build ${w.usmap}. Select the USMAP for the installed game build ${w.game} to update it.`
+  : `The game update changed ${plural(w.changed, 'file')} it rebuilds, and the saved USMAP (game build ${w.usmap}) would read ${w.changed === 1 ? 'it' : 'them'} wrong. It can be updated once the USMAP for game build ${w.game} is out.`
 
 type Dirs = { modExtract: string; modJson: string; editedJson: string; finalUassets: string; stage: string; vanillaExtract: string; vanillaJson: string; vanillaIndex: string }
 /** xtra_vfx.rs: a mod's packages by class, and the ones the game cannot load as they are */

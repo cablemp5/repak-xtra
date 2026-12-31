@@ -44,6 +44,19 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// A versioned mapping can carry the game changelist even under a custom filename.
+pub(crate) fn header_build(path: &Path) -> Option<u64> {
+    let bytes = std::fs::read(path).ok()?;
+    let mut r = Reader { b: &bytes, o: 0 };
+    if r.u16().ok()? != 0x30C4 || !(1..=4).contains(&r.u8().ok()?) || r.u32().ok()? == 0 {
+        return None;
+    }
+    r.take(8).ok()?;
+    let versions = (r.u32().ok()? as usize).checked_mul(20)?;
+    r.take(versions).ok()?;
+    Some(u64::from(r.u32().ok()?)).filter(|&build| build != 0)
+}
+
 /// The body of a USMAP file, uncompressed, with its version.
 fn body(raw: &[u8]) -> Result<(u8, Vec<u8>), String> {
     let mut r = Reader { b: raw, o: 0 };
