@@ -591,6 +591,10 @@ const DEPOT_KNOWN: &[(&str, &str)] = &[
     ("5.3.2-4066382+++depot_marvel+S11.0_release-Marvel.usmap", "2026-11-19T11:11:34Z"),
     ("5.3.2-4117081+++depot_marvel+S11.0_release-Marvel.usmap", "2026-11-26T10:41:11Z"),
     ("5.3.2-4159728+++depot_marvel+S11.0_release-Marvel.usmap", "2026-12-03T11:32:44Z"),
+    ("5.3.2-4190311+++depot_marvel+S11.5_release-Marvel.usmap", "2026-12-11T12:48:07Z"),
+    ("5.3.2-4228930+++depot_marvel+S11.5_release-Marvel.usmap", "2026-12-17T10:28:36Z"),
+    ("5.3.2-4265000+++depot_marvel+S11.5_release-Marvel.usmap", "2026-12-24T16:42:31Z"),
+    ("5.3.2-4300021+++depot_marvel+S11.5_release-Marvel.usmap", "2026-12-31T13:11:13Z"),
     ("PY_5.3.2-1573788+++depot_marvel+S1_1_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
 ];
 
