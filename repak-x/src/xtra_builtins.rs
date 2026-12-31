@@ -377,13 +377,15 @@ fn game_build(paks: &Path) -> String {
     crate::xtra_broken::build_key(&crate::xtra_broken::game_containers(paks))
 }
 
-/// Its own name, then the lower rank another app sharing this folder may have installed it under.
-fn stems(id: &str) -> [String; 2] {
-    [stem(id), format!("repakxtra-{id}_0000001_P")]
+/// Its own name, then the ranks another app sharing this folder may have installed it under.
+fn stems(id: &str) -> [String; 3] {
+    let own = stem(id);
+    let near = if own.ends_with("_9999998_P") { "9999999" } else { "9999998" };
+    [own, format!("repakxtra-{id}_{near}_P"), format!("repakxtra-{id}_0000001_P")]
 }
 
 /// .pak, .utoc, .ucas, and the set-aside .pak of each name.
-fn sets(dir: &Path, id: &str) -> [[PathBuf; 4]; 2] {
+fn sets(dir: &Path, id: &str) -> [[PathBuf; 4]; 3] {
     stems(id).map(|s| ["pak", "utoc", "ucas", "bak_repak"].map(|e| dir.join(format!("{s}.{e}"))))
 }
 
@@ -394,10 +396,9 @@ fn active(dir: &Path, id: &str) -> Vec<PathBuf> {
 
 /// The set the game loads, else the one set aside, else where its own goes.
 fn files_of(dir: &Path, id: &str) -> [PathBuf; 3] {
-    let [own, other] = sets(dir, id);
-    let left = |s: &[PathBuf; 4]| s.iter().any(|f| f.is_file());
-    let [pak, utoc, ucas, _] = if !own[0].is_file() && (other[0].is_file() || !left(&own) && left(&other)) { other } else { own };
-    [pak, utoc, ucas]
+    let all = sets(dir, id);
+    let [pak, utoc, ucas, _] = all.iter().find(|s| s[0].is_file()).or_else(|| all.iter().find(|s| s.iter().any(|f| f.is_file()))).unwrap_or(&all[0]);
+    [pak, utoc, ucas].map(PathBuf::clone)
 }
 
 /// Its .pak while it is off: set aside the way any mod is turned off, its .utoc and .ucas stay.
@@ -1740,8 +1741,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let named = |s: String| ["pak", "utoc", "ucas"].map(|x| dir.join(format!("{s}.{x}")));
         let put = |set: &[PathBuf; 3], text: &str| set.iter().for_each(|f| std::fs::write(f, text).unwrap());
-        for id in IDS {
-            let (own, other) = (named(stem(id)), named(format!("repakxtra-{id}_0000001_P")));
+        for (id, rank) in IDS.into_iter().flat_map(|id| ["0000001", "9999998", "9999999"].map(|rank| (id, rank))) {
+            let (own, other) = (named(stem(id)), named(format!("repakxtra-{id}_{rank}_P")));
+            if own == other { continue; }
             let launch = |s: &Saved| leave_out(&dir, &[(id.to_string(), s.clone())].into(), "now", &[], || Ok(())).unwrap();
             put(&other, "other");
             assert!(is_own(&other[0]) && is_own(&other[0].with_extension("bak_repak")));
