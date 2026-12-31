@@ -169,11 +169,11 @@ impl Legacy {
         let mut r = Reader::at(b, imports_at)?;
         let imports = (0..imports_n).map(|_| {
             let [module, module_number, class, class_number] = [r.u32()?, r.u32()?, r.u32()?, r.u32()?];
-            let native_class = module_number == 0 && class_number == 0
-                && names.get(module as usize).is_some_and(|n| n == "/Script/CoreUObject")
-                && names.get(class as usize).is_some_and(|n| n == "Class");
             let outer = r.i32()?;
             let (i, n) = name(&mut r)?;
+            let native_class = n == 0 && module_number == 0 && class_number == 0
+                && names.get(module as usize).is_some_and(|n| n == "/Script/CoreUObject")
+                && names.get(class as usize).is_some_and(|n| n == "Class");
             r.i32()?;
             Ok(Import { outer, name: numbered(&names[i], n), native_class })
         }).collect::<Res<Vec<_>>>()?;

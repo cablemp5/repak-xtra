@@ -103,8 +103,6 @@ struct EffectResult {
     build: Option<u64>,
     /// Mappings that gave a reading or a confirmed decode refusal.
     read_with: u16,
-    keep_game_json: bool,
-    game_json: Option<Value>,
 }
 
 const AMBIGUOUS: &str = "Older game mappings give this effect different values";
@@ -1395,18 +1393,10 @@ async fn rebuild_effects(
     rels: &[String], dirs: EffectFolders, current: Option<&str>, candidates: Option<Vec<OlderUsmap>>,
     native: Option<(PathBuf, PathBuf, PathBuf)>, emit: &(impl Fn(usize, String) + Sync), progress: &dyn VfxProgressSink,
 ) -> Result<Vec<EffectResult>, String> {
-    // Keep a bounded part of the game's decoded files for later mappings in this run.
-    let mut json_room = 96u64 << 20;
-    let two_reads = current.is_some() && candidates.as_ref().is_some_and(|c| !c.is_empty())
-        || candidates.as_ref().is_some_and(|c| c.len() > 1);
     let mut results: Vec<_> = rels.iter().map(|r| {
-        let json = dirs.game_json.join(format!("{r}.json")).metadata().ok().filter(std::fs::Metadata::is_file);
-        let have = json.is_some() && dirs.game.join(format!("{r}.uasset")).is_file();
+        let have = dirs.game_json.join(format!("{r}.json")).is_file() && dirs.game.join(format!("{r}.uasset")).is_file();
         let why = if !have { Some("The game's copy could not be read") } else if candidates.is_none() { Some("The list of older game mappings could not be read") } else { None };
-        let keep_game_json = if have && two_reads {
-            json.and_then(|meta| json_room.checked_sub(meta.len())).is_some_and(|room| { json_room = room; true })
-        } else { false };
-        EffectResult { outcome: why.map(|why| Err((why.into(), true))), keep_game_json, ..Default::default() }
+        EffectResult { outcome: why.map(|why| Err((why.into(), true))), ..Default::default() }
     }).collect();
     let mut read_any = false;
     std::fs::create_dir_all(&dirs.work).map_err(|e| e.to_string())?;
@@ -1508,14 +1498,9 @@ async fn rebuild_effects(
                     }
                 };
                 result.read_with |= read_bit;
-                let parsed;
-                let g = match result.game_json.as_ref() {
-                    Some(g) => g,
-                    None => match read_json(&batch.game_json.join(format!("{r}.json"))) {
-                        Ok(g) if result.keep_game_json => result.game_json.insert(g),
-                        Ok(g) => { parsed = g; &parsed }
-                        Err(e) => { result.outcome = Some(Err((e, true))); return }
-                    }
+                let g = match read_json(&batch.game_json.join(format!("{r}.json"))) {
+                    Ok(g) => g,
+                    Err(e) => { result.outcome = Some(Err((e, true))); return }
                 };
                 let read = || -> Result<_, String> {
                     let (mb, _) = read_package(&batch.source.join(format!("{r}.uasset")))?;
@@ -1526,7 +1511,7 @@ async fn rebuild_effects(
                     Ok(package) => package,
                     Err(e) => { result.outcome = Some(Err((e, true))); return }
                 };
-                let attempt = carry(&m, g, &mb, &gb, is_atlas(r));
+                let attempt = carry(&m, &g, &mb, &gb, is_atlas(r));
                 if attempt.as_ref().is_err_and(Reject::missing_export) {
                     result.outcome = Some(attempt.map(|(_, edits)| edits).map_err(|e| (e.why, false)));
                 } else if let Some((bytes, edits)) = result.checked(attempt) {
@@ -1841,38 +1826,63 @@ mod tests {
         assert!(carry(&m, &g, &[], &[], false).unwrap_err().missing_export());
     }
 
+    fn effect_mapping(child: &str, type_name: &str, other_name: u32, storage: u8, enum_value: u64, unrelated: u8) -> Vec<u8> {
+        let mut names = vec!["NiagaraTest", "Values", child, "Choice", "Choices", "One", "Other", "/Script/Niagara"];
+        let field_type = if child == type_name { 2 } else {
+            names.push(type_name);
+            8
+        };
+        let mut body = (names.len() as u32).to_le_bytes().to_vec();
+        for name in names {
+            body.extend((name.len() as u16).to_le_bytes());
+            body.extend(name.bytes());
+        }
+        body.extend([1u32, 4].into_iter().flat_map(u32::to_le_bytes));
+        body.extend(1u16.to_le_bytes());
+        body.extend(enum_value.to_le_bytes());
+        body.extend([5u32, 3].into_iter().flat_map(u32::to_le_bytes));
+        let mut row = |class: u32, property: u32, property_type: &[u8]| {
+            body.extend([class, u32::MAX].into_iter().flat_map(u32::to_le_bytes));
+            body.extend([1u16, 1, 0].into_iter().flat_map(u16::to_le_bytes));
+            body.push(1);
+            body.extend(property.to_le_bytes());
+            body.extend(property_type);
+        };
+        row(0, 1, &[9, field_type, 0, 0, 0]);
+        row(2, 3, &[26, storage, 4, 0, 0, 0]);
+        row(6, other_name, &[unrelated]);
+        body.extend(b"CEXT\0");
+        body.extend(1u32.to_le_bytes());
+        body.extend(b"GPKG");
+        body.extend(29u32.to_le_bytes());
+        body.push(0);
+        body.extend([3u32, 7, u32::MAX, 7, u32::MAX, 7, u32::MAX].into_iter().flat_map(u32::to_le_bytes));
+        let size = (body.len() as u32).to_le_bytes();
+        [b"\xc4\x30\x04\0\0\0\0\0".as_slice(), &size, &size, &body].concat()
+    }
+
+    #[test]
+    fn custom_effect_structs_cannot_prove_reads_under_another_spelling() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("custom.usmap");
+        for (child, type_name) in [("instancedstruct", "InstancedStruct"), ("InstancedStruct", "instancedstruct")] {
+            std::fs::write(&path, effect_mapping(child, type_name, 1, 0, 0, 2)).unwrap();
+            let layout = crate::xtra_native_route::Schema::read_effect_layout(&path).unwrap();
+            assert!(!layout.same_effect_read(&layout, &["NiagaraTest".into()]), "{child}, {type_name}");
+        }
+    }
+
+    #[test]
+    fn a_null_usmap_property_name_cannot_prove_effect_reads() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("null.usmap");
+        std::fs::write(&path, effect_mapping("Child", "Child", u32::MAX, 0, 0, 2)).unwrap();
+        assert!(crate::xtra_native_route::Schema::read_effect_layout(&path).is_err());
+    }
+
     #[test]
     fn equal_effect_layouts_need_one_conversion_and_nested_changes_keep_conflicts() {
-        let mapping = |storage: u8, enum_value: u64, unrelated: u8| {
-            let names = ["NiagaraTest", "Values", "Child", "Choice", "Choices", "One", "Other", "/Script/Niagara"];
-            let mut body = (names.len() as u32).to_le_bytes().to_vec();
-            for name in names {
-                body.extend((name.len() as u16).to_le_bytes());
-                body.extend(name.bytes());
-            }
-            body.extend([1u32, 4].into_iter().flat_map(u32::to_le_bytes));
-            body.extend(1u16.to_le_bytes());
-            body.extend(enum_value.to_le_bytes());
-            body.extend([5u32, 3].into_iter().flat_map(u32::to_le_bytes));
-            let mut row = |class: u32, property: u32, property_type: &[u8]| {
-                body.extend([class, u32::MAX].into_iter().flat_map(u32::to_le_bytes));
-                body.extend([1u16, 1, 0].into_iter().flat_map(u16::to_le_bytes));
-                body.push(1);
-                body.extend(property.to_le_bytes());
-                body.extend(property_type);
-            };
-            row(0, 1, &[9, 2, 0, 0, 0]);
-            row(2, 3, &[26, storage, 4, 0, 0, 0]);
-            row(6, 1, &[unrelated]);
-            body.extend(b"CEXT\0");
-            body.extend(1u32.to_le_bytes());
-            body.extend(b"GPKG");
-            body.extend(29u32.to_le_bytes());
-            body.push(0);
-            body.extend([3u32, 7, u32::MAX, 7, u32::MAX, 7, u32::MAX].into_iter().flat_map(u32::to_le_bytes));
-            let size = (body.len() as u32).to_le_bytes();
-            [b"\xc4\x30\x04\0\0\0\0\0".as_slice(), &size, &size, &body].concat()
-        };
+        let mapping = |storage, enum_value, unrelated| effect_mapping("Child", "Child", 1, storage, enum_value, unrelated);
         let temp = tempfile::tempdir().unwrap();
         let load = |name: &str, bytes: Vec<u8>| {
             let path = temp.path().join(name);

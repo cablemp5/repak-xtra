@@ -663,6 +663,39 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_effect_class_import_with_an_instance_number_cannot_prove_reads() {
+        use crate::xtra_asset_answers::tests::id;
+        use crate::xtra_container_write::{write, Chunk};
+        use crate::xtra_legacy::effect_classes;
+
+        let dir = tempfile::tempdir().unwrap();
+        let utoc = dir.path().join("m.utoc");
+        let (module, class) = (id("/Script/Niagara"), id("/Script/Niagara/NiagaraEmitter"));
+        let scripts = Scripts::of(&[(module, "/Script/Niagara", NULL), (class, "NiagaraEmitter", module)]);
+        write(&utoc, &[Chunk { id: chunk_id(1, PACKAGE_DATA), path: None, data: b"p".to_vec(), store: None }], &|_| None).unwrap();
+        let own = Container::open(&utoc, &[0; 32]).unwrap();
+        let from = Library { own: &own, game: Arc::new(Index::open(Vec::<PathBuf>::new(), &[0; 32]).unwrap()), scripts: Arc::new(scripts), moved: HashMap::new(), key: [0; 32], heads: Mutex::default() };
+        let mut zen = crate::xtra_zen::tests::sample();
+        zen.names = crate::xtra_zen::tests::names(&["/Game/M/MI_A", "MI_A", "Class"]);
+        zen.imports = vec![class];
+        zen.dep_headers = vec![[0; 5]; zen.exports.len()];
+        for e in &mut zen.exports {
+            (e.class, e.super_index, e.template, e.outer) = (class, NULL, NULL, NULL);
+        }
+        let mut header = header(&from, &zen, &[10, 10]).unwrap();
+        let read = |at| i32::from_le_bytes(header[at..at + 4].try_into().unwrap());
+        let flags = 36 + read(32) as usize;
+        let (exports, imports) = (read(flags + 32) as usize, read(flags + 40) as usize);
+        let class_import = imports + (read(exports).unsigned_abs() as usize - 1) * 32;
+        // Without a default object, the script fixture writes Object instead of Class.
+        header[class_import + 8..class_import + 12].copy_from_slice(&2u32.to_le_bytes());
+        assert_eq!(effect_classes(&header, &mut HashSet::new()), Some(vec!["NiagaraEmitter".into()]));
+        let class_number = class_import + 24;
+        header[class_number..class_number + 4].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(effect_classes(&header, &mut HashSet::new()), None);
+    }
+
+    #[test]
     fn a_class_the_game_has_in_another_module_is_named_there() {
         use crate::xtra_asset_answers::tests::{id, native};
         use crate::xtra_container_write::{write, Chunk};

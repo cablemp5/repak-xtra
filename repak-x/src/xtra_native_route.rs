@@ -202,7 +202,7 @@ fn modules(raw: &[u8]) -> Res<(HashMap<String, String>, HashSet<String>, HashSet
         r.take(2)?;
         for _ in 0..r.u16()? {
             r.take(3)?;
-            name(&mut r)?;
+            ensure(name(&mut r)?.is_some(), "a property with no name")?;
             past(&mut r, &name)?;
         }
         let lower = s.to_lowercase();
@@ -443,9 +443,9 @@ impl Schema {
             }
             let Some((parent, _, props)) = self.of(class).filter(|s| Some(*s) == other.of(class)) else { return false };
             next.extend(parent.as_deref().map(|p| (p, true)));
-            if CUSTOM.contains(&class.as_ref()) {
+            if let Some(custom) = CUSTOM.iter().find(|custom| custom.eq_ignore_ascii_case(name) || custom.eq_ignore_ascii_case(class)) {
                 // The few custom readers used by effects either read fixed data or the type definition below.
-                match class.as_ref() {
+                match *custom {
                     "NiagaraVariable" | "NiagaraVariableBase" | "NiagaraVariableWithOffset" => next.push(("NiagaraTypeDefinition", true)),
                     "Box" | "Color" | "Guid" | "IntPoint" | "IntVector" | "IntVector2" | "KeyHandleMap" | "LinearColor"
                     | "MaterialOverrideNanite" | "NiagaraDataInterfaceGPUParamInfo" | "PerPlatformFloat" | "PerQualityLevelInt"
