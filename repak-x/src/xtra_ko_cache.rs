@@ -6,9 +6,11 @@ pub(super) fn entries(dir: &Path) -> impl Iterator<Item = PathBuf> {
         .map(|e| e.path()).filter(|p| p.join(".done").is_file())
 }
 
-pub(super) fn saved(dir: &Path, stem: &str, widget: &str) -> Option<PathBuf> {
+/// A finished prompt. `whole`: only one UAssetTool made, whose JSON a widget can be built from. It keeps the widget it was read from, and our own reader's short JSON has none beside it.
+pub(super) fn saved(dir: &Path, stem: &str, widget: &str, whole: bool) -> Option<PathBuf> {
     let base = dir.join("hero").join(stem);
-    (base.join(".done").is_file() && base.join("json").join(format!("{widget}.json")).is_file()).then_some(base)
+    let has = |kind: &str, ext: &str| base.join(kind).join(format!("{widget}.{ext}")).is_file();
+    (base.join(".done").is_file() && has("json", "json") && (!whole || has("extract", "uasset"))).then_some(base)
 }
 
 /// Stock files in the same generation have the same mappings and game inputs. Never share a mod's output.
@@ -88,14 +90,26 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let base = d.path().join("hero/W");
         std::fs::create_dir_all(base.join("json")).unwrap();
-        let cached = || saved(d.path(), "W", "W");
+        let cached = || saved(d.path(), "W", "W", false);
         std::fs::write(base.join(".done"), "").unwrap();
         assert_eq!(cached(), None);
         std::fs::write(base.join("json/W.json"), "{}").unwrap();
         assert_eq!(cached(), Some(base.clone()));
-        assert_eq!(saved(&d.path().join("next"), "W", "W"), None);
+        assert_eq!(saved(&d.path().join("next"), "W", "W", false), None);
         std::fs::remove_file(base.join(".done")).unwrap();
         assert_eq!(cached(), None);
         assert_eq!(entries(d.path()).count(), 0);
+    }
+
+    #[test]
+    fn a_short_prompt_is_never_what_a_widget_is_built_from() {
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path().join("hero/W");
+        for kind in ["json", "extract"] { std::fs::create_dir_all(base.join(kind)).unwrap(); }
+        std::fs::write(base.join(".done"), "").unwrap();
+        std::fs::write(base.join("json/W.json"), "{}").unwrap();
+        assert_eq!((saved(d.path(), "W", "W", false), saved(d.path(), "W", "W", true)), (Some(base.clone()), None), "our own reader's");
+        std::fs::write(base.join("extract/W.uasset"), "widget").unwrap();
+        assert_eq!(saved(d.path(), "W", "W", true), Some(base), "UAssetTool's");
     }
 }

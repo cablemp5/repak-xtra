@@ -1,62 +1,63 @@
-// repakxtra: mods handed to the VFX window through localStorage, not a repakxtra.* key, which devStorage would copy to the shared file
+// repakxtra: mods handed to the Mod Updater page through localStorage, not a repakxtra.* key, which devStorage would copy to the shared file
 import type { VfxReport } from './pipeline'
-import { raiseWindow } from '../raiseWindow'
+import { modalOpen } from '../dialogFocus'
+import { setView } from '../loadoutStore'
 
 const KEY = 'repakxtra-vfx:queue'
 
+/** Whether the updater is what the user looks at. */
+export const updaterInFront = () => document.documentElement.dataset.view === 'updater' && !modalOpen()
+/** localStorage tells only other windows about a change, and the page reads it in this one. */
+const hand = (key: string, value: string) => {
+  localStorage.setItem(key, value)
+  window.dispatchEvent(new StorageEvent('storage', { key, newValue: value }))
+}
+
 /** `banner`: the app's own list (the update banner, a notice), never a Send by the user: a mod dismissed since stays out */
 export type Handoff = { paths: string[]; start: boolean; at: number; banner?: boolean }
-export type Fixed = { from: string; to: string; /** loadouts move from the original to the update (a no-op when the update kept the name) */ swap: boolean; /** where the original went (_BROKEN, _ORIGINAL, or kept) */ original?: string }
+export type Fixed = { from: string; /** the next one lists the mods: they come faster than the Library can */ deferReload?: boolean }
 export const FIXED_EVENT = 'repakxtra:vfx-fixed'
-/** the updater never deletes itself: Failed Delete asks the Library, which hears back which mods went */
-export const DELETE_EVENT = 'repakxtra:vfx-delete'
-export const DELETED_EVENT = 'repakxtra:vfx-deleted'
-// Only the initial request carries paths. An id alone asks for status, or tells the updater to check disk.
-export type DeleteMessage = { id: string; paths?: string[] }
-export function deleteAction(request: DeleteMessage, active?: string, last?: string): 'wait' | 'check' | string[] {
-  if (!request?.id || typeof request.id !== 'string' || active === request.id) return 'wait'
-  if (active || last === request.id || !Array.isArray(request.paths)) return 'check'
-  const paths = request.paths.filter(p => typeof p === 'string')
-  return paths.length ? paths : 'check'
-}
-/** The Mod Updater finished its batch: the main window says so in a toast, since the updater is a window of its own. */
-export type BatchDone = { text: string; problem: boolean }
-export const BATCH_DONE_EVENT = 'repakxtra:vfx-batch-done'
+/** What the updater is doing, drawn by its page and the banner (updaterText.ts): starting waits for its lists, blocked never started, idle was cancelled. */
+export type Progress = { phase: 'starting' | 'game' | 'running' | 'done' | 'failed' | 'blocked' | 'idle'; total: number
+  at?: number; name?: string; why?: string
+  /** of the total: updated (fully or in part), waiting for the game's new files, can't be updated (of those: turned off, on and may crash the game), and not in yet though another try may pass (`why`: what was in the way) */
+  fixed?: number; waiting?: number; failed?: number; off?: number; risky?: number; retry?: number }
+export const PROGRESS_EVENT = 'repakxtra:vfx-progress'
+/** Asks the updater to stop: a run after its current step, a wait at once. */
+export const STOP_EVENT = 'repakxtra:vfx-stop'
 
-export const sendToVfx = (paths: string[], start: boolean, banner = false) => localStorage.setItem(KEY, JSON.stringify({ paths, start, at: Date.now(), banner } satisfies Handoff))
+export const sendToVfx = (paths: string[], start: boolean, banner = false) => hand(KEY, JSON.stringify({ paths, start, at: Date.now(), banner } satisfies Handoff))
 
-/** The VFX window asks the main window to open a loadout's page (VfxNotice.tsx listens there), and brings it forward. */
+/** Another window asks the main window to open a loadout's page (VfxNotice.tsx listens there), and brings it forward. */
 export const OPEN_LOADOUT_EVENT = 'repakxtra:open-loadout'
 export async function openLoadoutInMain(id: string) {
   const { emitTo } = await import('@tauri-apps/api/event')
   await emitTo('main', OPEN_LOADOUT_EVENT, id).catch(() => {})
 }
 
-/** The same for a mod, shown in the main window's Library. */
-export const SHOW_MOD_EVENT = 'repakxtra:show-mod'
-export async function showModInMain(path: string) {
-  const { emitTo } = await import('@tauri-apps/api/event')
-  await emitTo('main', SHOW_MOD_EVENT, path).catch(() => {})
+/** Shows the Mod Updater page. */
+export function openUpdater() {
+  window.dispatchEvent(new Event(UPDATER_SHOWN))
+  setView('updater')
+}
+/** window event: the Mod Updater page opens, so App closes the dialogs over it */
+export const UPDATER_SHOWN = 'repakxtra:updater-shown'
+
+/** Runs once mods or a report are handed over, so the page can load and take them. */
+export const onHanded = (fn: () => void) => {
+  const listener = (e: StorageEvent) => { if ((e.key === KEY || e.key === REPORT) && e.newValue) fn() }
+  window.addEventListener('storage', listener)
+  return () => window.removeEventListener('storage', listener)
 }
 
-/** Opens the VFX window, or brings it forward. */
-export async function openVfxWindow() {
-  const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow')
-  const existing = await WebviewWindow.getByLabel('vfx-updater')
-  if (existing) return raiseWindow(existing)
-  const w = new WebviewWindow('vfx-updater', { url: '/vfx-updater', title: 'Mod Updater', width: 760, height: 820, minWidth: 600, minHeight: 560, center: true, resizable: true, decorations: false, visible: false })
-  // repakxtra: the window fails after this returns, so App hears it as an event and says it (every opener, one toast)
-  w.once('tauri://error', e => { console.error('[VFX] Failed to create window:', e); window.dispatchEvent(new CustomEvent(VFX_WINDOW_FAILED, { detail: String((e as { payload?: unknown }).payload ?? e) })) })
-}
-/** window event: the Mod Updater window could not be made (detail: the error) */
-export const VFX_WINDOW_FAILED = 'repakxtra:vfx-window-failed'
-
-/** Hands mods to the VFX window and opens it: `start` updates them at once (the Update VFX mods notice). */
-export async function fixInVfxWindow(paths: string[], start: boolean, banner = false) {
+/** Hands mods to the updater and opens it: `start` updates them at once. */
+export function fixInUpdater(paths: string[], start: boolean, banner = false) {
   if (paths.length) sendToVfx(paths, start, banner)
-  await openVfxWindow()
+  openUpdater()
 }
 
+/** A press of Update the updater never took (it did not open) starts nothing later. */
+const START_MS = 60_000
 /** The waiting handoff, taken (removed) so it is acted on once. */
 export function takeHandoff(): Handoff | null {
   const raw = localStorage.getItem(KEY)
@@ -64,7 +65,7 @@ export function takeHandoff(): Handoff | null {
   localStorage.removeItem(KEY)
   try {
     const h = JSON.parse(raw)
-    return Array.isArray(h?.paths) ? { paths: h.paths.filter((p: unknown) => typeof p === 'string'), start: Boolean(h.start), at: Number(h.at) || 0, banner: Boolean(h.banner) } : null
+    return Array.isArray(h?.paths) ? { paths: h.paths.filter((p: unknown) => typeof p === 'string'), start: Boolean(h.start) && Date.now() - Number(h.at) < START_MS, at: Number(h.at) || 0, banner: Boolean(h.banner) } : null
   } catch { return null }
 }
 
@@ -74,9 +75,9 @@ export const onHandoff = (fn: (h: Handoff) => void) => {
   return () => window.removeEventListener('storage', listener)
 }
 
-/** A right-click update's report (quick.ts), shown in the VFX window under its mod: Show report, or a failure's Open. */
+/** A right-click update's report (quick.ts), shown on the page under its mod: Show report, or a failure's Open. */
 const REPORT = 'repakxtra-vfx:report'
-export const sendReport = (report: VfxReport) => localStorage.setItem(REPORT, JSON.stringify({ report, at: Date.now() }))
+export const sendReport = (report: VfxReport) => hand(REPORT, JSON.stringify({ report, at: Date.now() }))
 /** The waiting report, taken (removed) so it is shown once. */
 export function takeReport(): VfxReport | null {
   const raw = localStorage.getItem(REPORT)
@@ -94,11 +95,6 @@ export const onReport = (fn: (r: VfxReport) => void) => {
 export const utocOf = (path: string) => (/\.utoc$/i.test(path) ? path : `${path.replace(/(\.pak)?(\.bak_repak|\.pak_disabled)?$/i, '')}.utoc`)
 
 if (import.meta.env.DEV) {
-  const request = { id: 'first', paths: ['mod.pak'] }
-  const status = { id: request.id }
-  console.assert(Array.isArray(deleteAction(request)), 'only the first request starts a deletion')
-  console.assert(deleteAction(status, request.id) === 'wait' && deleteAction(request, request.id) === 'wait', 'the game-close prompt keeps the request active')
-  console.assert(deleteAction(status) === 'check' && deleteAction(request, undefined, request.id) === 'check', 'a reload or lost reply checks disk without replaying Delete')
   console.assert(utocOf('C:/m/A_9999999_P.bak_repak') === 'C:/m/A_9999999_P.utoc' && utocOf('C:/m/A_P.pak') === 'C:/m/A_P.utoc', 'utoc beside on and off mods')
   console.assert(utocOf('C:/m/A_P.utoc') === 'C:/m/A_P.utoc', 'a utoc stays')
 }

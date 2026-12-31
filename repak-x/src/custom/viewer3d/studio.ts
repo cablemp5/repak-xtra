@@ -24,6 +24,52 @@ export function fittedLegs(bones: Map<string, Bone>, tracks: { b: string; rt: nu
   return spans >= 6 && changed >= 2 && original > 0 ? legs / original : undefined
 }
 
+/** An attribute's numbers, where a point's start, how far apart they are, and what they are divided by. Null: a layout read through three. */
+function plain(a: { array: ArrayLike<number>; itemSize: number; normalized: boolean; offset?: number; data?: { stride: number } }) {
+  const over = !a.normalized || a.array instanceof Float32Array ? 1 : a.array instanceof Uint8Array ? 255 : a.array instanceof Uint16Array ? 65535 : 0
+  return over ? { v: a.array, from: a.offset ?? 0, n: a.data?.stride ?? a.itemSize, over } : null
+}
+
+/** Points already worked out, for the pose they were worked out in: a still's crop and its bounds ask for the same ones. */
+const placed = new WeakMap<object, { of: ArrayLike<number>; pose: Float64Array; xyz: Float64Array }>()
+
+/** Reads where a posed mesh's points lie, the numbers getVertexPosition gives, its sums written out: a figure has some 100,000 points. */
+export function posed(mesh: InstanceType<typeof THREE.Mesh>): (id: number, to: Vector) => Vector {
+  const through = (id: number, to: Vector) => mesh.getVertexPosition(id, to)
+  if (!mesh.isSkinnedMesh || mesh.morphTargetInfluences?.length) return through
+  const at = plain(mesh.geometry.attributes.position), joint = plain(mesh.geometry.attributes.skinIndex), share = plain(mesh.geometry.attributes.skinWeight)
+  if (!at || !joint || !share) return through
+  const { bones, boneInverses } = mesh.skeleton
+  const m = new Float64Array(bones.length * 16 + 32), one = new THREE.Matrix4()
+  bones.forEach((bone: Bone, i: number) => m.set(one.multiplyMatrices(bone.matrixWorld, boneInverses[i]).elements, i * 16))
+  const b: MatrixElements = mesh.bindMatrix.elements, e: MatrixElements = mesh.bindMatrixInverse.elements
+  m.set(b, bones.length * 16)
+  m.set(e, bones.length * 16 + 16)
+  let kept = placed.get(mesh)
+  if (kept?.of !== at.v || kept.pose.length !== m.length || kept.pose.some((x, i) => x !== m[i])) {
+    kept = { of: at.v, pose: m, xyz: new Float64Array(mesh.geometry.attributes.position.count * 3).fill(NaN) }
+    placed.set(mesh, kept)
+  }
+  const { xyz } = kept
+  return (id, to) => {
+    if (xyz[id * 3]! === xyz[id * 3]!) return to.set(xyz[id * 3], xyz[id * 3 + 1], xyz[id * 3 + 2]) // NaN, not itself: not worked out yet
+    const p = id * at.n + at.from, px = at.v[p]! / at.over, py = at.v[p + 1]! / at.over, pz = at.v[p + 2]! / at.over
+    const bx = b[0] * px + b[4] * py + b[8] * pz + b[12], by = b[1] * px + b[5] * py + b[9] * pz + b[13]
+    const bz = b[2] * px + b[6] * py + b[10] * pz + b[14], bw = b[3] * px + b[7] * py + b[11] * pz + b[15]
+    let x = 0, y = 0, z = 0
+    for (let i = 0; i < 4; i++) {
+      const weight = share.v[id * share.n + share.from + i]! / share.over
+      if (weight === 0) continue
+      const o = joint.v[id * joint.n + joint.from + i]! / joint.over * 16
+      x += (m[o]! * bx + m[o + 4]! * by + m[o + 8]! * bz + m[o + 12]! * bw) * weight
+      y += (m[o + 1]! * bx + m[o + 5]! * by + m[o + 9]! * bz + m[o + 13]! * bw) * weight
+      z += (m[o + 2]! * bx + m[o + 6]! * by + m[o + 10]! * bz + m[o + 14]! * bw) * weight
+    }
+    const w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15])
+    return to.set(xyz[id * 3] = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w, xyz[id * 3 + 1] = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w, xyz[id * 3 + 2] = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w)
+  }
+}
+
 export function portrait(bones: Map<string, Bone>) {
   const head = bones.get('head'), pelvis = bones.get('pelvis')
   if (!head || !pelvis) return
@@ -39,24 +85,38 @@ export function portrait(bones: Map<string, Bone>) {
     const crop: Crop = [center.x, (lo + hi) / 2 - .035 * (hi - lo), center.z, yaw, (hi - lo) * 85 / 36 + size * .3]
     if (!model) return crop
     const sn = Math.sin(yaw), cs = Math.cos(yaw), aspect = 640 / 905
-    const band: number[] = [], v = new THREE.Vector3()
+    const v = new THREE.Vector3()
+    let room = 0, end = 0
+    model.traverseVisible((mesh: InstanceType<typeof THREE.Mesh>) => { if (mesh.isMesh) room += mesh.geometry.attributes.position.count * 3 })
+    const all = new Float64Array(room)
+    const walked = new Map<unknown, [number, number]>()
     let top = -Infinity
     model.updateMatrixWorld(true)
     model.traverseVisible((mesh: InstanceType<typeof THREE.Mesh>) => {
       if (!mesh.isMesh || mesh.material.visible === false) return
+      const twin = walked.get(mesh.userData.layerOf), from = end
+      if (twin) { // a fur layer has its mesh's points: they still count once a layer, so the crop stays the same
+        all.copyWithin(end, twin[0], twin[1])
+        end += twin[1] - twin[0]
+        return
+      }
       const { index, attributes } = mesh.geometry
-      const seen = index && new Uint8Array(attributes.position.count)
+      const seen = index && new Uint8Array(attributes.position.count), point = posed(mesh)
       for (let i = 0; i < (index ?? attributes.position).count; i++) {
         const id = index ? index.getX(i) : i
         if (seen?.[id]) continue
         if (seen) seen[id] = 1
-        mesh.getVertexPosition(id, v).applyMatrix4(mesh.matrixWorld).sub(center)
+        point(id, v).applyMatrix4(mesh.matrixWorld).sub(center)
         if (!Number.isFinite(v.x + v.y + v.z) || v.y + center.y < lo) continue
         top = Math.max(top, v.y + center.y)
-        band.push(cs * v.x - sn * v.z, v.y + center.y, sn * v.x + cs * v.z)
+        all[end++] = cs * v.x - sn * v.z
+        all[end++] = v.y + center.y
+        all[end++] = sn * v.x + cs * v.z
       }
+      walked.set(mesh, [from, end])
     })
-    if (!band.length) return crop
+    if (!end) return crop
+    const band = all.subarray(0, end)
     // Match the kit's headroom, including creatures whose spine extends forward.
     const ceiling = Math.max(hi, Math.min(top + .03 * size, h.y + .8 * Math.max(size, h.distanceTo(p))))
     let height = ceiling - lo, offset = 0
@@ -276,6 +336,36 @@ if (import.meta.env.DEV) {
   const [cx, cy, , , distance] = pose(root)
   const scale = 85 / 36 / (distance - .1)
   console.assert(Math.abs(cx - .3) < .05 && (2.9 - cy) * scale <= .471 && 2.5 * scale * 905 / 640 < 1.07, 'a wide tall portrait fits and recenters')
+  const arm = new THREE.Mesh(new THREE.PlaneGeometry(2, .5), mesh.material), layer = new THREE.Mesh(geometry, mesh.material)
+  root.add(arm, layer)
+  arm.position.set(-4, 1.5, 0)
+  arm.rotation.z = .3
+  layer.position.copy(mesh.position)
+  layer.scale.copy(mesh.scale)
+  const twice = String(pose(root))
+  layer.userData.layerOf = mesh
+  const copied = String(pose(root))
+  root.remove(layer)
+  console.assert(copied === twice && copied !== String(pose(root)), 'a fur layer counts in the crop as its mesh once more')
+  const skinned = new THREE.SkinnedMesh(new THREE.BoxGeometry(.3, 1.7, .1), mesh.material), count = skinned.geometry.attributes.position.count
+  skinned.geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(Array.from({ length: count }, () => [0, 1, 0, 0]).flat(), 4))
+  skinned.geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(Array.from({ length: count }, (_, i) => [i / count, 1 - i / count, 0, 0]).flat(), 4))
+  skinned.add(head, pelvis)
+  skinned.bind(new THREE.Skeleton([head, pelvis]))
+  head.rotation.set(.3, 1.1, -.4)
+  skinned.updateMatrixWorld(true)
+  const here = new THREE.Vector3(), there = new THREE.Vector3(), parts = ['position', 'skinIndex', 'skinWeight'].map(k => skinned.geometry.attributes[k])
+  const alike = () => { const point = posed(skinned); return Array.from({ length: count }, (_, i) => point(i, here).equals(skinned.getVertexPosition(i, there))).every(Boolean) }
+  console.assert(alike(), 'posed points are the ones three gives, to the last bit')
+  head.rotation.y = .2
+  skinned.updateMatrixWorld(true)
+  console.assert(alike() && alike(), 'posed points kept from the pose before are not given for the next')
+  // a model file keeps a point's numbers side by side
+  const side = new THREE.InterleavedBuffer(Float32Array.from({ length: count * 11 }, (_, i) => { const id = Math.floor(i / 11), k = i % 11; return k < 3 ? parts[0].array[id * 3 + k] : k < 7 ? parts[1].array[id * 4 + k - 3] : parts[2].array[id * 4 + k - 7] }), 11)
+  for (const [k, n, from] of [['position', 3, 0], ['skinIndex', 4, 3], ['skinWeight', 4, 7]] as const) skinned.geometry.setAttribute(k, new THREE.InterleavedBufferAttribute(side, n, from))
+  console.assert(alike(), 'posed points are the ones three gives, from a model file as well')
+  skinned.geometry.dispose()
+  arm.geometry.dispose()
   geometry.dispose()
   mesh.material.dispose()
   const mixer = new THREE.AnimationMixer(new THREE.Group())

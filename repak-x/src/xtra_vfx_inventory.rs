@@ -31,7 +31,6 @@ fn all_named(toc: &[u8], names: &[String]) -> Result<bool, String> {
 }
 
 fn list(main: &Path, staged: bool, source_warning: &mut Option<String>) -> Result<(Vec<String>, String, Vec<String>), String> {
-    let aes = Some(crate::install_mod::AES_KEY_HEX);
     let base = crate::xtra_bundle::owner(main).ok_or("Could not tell which mod owns these files")?;
     let files = crate::xtra_bundle::bundle_files(&base);
     let mut mains = files.iter().filter(|p| crate::xtra_bundle::is_main(p));
@@ -41,7 +40,7 @@ fn list(main: &Path, staged: bool, source_warning: &mut Option<String>) -> Resul
     let io = crate::utoc_utils::list_raw(utoc)?;
     let toc = std::fs::read(utoc).map_err(|e| e.to_string())?;
     validate_listing(utoc, &toc, &io, staged, source_warning)?;
-    let list = uasset_toolkit::list_pak(&pak.to_string_lossy(), aes, None).map_err(|e| e.to_string())?;
+    let list = crate::xtra_details_direct::pak_list_first(pak)?;
     Ok((io, list.mount_point, list.files.into_iter().map(|f| f.path).collect()))
 }
 
@@ -71,7 +70,7 @@ fn inventory(main: &Path, read: impl FnOnce(&Path) -> Result<(Vec<String>, Strin
     Ok(files)
 }
 
-fn check(source: &Path, staged: &Path, omitted: &[String], game_bulk: &[String], mut read: impl FnMut(&Path) -> Result<Files, String>) -> Result<(), String> {
+fn check(source: &Path, staged: &Path, omitted: &[String], added: &[String], game_bulk: &[String], mut read: impl FnMut(&Path) -> Result<Files, String>) -> Result<(), String> {
     let read_side = |result: Result<Files, String>, side: &str| result.map_err(|e| {
         log::warn!("Mod Updater could not check {side} archive: {e}");
         format!("could not read every file in the {side} archive. {RETRY}")
@@ -86,6 +85,10 @@ fn check(source: &Path, staged: &Path, omitted: &[String], game_bulk: &[String],
         }
     }
     let omitted: BTreeSet<_> = omitted.iter().map(|p| key(p)).collect();
+    let added: BTreeSet<_> = added.iter().map(|p| key(p)).collect();
+    if let Some(path) = added.iter().find(|p| !after.contains_key(*p)) {
+        return Err(format!("the update is missing {path}. {RETRY}"));
+    }
     let expected_omission = |path: &str| {
         if omitted.contains(path) { return true; }
         [".m.ubulk", ".ubulk", ".uptnl"].iter().find_map(|ext| path.strip_suffix(ext))
@@ -95,7 +98,7 @@ fn check(source: &Path, staged: &Path, omitted: &[String], game_bulk: &[String],
     if let Some((_, path)) = before.iter().find(|(k, _)| !after.contains_key(*k) && !expected_omission(k)) {
         return Err(format!("the update is missing {path}. {RETRY}"));
     }
-    if let Some((_, path)) = after.iter().find(|(k, _)| !before.contains_key(*k)) {
+    if let Some((_, path)) = after.iter().find(|(k, _)| !before.contains_key(*k) && !added.contains(*k)) {
         return Err(format!("the update contains an unexpected file, {path}. {RETRY}"));
     }
     if let Some((_, path)) = after.iter().find(|(k, _)| !omitted.contains(*k) && expected_omission(k)) {
@@ -129,12 +132,12 @@ fn multipart(toc: &[u8]) -> bool {
 }
 
 #[tauri::command]
-pub async fn xtra_vfx_check_bundle(source: String, staged: String, omitted: Vec<String>, game_bulk: Vec<String>, game_paks: String) -> Result<Option<String>, String> {
+pub async fn xtra_vfx_check_bundle(source: String, staged: String, omitted: Vec<String>, added: Option<Vec<String>>, game_bulk: Vec<String>, game_paks: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let packed = Path::new(&staged);
         crate::xtra_vfx_names::verify(Path::new(&game_paks), packed)?;
         let mut warning = None;
-        check(Path::new(&source), packed, &omitted, &game_bulk, |p| inventory(p, |main| list(main, main == packed, &mut warning)))?;
+        check(Path::new(&source), packed, &omitted, &added.unwrap_or_default(), &game_bulk, |p| inventory(p, |main| list(main, main == packed, &mut warning)))?;
         Ok(warning)
     }).await.map_err(|e| {
         log::warn!("Mod Updater archive check stopped: {e}");
@@ -145,6 +148,18 @@ pub async fn xtra_vfx_check_bundle(source: String, staged: String, omitted: Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_material_the_update_adds_is_expected_only_by_name() {
+        let src = Path::new("src");
+        let run = |added: &[String]| check(src, Path::new("out"), &[], added, &[], |p| inventory(p, |_| {
+            let files = if p == src { vec!["T.uasset"] } else { vec!["T.uasset", "MI.uasset"] };
+            Ok((vec![], "../../../Marvel/Content".into(), files.into_iter().map(str::to_owned).collect()))
+        }));
+        assert!(run(&[]).unwrap_err().contains("unexpected file"));
+        assert!(run(&["Marvel/Content/MI.uasset".into()]).is_ok());
+        assert!(run(&["Marvel/Content/MI.uasset".into(), "Marvel/Content/Gone.uasset".into()]).unwrap_err().contains("missing"));
+    }
 
     #[test]
     fn plugin_mounts_match_their_extracted_package_only() {
@@ -198,7 +213,7 @@ mod tests {
     fn round_two_bulk_inventory_survives_a_format_change_and_a_declared_omission() {
         let src = Path::new("src");
         let omitted = ["/Game/FX.uasset".to_string()];
-        let run = |bulk: bool, omit: bool, reverse: bool| check(src, Path::new("out"), if omit { &omitted } else { &[][..] }, &[], |p| inventory(p, |_| {
+        let run = |bulk: bool, omit: bool, reverse: bool| check(src, Path::new("out"), if omit { &omitted } else { &[][..] }, &[], &[], |p| inventory(p, |_| {
             let paths = |files: &[&str]| files.iter().map(|s| s.to_string()).collect::<Vec<_>>();
             let mut files = paths(&["FX.uasset"]);
             if p == src || bulk { files.extend(paths(&["FX.ubulk", "FX.uptnl"])); }
@@ -216,7 +231,7 @@ mod tests {
             assert!(run(false, true, reverse).is_ok());
         }
         for remaining in ["FX.uasset", "FX.ubulk"] {
-            assert!(check(src, Path::new("out"), &omitted, &[], |p| inventory(p, |_| {
+            assert!(check(src, Path::new("out"), &omitted, &[], &[], |p| inventory(p, |_| {
                 let files = if p == src { vec!["FX.uasset", "FX.ubulk"] } else { vec![remaining] };
                 Ok((vec![], "/Game".into(), files.into_iter().map(str::to_owned).collect()))
             })).is_err());
@@ -232,21 +247,21 @@ mod tests {
                 if (path == src) ^ reverse { files.push("FX.ubulk"); }
                 Ok(files.into_iter().map(|f| (key(f), f.to_string())).collect())
             };
-            assert!(check(src, Path::new("out"), &[], &["FX.uasset".into()], read).is_ok());
-            assert!(check(src, Path::new("out"), &[], &["Other.uasset".into()], read).unwrap_err().contains("FX.ubulk"));
+            assert!(check(src, Path::new("out"), &[], &[], &["FX.uasset".into()], read).is_ok());
+            assert!(check(src, Path::new("out"), &[], &[], &["Other.uasset".into()], read).unwrap_err().contains("FX.ubulk"));
         }
     }
 
     #[test]
     fn archive_errors_keep_internal_details_in_the_log() {
-        let result = check(Path::new("source"), Path::new("out"), &[], &[], |_| Err("internal: broken: 38".into()));
+        let result = check(Path::new("source"), Path::new("out"), &[], &[], &[], |_| Err("internal: broken: 38".into()));
         assert_eq!(result.unwrap_err(), format!("could not read every file in the original archive. {RETRY}"));
     }
 
     #[test]
     fn the_packed_archive_must_account_for_every_source_file() {
         let src = Path::new("original");
-        let run = |staged: &[&str], omit: &[String]| check(src, Path::new("packed"), omit, &[], |p| {
+        let run = |staged: &[&str], omit: &[String]| check(src, Path::new("packed"), omit, &[], &[], |p| {
             let files = if p == src { &["/Game/A.uasset", "/Game/FX/B.uasset", "Audio/B.bnk"][..] } else { staged };
             Ok(files.iter().map(|f| (key(f), f.to_string())).collect())
         });
@@ -256,6 +271,6 @@ mod tests {
         assert!(run(&packed, &left).is_ok());
         assert!(run(&packed[..1], &left).unwrap_err().contains("Audio/B.bnk"));
         assert!(run(&[packed[0], packed[1], "Other/A.uasset"], &left).unwrap_err().contains("unexpected"));
-        assert!(check(src, src, &[], &[], |_| Err("unreadable".into())).is_err());
+        assert!(check(src, src, &[], &[], &[], |_| Err("unreadable".into())).is_err());
     }
 }

@@ -62,7 +62,7 @@
   --font-logo: var(--font-primary) !important;
 }
 body, .app { font-family: var(--font-primary); font-size: var(--fs-body); }
-.btn-vfx, .log-drawer-header, .log-drawer-header *, .vfx-updater, [class*="vfx-updater"] { font-family: var(--font-primary) !important; }
+.log-drawer-header, .log-drawer-header * { font-family: var(--font-primary) !important; }
 .log-scroll, .log-line, .log-empty, .file-item, .file-tree, .path-input, .code-input, code, pre, kbd { font-family: var(--font-mono) !important; font-size: var(--fs-small); }
 
 :root:not([data-theme="light"]) body { background: var(--bg-darkest); }
@@ -137,16 +137,9 @@ button, input, select, textarea, .MuiButton-root { font-family: inherit !importa
 .tool-card-icon .gal-logo { color: currentColor; }   /* Tools window: the accent blue like the other tool icons */
 /* Settings is icon only (its tooltip names it): square, the icon centered. Tools shows its name like the rest */
 .header-actions-right [data-tour="settings-btn"] { width: 36px; padding: 0 !important; justify-content: center; }   /* 36: the buttons' min-height */
-.header-actions-right .btn-vfx::before, .header-actions-right .btn-vfx::after { display: none !important; }
 /* icons only: the labels go and the tooltips say what each button does */
 html[data-show-header-icons] :is(.header-actions-right .hdr-label, .btn-asset-explorer .btn-label) { display: none !important; }
 html[data-show-header-icons] .header-actions-right .btn-settings { width: 36px; padding: 0 !important; justify-content: center; }
-html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 0 !important; }
-/* icons only, or a header too narrow for names: no room for the count, so mods to update tint the whole button amber instead */
-:is(html[data-show-header-icons] .header, .header[data-compact]) .header-actions-right .btn-vfx .hdr-count { display: none !important; }
-:is(html[data-show-header-icons] .header, .header[data-compact]) .header-actions-right .btn-vfx:has(.hdr-count) { color: #f5a524 !important; background: color-mix(in srgb, #f5a524, transparent 84%) !important;
-  border-color: color-mix(in srgb, #f5a524, transparent 60%) !important; }
-:is(html[data-show-header-icons] .header, .header[data-compact]) .header-actions-right .btn-vfx:has(.hdr-count) svg { color: #f5a524; filter: none; }
 /* Launch is the one primary action: solid light button. Running/launched keep upstream colors. */
 .header-actions-right .btn-settings[data-launch="idle"] {
   background: #ededed !important;
@@ -214,8 +207,8 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 .install-btn-more { width: 32px; justify-content: center; padding: 0 !important; border-radius: 0 var(--quiet-radius) var(--quiet-radius) 0 !important;
   box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.22) !important; }
 .install-btn svg { flex: none; width: 16px !important; height: 16px !important; color: #fff !important; }
-.install-btn-menu { width: 250px; }
-.install-btn-menu .xtra-item { gap: 8px; }
+.install-btn-menu { width: max-content; }
+.install-btn-menu .xtra-item { gap: 8px; white-space: nowrap; }
 .install-btn-menu small { margin-left: auto; color: var(--text-secondary); }
 
 .left-sidebar, .center-header {
@@ -591,7 +584,6 @@ html[data-show-header-icons] .header-actions-right .btn-vfx svg { margin-right: 
 /* ---------- optional controls, off unless enabled in Settings > Interface (custom/uiPrefs.tsx) ---------- */
 html:not([data-show-priority]) .mod-card .prio { display: none !important; }
 html:not([data-show-tools]) [data-tour="tools-btn"] { display: none !important; }
-html:not([data-show-vfx-updater]) [data-tour="vfx-updater-btn"] { display: none !important; }
 html:not([data-show-galacta]) [data-tour="galacta-btn"] { display: none !important; }
 html:not([data-show-conflicts]) .mod-type-badge.conflict-badge, html:not([data-show-conflicts]) .conflict-count { display: none !important; }   /* Settings > On each mod */
 html:not([data-show-nexus]) :is(.nexus-badge, .nexus-update-chip, .nexus-split) { display: none !important; }
@@ -723,7 +715,7 @@ button.ml-badge:hover { color: var(--text-primary) !important; background: var(-
 .settings-motion-child { border: 0; padding: 0; margin: 4px 0 0; min-width: 0; }
 .settings-motion-child:disabled { opacity: 0.45; }
 .settings-content .setting-item h4 { margin: 4px 0 8px; font-size: var(--fs-body); font-weight: 500; }
-.settings-content .setting-item kbd { margin-left: 8px; color: var(--text-secondary); font: inherit; }
+.setting-shortcut { margin-left: 8px; color: var(--text-secondary); }
 .settings-content .setting-item .ui-scale { max-width: 100%; flex-wrap: wrap; }
 
 .lo-head-actions { display: inline-flex; gap: 2px; }
@@ -803,12 +795,12 @@ html[data-motion="off"] .lo-screen { animation: none; }
 .lo-gen-status b { font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lo-gen-stop { display: inline-flex; align-items: center; gap: 8px; }
 
-/* no arrow buttons, since scrollbar-width would bring them back */
-.app ::-webkit-scrollbar, .lo-screen ::-webkit-scrollbar { width: 8px; height: 8px; }
-.app ::-webkit-scrollbar-button, .lo-screen ::-webkit-scrollbar-button { display: none; height: 0; }
-.app ::-webkit-scrollbar-track, .lo-screen ::-webkit-scrollbar-track { background: transparent; }
-.app ::-webkit-scrollbar-thumb, .lo-screen ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.1); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
-.app ::-webkit-scrollbar-thumb:hover, .lo-screen ::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, 0.2); }
+/* Every scroll bar in the app. scrollbar-width: thin or scrollbar-color on any part turns this off there and shows the system's own bar */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-button { display: none; height: 0; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text-primary) 12%, transparent); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--text-primary) 24%, transparent); }
 
 /* Resize handle between filters and folders: one hairline and a small grip */
 .vertical-resizer { height: 12px !important; margin: 0 !important; background: transparent !important; border: none !important; }
@@ -877,7 +869,7 @@ html[data-motion="off"] .lo-screen { animation: none; }
 .lo-mod-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: rgba(255, 255, 255, 0.2); }
 
 /* ---------- VFX Updater window: same type, controls and quiet surfaces as the main app ---------- */
-.vfx-window-container, .vfx-updater-page { background: var(--bg-darkest) !important; font-family: var(--font-primary) !important; }
+.vfx-window-container { background: var(--bg-darkest) !important; font-family: var(--font-primary) !important; }
 .vfx-header { border-bottom: 1px solid var(--panel-border) !important; padding: 20px 0 16px !important; }
 .vfx-header h1, .vfx-header h1 * {
   font-family: var(--font-primary) !important; font-weight: 600 !important; font-size: var(--fs-page) !important;
@@ -1155,6 +1147,12 @@ html:not([data-view="library"]) .container > .config-warning { display: none !im
 html:not([data-view="library"]) .container { padding-top: 0; }
 /* the Library's 24px under the header (the container's padding there), and 24px above the title (its head's 20px padding below) */
 html:not([data-view="library"]) .container > :is(.vfx-notice, .gl-notice) { margin: 24px 0 4px; }
+/* the Mod Updater page (vfx/VfxView.tsx), on the container's own 24px gutters */
+.vf-page { flex: 1; min-height: 0; display: flex; flex-direction: column; animation: t-page-from-right var(--page-slide-dur) var(--page-slide-ease) backwards; }
+html:not([data-view="updater"]) .vf-page { display: none; }
+html[data-motion="off"] .vf-page { animation: none; }
+html[data-view="updater"] .container { padding: 0 0 42px; }   /* the log bar lies over the last 36px */
+html[data-view="updater"] .container > .vfx-notice { display: none; }   /* the page itself says which mods need it */
 .lo-screen { position: relative !important; inset: auto !important; z-index: auto !important; animation: none !important;
   flex: 1 1 auto; min-height: 0; background: transparent !important; }   /* no frame: the cards are the boxes (Law of Common Region) */
 .lo-screen-head { padding: 20px 24px 16px; }
@@ -1179,8 +1177,7 @@ section.snd-screen .snd-toolbar .lo-head-tools { justify-content: flex-end; min-
 .snd-toolbar .snd-add-folder svg { flex: none; color: var(--text-secondary); }
 .snd-screen .lo-body.snd { flex: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 0; padding: 0; overflow: hidden; }
 @media (max-width: 1000px) { .snd-screen .lo-body.snd { grid-template-columns: 200px minmax(0, 1fr); } }
-.snd-side { display: flex; flex-direction: column; gap: 12px; padding: 12px 8px 8px; min-height: 0; overflow-y: auto; border-right: 1px solid var(--panel-border);   /* one scroll for both sections, or a short window shows one group */
-  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.12) transparent; }
+.snd-side { display: flex; flex-direction: column; gap: 12px; padding: 12px 8px 8px; min-height: 0; overflow-y: auto; border-right: 1px solid var(--panel-border);   /* one scroll for both sections, or a short window shows one group */ }
 .snd-rail-section { display: flex; flex-direction: column; flex: none; }
 .snd-rail-label { display: flex; align-items: center; height: 32px; padding: 0 8px; font-size: var(--fs-title); font-weight: 600; color: var(--text-primary); }
 .snd-groups { display: flex; flex-direction: column; gap: 2px; }
@@ -1207,8 +1204,7 @@ html[data-motion="off"] .snd-notes { animation: none; }
 .snd-group .lo-group-count.is-some { background: color-mix(in srgb, var(--accent-primary), transparent 86%); color: var(--snd-accent-text, var(--accent-primary)); }
 .snd-screen { --snd-accent-text: var(--accent-primary); }
 :root:not([data-theme="light"]) .snd-screen { --snd-accent-text: color-mix(in srgb, var(--accent-primary), white 30%); }
-.snd-slots { list-style: none; margin: 0; padding: 0 14px 24px 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; scrollbar-gutter: stable;   /* a card opened past the fold must not move the buttons sideways */
-  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.12) transparent; }
+.snd-slots { list-style: none; margin: 0; padding: 0 14px 24px 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; scrollbar-gutter: stable;   /* a card opened past the fold must not move the buttons sideways */ }
 .snd-slot { position: relative; display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 0 12px; min-height: 64px; padding: 12px 14px; box-sizing: border-box; flex: none;
   border: 1px solid var(--panel-border); border-radius: 8px; background: var(--bg-darker); cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; }
 .snd-slot:hover { border-color: color-mix(in srgb, var(--text-primary), transparent 86%); }
@@ -1226,7 +1222,6 @@ html[data-motion="off"] .snd-notes { animation: none; }
 .snd-audition .snd-listen { min-width: 0; }
 .snd-audition .snd-listen + button { flex: none; }
 .snd-audition .snd-listen[data-state="b"] { background: var(--quiet-active) !important; color: var(--text-primary) !important; }
-.snd-progress { position: absolute; inset: auto 6px 0; height: 2px; background: var(--snd-accent-text); transform-origin: left; transform: scaleX(0); pointer-events: none; }
 /* The line under the name plays what the slot has, in words: In-game sound, or a replaced slot's sound name in the accent.
    Its 8px padding sits outside the column so the words line up with the name, and 2px above and below overlap the
    row's padding so the row stays 56 tall */
@@ -1292,7 +1287,7 @@ html[data-motion="off"] .snd-notes { animation: none; }
 .snd-edge:is(:hover, :focus-visible, .is-held) .snd-edge-time, .snd-area.is-sliding [data-edge="start"] .snd-edge-time { opacity: 1; }
 .snd-area:has(.snd-edge:is(:hover, .is-held)) .snd-edge:not(:hover, .is-held) .snd-edge-time { opacity: 0; }   /* one time at once, or two print over each other */
 .snd-wave-none { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font-size: var(--fs-small); color: var(--text-secondary); }
-.snd-volume { display: flex; align-items: center; height: 30px; margin-top: 12px; font-size: var(--fs-small); color: var(--text-secondary); }
+.snd-volume { display: flex; flex-wrap: wrap; align-items: center; min-height: 30px; margin-top: 12px; font-size: var(--fs-small); color: var(--text-secondary); }
 .snd-range { position: relative; flex: 0 1 220px; min-width: 96px; height: 32px; margin: 0 12px; }
 .snd-track { position: absolute; inset: 14px 7px auto; height: 4px; border-radius: 999px; background: var(--snd-quiet-line); }
 .snd-track::before { content: ''; position: absolute; left: 50%; top: -4px; width: 2px; height: 12px; margin-left: -1px; background: var(--snd-quiet-line); }
@@ -1303,11 +1298,12 @@ html[data-motion="off"] .snd-notes { animation: none; }
 .snd-range input[type="range"]:enabled:is(:hover, :active)::-webkit-slider-thumb { transform: scale(1.15); }
 .snd-db { color: var(--text-primary); font-size: var(--fs-body); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .snd-volume .snd-revert { margin: 0 -8px 0 auto; transition: opacity 150ms ease-out; }
+.snd-volume .snd-match { margin: 0 0 0 8px; }
 .snd-volume .snd-revert.is-off { opacity: 0; visibility: hidden; }
 .snd-swap svg { flex: none; color: var(--text-secondary); }
 .snd-swap[aria-expanded="true"] { background: var(--quiet-hover) !important; border-color: rgba(255, 255, 255, 0.14) !important; }
 .snd-adjust[aria-expanded="true"] { color: var(--snd-accent-text) !important; }
-.snd-preset-menu { width: 248px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.12) transparent; animation: t-dropdown-open var(--dropdown-open-dur) var(--dropdown-ease) backwards; }
+.snd-preset-menu { width: 248px; overflow-y: auto; animation: t-dropdown-open var(--dropdown-open-dur) var(--dropdown-ease) backwards; }
 .snd-preset-menu .context-menu-header { margin: 0 !important; padding: 6px 8px !important; border: 0 !important; width: auto; min-width: 0; }
 .snd-preset-menu .snd-upload { width: 100%; justify-content: center; }
 .snd-preset-menu .context-menu-separator { margin-top: 5px !important; }
@@ -1969,6 +1965,10 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .settings-content .setting-item { gap: 0 !important; }
 /* a description sits close under its name, since more space would read as a new item */
 .settings-content .setting-item > .setting-subtext { margin-top: -8px !important; padding-bottom: 8px; }
+/* Account for the space above and below the label inside its 32px checkbox target. */
+.settings-content .setting-item:has(> .segmented-control) + .setting-item:has(> .repakx-checkbox) { margin-top: 2px; }
+.settings-content .setting-item > .repakx-checkbox + .setting-subtext { margin-top: -6px !important; }
+.settings-content .setting-item:last-child > .repakx-checkbox + .setting-subtext { padding-bottom: 3px; }
 .settings-content .setting-item > .setting-toggle-row + .setting-subtext { margin-top: -12px !important; }
 .settings-content .setting-section > .setting-subtext { padding-left: 0 !important; margin-top: -8px !important; }
 .settings-content .setting-group > .setting-hint:first-child { margin-top: -8px !important; }
@@ -2149,8 +2149,9 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .toast-title, .toast-description { overflow-wrap: anywhere; }   /* a long mod name breaks inside the text column, never under the action */
 /* the text keeps most of the row, since overflow-wrap: anywhere would let its column shrink to one letter */
 .toast-content { flex: 1 1 60%; min-width: 9rem; }
-.toast-end-content { flex: 0 1 auto !important; min-width: 0; max-width: 40%; }
-.toast-action-btn { white-space: normal; overflow-wrap: anywhere; text-align: center; line-height: 1.25; max-width: 100%; }
+/* long button text wraps between words: the width floor is its longest word */
+.toast-end-content { flex: 0 1 auto !important; min-width: min-content; max-width: 40%; }
+.toast-action-btn { white-space: normal; overflow-wrap: break-word; min-width: min-content; text-align: center; line-height: 1.25; max-width: 100%; }
 
 /* Loadout page rows: Add is a plain + like Remove's X */
 .row-add { color: var(--text-secondary) !important; }
@@ -2329,6 +2330,7 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .sr-adv .t-acc-panel-inner > :first-child { margin-top: 12px; }
 .sr-adv .t-acc-panel-inner:has(.custom-dropdown-menu, :focus-visible) { overflow: visible; position: relative; z-index: 1; }   /* the open list and the focus ring reach past the fold */
 .sr-row { display: flex; align-items: center; gap: 12px; margin: 8px 0; font-size: var(--fs-body); }
+.sr-adv .repakx-checkbox-label > span { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }   /* a wrapped mark lines up with the name */
 /* every native fold shows the app's line chevron, never the browser's filled triangle */
 summary { list-style: none; }
 summary::-webkit-details-marker { display: none; }
@@ -2433,7 +2435,7 @@ details[open] > summary::before { transform: rotate(90deg); }
 /* VFX Updater (WIP): the WIP in gray beside the white title */
 .vfx-header h1 .vfx-wip { color: var(--text-secondary) !important; font-weight: 600 !important; }
 /* one type scale: 14px section titles, 13px rows and buttons, 12.5px notes */
-.settings-content .repakx-checkbox-label, .settings-content .repakx-checkbox-label > span,
+.settings-content .repakx-checkbox-label, .settings-content .repakx-checkbox-label > span:not(.setting-shortcut),
 .settings-content .setting-toggle-label { font-size: var(--fs-body) !important; font-weight: 400 !important; color: var(--text-primary) !important; }
 .settings-content .setting-subtext { font-size: var(--fs-body) !important; line-height: 1.5 !important; }
 .settings-content .integrated-input, .settings-content .integrated-input input { font-size: var(--fs-body) !important; font-family: var(--font-mono) !important; }
@@ -2582,6 +2584,19 @@ button.btn-icon, .copy-paths-btn.icon-only { width: 36px !important; min-width: 
 
 /* Settings > Help & Community: rows like every other section (label, gray note, button); buttons in regular weight */
 .settings-content .xs-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; }
+/* Settings > General > Game (GameGroup.tsx): one switch per row, hairlines between, the whole row clickable */
+.settings-content .gm-group { gap: 0 !important; }
+.settings-content .gm-row { padding: 8px 0; min-height: 56px; box-sizing: border-box; cursor: pointer; }
+.settings-content .gm-row.gm-cache { cursor: default; }
+.settings-content .gm-row.is-locked { cursor: not-allowed; }
+.settings-content .gm-row + .gm-row, .settings-content .gm-row + .gm-stretch { border-top: 1px solid var(--panel-border); }
+.settings-content .gm-row.is-flash { box-shadow: 0 0 0 1px var(--accent-primary); transition: box-shadow var(--reveal-dur) var(--reveal-ease); }
+.settings-content .gm-side { flex: none; display: flex; align-items: center; gap: 12px; }
+.settings-content .gm-side .repakx-switch-control { height: 24px !important; min-height: 0 !important; }
+.settings-content .gm-row .bi-status { white-space: normal; }
+.settings-content .gm-stretch { padding: 16px 0 0; }
+.gm-stretch .setting-warn:has(button) { align-items: center; }   /* the button makes the line taller than the icon's */
+.gm-stretch .setting-warn button { vertical-align: middle; }
 /* Support and Star stand apart from the Discord servers above them: a group of their own (Common Region) */
 .settings-content .xs-row.xs-support-first { margin-top: 12px; }
 /* the Ko-fi heart red and the GitHub star yellow, over the gray every Settings button icon gets, a deeper yellow on the light theme */
@@ -2594,6 +2609,8 @@ button.btn-icon, .copy-paths-btn.icon-only { width: 36px !important; min-width: 
 [data-theme="light"] .setting-warn { color: #9a5b00; }
 .exp-tag { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-small); font-weight: 500; color: #f5a524; }   /* the warning amber of .setting-warn */
 [data-theme="light"] .exp-tag { color: #9a5b00; }
+.exp-tag.is-super { color: #f2555a; }
+[data-theme="light"] .exp-tag.is-super { color: #c4282e; }
 .setting-section h3 .exp-tag { margin-left: 4px; letter-spacing: 0; vertical-align: middle; }
 .settings-content .xs-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .settings-content .xs-label { font-size: var(--fs-body); font-weight: 400; color: var(--text-primary); }
@@ -2726,7 +2743,6 @@ html[data-motion] .btn-ghost.danger.holding .danger-bg, html[data-motion] .conte
   .bulk-field .custom-dropdown-trigger { width: auto; padding: 0 0.65rem !important; background-image: none !important; gap: 8px; }
   .bulk-field .custom-dropdown-text { overflow: visible; text-overflow: clip; }
 }
-.btn-ghost.danger.bulk-delete, .btn-ghost.danger.bulk-delete:hover { color: #f2555a !important; }
 .btn-ghost.danger.bulk-delete:hover { background: rgba(242, 85, 90, 0.1) !important; }
 .btn-ghost.danger.bulk-delete .danger-bg { background: rgba(242, 85, 90, 0.24) !important; }
 
@@ -2823,7 +2839,7 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
   .header[data-compact] .stretch-status.is-warn { padding: 0; }
   .header[data-compact] .stretch-status.is-warn:not(.scan-gen ~ .stretch-status) > svg { display: none; }
 }
-@media (max-width: 1360px) { .header[data-compact] .stretch-full { display: none; } .header[data-compact] .stretch-retry { width: 32px; padding: 0 !important; justify-content: center; gap: 0 !important; font-size: 0 !important; } }
+@media (max-width: 1360px) { .header[data-compact] .stretch-full { display: none; } .header[data-compact] .stretch-short { display: inline; } .header[data-compact] .stretch-retry { width: 32px; padding: 0 !important; justify-content: center; gap: 0 !important; font-size: 0 !important; } }
 .header[data-compact] .scan-gen ~ .stretch-status { width: 32px; padding: 0; justify-content: center; gap: 0; font-size: 0; }
 @media (max-width: 860px) {
   .header[data-compact] .header-actions-right .btn-settings:not([data-tour="launch-btn"]),
@@ -2969,9 +2985,8 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 .mod-type-badge.broken-badge.is-risky, .mod-type-badge.broken-badge.is-vfx { background: transparent !important; }
 /* Needs VFX update that waits for the game's new USMAP: grey, nothing to do yet (custom/VerdictBadge.tsx) */
 .mod-type-badge.broken-badge.is-waiting, [data-theme="light"] .mod-type-badge.broken-badge.is-waiting { color: var(--text-secondary) !important; border-color: color-mix(in srgb, var(--text-secondary), transparent 60%) !important; }
-/* the header's VFX Updater button: a yellow dot (the Needs VFX update tag's) while VFX mods need an update (custom/vfx/VfxNotice.tsx) */
-.btn-vfx { position: relative; }
-.btn-vfx .hdr-count { margin-left: 8px; }   /* the button has no gap: 8px like Check conflicts */
+/* the Mod Updater tab's count while mods need an update (custom/vfx/VfxNotice.tsx) */
+.view-tabs .hdr-count { margin-left: 8px; }
 /* a header button's count: the filter chip in amber (mods to update) or red (conflicts) */
 .hdr-count { margin-left: 0; font-weight: 600; pointer-events: none; animation: t-rise-in var(--stagger-dur) var(--stagger-ease) backwards; }
 .hdr-count.is-amber { background: color-mix(in srgb, #f5a524, transparent 84%); color: #f5a524; }
@@ -3242,7 +3257,7 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 .settings-content .combined-input-group { height: 40px; box-sizing: border-box; padding: 3px; }
 /* 3px from the box on top, bottom and right, and 4px apart */
 .settings-content .combined-input-group .input-actions { gap: 4px !important; padding-right: 0; }
-.vf-window .custom-dropdown-trigger, .vf-window .vf-add { height: 36px !important; }
+:is(.vf-window, .vf-page) :is(.custom-dropdown-trigger, .vf-add) { height: 36px !important; }
 .folder-tree .node-content.all-mods, .folder-tree .node-content.all-mods * { font-weight: 600 !important; }
 .modal-body.settings-content { --setting-control-gap: 8px; } /* the descriptions' indent follows the checkbox gap: 20 + 8 */
 .log-drawer-count, .folder-tree .node-label { padding-inline: 8px !important; }
@@ -3323,6 +3338,7 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 .stretch-status { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 16px 0 10px; font-size: var(--fs-body); font-weight: 500; color: var(--text-secondary);
   white-space: nowrap; animation: t-rise-in var(--stagger-dur) var(--stagger-ease) backwards; }
 .stretch-status > svg { flex: none; }
+.stretch-short { display: none; }
 .stretch-status.is-warn { color: #f5a524; }
 [data-theme="light"] .stretch-status.is-warn { color: #a35d00; }
 .stretch-retry { flex: none; white-space: nowrap; }
@@ -3584,7 +3600,7 @@ html[data-toasts-held] .toast-container { display: none; }   /* the welcome flow
   font-size: var(--fs-small); line-height: 1.4; color: #f5a524; pointer-events: none; }
 /* the icon's box is one text line tall, so it sits centered on the first line (2px of margin sat it low) */
 .v3d-note svg { flex: none; width: 14px; height: 1.4em; }
-.v3d-look-menu { width: 200px; box-sizing: border-box; }
+.xtra-menu.v3d-look-menu { width: 200px; box-sizing: border-box; } /* two classes: ko.css sets .ko-random-card to 100% once KO Editor has loaded */
 /* the KO editor's Randomize settings card (ko.css), repeated: ko.css loads with the KO editor only */
 .ko-random-card .xtra-item { cursor: pointer; }
 .ko-random-card .xtra-item[aria-checked="true"] { background: transparent !important; }

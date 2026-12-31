@@ -1,5 +1,6 @@
 // repakxtra: rows change on click, a failure puts back only what it changed, and a list read meanwhile keeps the change
 import { flippedPath, modBase } from './loadoutIdentity'
+import { markMoved, markOwn } from './ownChanges'
 
 export type Row = { path: string; [k: string]: any }
 /** a row by its path, and the fields it gets (path too: a rename or a switch) */
@@ -174,6 +175,11 @@ type Pending = { set?: Applied[]; drop?: Dropped[]; doneAt?: number }
 const pending = new Set<Pending>()
 let clock = 0
 const listings = new WeakMap<object, number>()
+let waiters: (() => void)[] = []
+const working = () => [...pending].some(p => p.doneAt === undefined)
+/** Resolves once the backend finished every change shown so far. */
+export const settled = () => new Promise<void>(ok => { if (working()) waiters.push(ok); else ok() })
+const finished = () => { if (working()) return; const go = waiters; waiters = []; go.forEach(f => f()) }
 
 /** App: how rows change, and how a row's other state (its details) follows a new path */
 export const setRowHooks = (h: Hooks | null) => { hooks = h }
@@ -230,18 +236,22 @@ export function changeRows(rows: readonly Row[], changes: RowChange[]) {
   const skipped = changes.filter(c => !appliedPaths.has(c.path))
   const entry: Pending = { set: applied }
   pending.add(entry)
+  if (applied.some(a => a.at !== a.from)) {
+    const files = new Map(rows.map(r => [r.path, r]))
+    for (const a of applied) if (a.at !== a.from) markMoved(files.get(a.from)!, a.at)
+  }
   hooks?.rows(r => applyRows(r, applied))
   for (const a of applied) if (a.at !== a.from) hooks?.move?.(a.from, a.at)
   return {
     applied,
-    done: () => { entry.doneAt = ++clock },
+    done: () => { entry.doneAt = ++clock; finished() },
     // No older listing can still need the replay when the watcher confirms this one change.
     retire: () => entry.doneAt !== undefined && pending.size === 1 && pending.delete(entry),
     undo: (only?: (from: string) => boolean) => {
       const back = only ? applied.filter(a => only(a.from)) : applied
       const undoing = new Set(back)
       entry.set = entry.set?.filter(a => !undoing.has(a))
-      if (!entry.set?.length) pending.delete(entry)
+      if (!entry.set?.length) { pending.delete(entry); finished() }
       hooks?.rows(r => revertRows(r, back))
       for (const a of back) if (a.at !== a.from) hooks?.move?.(a.at, a.from)
       return back
@@ -261,14 +271,15 @@ export function dropRows<T extends Row>(rows: readonly T[], paths: Iterable<stri
   const dropped = planDrop(rows, paths)
   const entry: Pending = { drop: dropped }
   pending.add(entry)
+  markOwn(dropped.map(d => d.row.path))
   hooks?.rows(r => applyDrop(r, dropped))
   return {
     dropped,
-    done: () => { entry.doneAt = ++clock },
+    done: () => { entry.doneAt = ++clock; finished() },
     undo: (only?: (path: string) => boolean) => {
       const back = only ? dropped.filter(d => only(d.row.path)) : dropped
       entry.drop = entry.drop?.filter(d => !(back as Dropped[]).includes(d))
-      if (!entry.drop?.length) pending.delete(entry)
+      if (!entry.drop?.length) { pending.delete(entry); finished() }
       hooks?.rows(r => restoreDropped(r, back))
       return back
     },
@@ -296,7 +307,8 @@ if (import.meta.env.DEV) {
   const tree = moveFolderTree([{ id: '~mods', name: '~mods', is_root: true, depth: 0 }, { id: 'A', name: 'A', depth: 1, parent_id: '~mods' }, { id: 'A/B', name: 'B', depth: 2, parent_id: 'A' }], 'A', 'P/A2', '~mods')
   console.assert(tree[1]?.id === 'P/A2' && tree[1]?.name === 'A2' && tree[1]?.parent_id === 'P' && tree[2]?.id === 'P/A2/B' && tree[2]?.depth === 3 && tree[2]?.parent_id === 'P/A2', 'a folder move carries its subfolders')
   console.assert(renamedPath('C:\\M\\Old_9999999_P.pak', 'New') === 'C:\\M\\New_9999999_P.pak' && renamedPath('C:\\M\\Old.bak_repak', 'New') === 'C:\\M\\New_9999999_P.bak_repak'
-    && renamedPath('C:\\M\\Old_99_P.pak.bak_repak', 'New_9_P') === 'C:\\M\\New_9_P.bak_repak', 'a rename keeps the priority and the on or off ending')
+    && renamedPath('C:\\M\\Old_99_P.pak.bak_repak', 'New_9_P') === 'C:\\M\\New_9_P.bak_repak'
+    && renamedPath('C:\\M\\Old_99_P.pak_disabled', 'New') === 'C:\\M\\New_99_P.pak_disabled', 'a rename keeps the priority and the on or off ending')
   console.assert(specialPath('C:\\M\\x.pak', true) === 'C:\\M\\!x.pak' && specialPath('C:\\M\\!x.pak', false) === 'C:\\M\\x.pak', 'Special sets or clears the leading !')
   console.assert(planRows([{ path: 'M\\X.pak' }, { path: 'M\\X.bak_repak' }], [{ path: 'M\\X.pak', set: { path: 'M\\X.bak_repak' } }]).length === 0, 'a move onto a path another row has is left out')
   {
@@ -370,6 +382,14 @@ if (import.meta.env.DEV) {
     const t = changeRows([{ path: 'M\\U.pak', custom_tags: ['b', 'a'] }], [{ path: 'M\\U.pak', set: { custom_tags: ['a', 'b', 'c'] } }])
     console.assert(same(withPending([{ path: 'M\\U.pak', custom_tags: ['b', 'a'] }])[0]?.custom_tags, ['a', 'b', 'c']), 'merged custom tags stay sorted')
     t.undo()
+  }
+  {
+    // the checks after a switch wait for its file to have moved
+    const h = changeRows([{ path: 'M\\W.pak' }], [{ path: 'M\\W.pak', set: { path: 'M\\W.bak_repak' } }])
+    void settled()
+    console.assert(waiters.length === 1, 'a change still out holds the checks')
+    h.done()
+    console.assert(waiters.length === 0, 'and lets them go when it is done')
   }
   {
     // a rename lands at another path than predicted: an older list read replays the real one, and a later change follows it

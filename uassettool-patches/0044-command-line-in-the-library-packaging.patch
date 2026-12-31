@@ -1,0 +1,42 @@
+diff --git a/src/UAssetTool/NativeExports.cs b/src/UAssetTool/NativeExports.cs
+index 840e00a..397393e 100644
+--- a/src/UAssetTool/NativeExports.cs
++++ b/src/UAssetTool/NativeExports.cs
+@@ -80,6 +80,24 @@ public static class NativeExports
+             Marshal.FreeHGlobal(ptr);
+     }
+ 
++    /// <summary>repakxtra (0043): the command line, for a process of its own. Arguments are UTF-8, the result is its exit code.</summary>
++    [UnmanagedCallersOnly(EntryPoint = "uat_main")]
++    public static int CommandLine(int count, IntPtr argumentsUtf8)
++    {
++        try
++        {
++            var args = new string[count];
++            for (int i = 0; i < count; i++)
++                args[i] = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(argumentsUtf8, i * IntPtr.Size)) ?? string.Empty;
++            return Program.Main(args).GetAwaiter().GetResult();
++        }
++        catch (Exception ex)
++        {
++            Console.Error.WriteLine($"Error: {ex}");
++            return 1;
++        }
++    }
++
+     /// <summary>Serialize a response to the same JSON shape the stdin path produces, without dynamic code.</summary>
+     private static string SerializeResponse(UAssetResponse response)
+     {
+diff --git a/src/UAssetTool/ZenPackage/ScriptObjectsDatabase.cs b/src/UAssetTool/ZenPackage/ScriptObjectsDatabase.cs
+index 9440e55..792dc7d 100644
+--- a/src/UAssetTool/ZenPackage/ScriptObjectsDatabase.cs
++++ b/src/UAssetTool/ZenPackage/ScriptObjectsDatabase.cs
+@@ -388,7 +388,7 @@ public class ScriptObjectsDatabase
+             sha.AppendData(System.Text.Encoding.UTF8.GetBytes($"{path}\t{index:x16}\n"));
+         foreach (ulong index in _scriptObjectsByIndex.Keys.Order())
+             sha.AppendData(System.Text.Encoding.UTF8.GetBytes($"{index:x16}\n"));
+-        sha.AppendData(System.Text.Encoding.UTF8.GetBytes(Environment.ProcessPath is string exe && File.Exists(exe) ? $"tool\t{new FileInfo(exe).Length}\t{File.GetLastWriteTimeUtc(exe).Ticks}\n" : $"tool\t{Guid.NewGuid()}\n")); return Convert.ToHexString(sha.GetHashAndReset());
++        sha.AppendData(System.Text.Encoding.UTF8.GetBytes((File.Exists(Path.Combine(AppContext.BaseDirectory, "UAssetTool.dll")) ? Path.Combine(AppContext.BaseDirectory, "UAssetTool.dll") : Environment.ProcessPath) is string exe && File.Exists(exe) ? $"tool\t{new FileInfo(exe).Length}\t{File.GetLastWriteTimeUtc(exe).Ticks}\n" : $"tool\t{Guid.NewGuid()}\n")); return Convert.ToHexString(sha.GetHashAndReset());
+     }))!;
+ 
+     private static string Sha(byte[] data) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data));

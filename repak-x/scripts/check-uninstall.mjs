@@ -1,5 +1,5 @@
 // Run with Node on Windows. Redirect all registry, mutex, and file access before starting the helper.
-import { readFileSync as read, writeFileSync as write, existsSync as exists, mkdirSync, mkdtempSync, realpathSync, symlinkSync, unlinkSync, rmSync } from 'node:fs'
+import { readdirSync, readFileSync as read, writeFileSync as write, existsSync as exists, mkdirSync, mkdtempSync, realpathSync, symlinkSync, unlinkSync, rmSync } from 'node:fs'
 import { spawnSync, execFileSync } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -9,6 +9,14 @@ import { randomUUID } from 'node:crypto'
 if (process.platform !== 'win32') process.exit(0)
 const installer = read(new URL('../windows/installer.nsi', import.meta.url), 'utf8')
 assert.match(installer, /ClearErrors\s+ExecWait '"\$6" [^\r\n]+ \$1\s+IfErrors webview2_failed\s+\$\{If\} \$1 = 0/, 'WebView2 must start before its exit code counts')
+// Every data file the app names is removed with its data, apart from these.
+const elsewhere = ['repakxtra-moved.json', 'repakxtra-moved-to.json', // a reinstall needs the marker
+  'repakxtra-usmap-list.json', 'repakxtra-usmap-times.json', // in the usmap folder, removed whole
+  'repakxtra-dump-cap-test.bin', 'repakxtra-test-sources.json'] // tests only
+const src = new URL('../src/', import.meta.url), cleanup = read(new URL('../windows/uninstall.ps1', import.meta.url), 'utf8')
+const named = new Set(readdirSync(src, { recursive: true }).filter(f => f.endsWith('.rs'))
+  .flatMap(f => [...read(new URL(f.replaceAll('\\', '/'), src), 'utf8').matchAll(/"(repakxtra-[\w.-]+\.(?:json|bin|txt))"/g)].map(m => m[1])))
+assert.deepEqual([...named].filter(n => !elsewhere.includes(n) && !cleanup.includes(`'${n}'`)), [], 'uninstall.ps1 leaves these behind')
 const wow = join(process.env.SystemRoot, 'SysWOW64', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 const id = randomUUID()
 // PowerShell expands short names in TEMP when it saves a game path.
@@ -25,6 +33,9 @@ const file = join(root, 'cleanup.ps1')
 const programs = 'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\'
 const classes = 'Software\\Classes\\'
 const own = join(mods, '.repakxtra-builtin', 'repakxtra-skip-intro-movies_9999999_P.pak')
+// every built-in the app can put in the game has to come out with it
+const builtIds = [...read(new URL('../src/custom/BuiltinMods.tsx', import.meta.url), 'utf8').matchAll(/^  '([a-z-]+)': \{ name:/gm)].map(m => m[1])
+const allBuilt = builtIds.flatMap(id => ['9999999', '9999998'].flatMap(rank => ['pak', 'bak_repak', 'utoc', 'ucas'].map(ext => join(mods, '.repakxtra-builtin', `repakxtra-${id}_${rank}_P.${ext}`))))
 const custom = join(mods, 'my.pak')
 const media = join(web, 'EBWebView', 'Default', 'IndexedDB', 'mine')
 const snapshot = join(store, 'webview-storage.json')
@@ -85,7 +96,7 @@ try {
     assert.equal(check('Handler'), 'match')
   }
   put(snapshot, { at: 10, data: { 'repakxtra.loadouts': loadouts } })
-  put(built, { 'skip-intro-movies': { built_for: '123', on: true } })
+  put(built, Object.fromEntries(builtIds.map(id => [id, { built_for: '123', on: true }])))
   assert.equal(check(), 'last')
   reg(programs + app, 'PreviousCallback', portable)
   assert.equal(check(), 'same')
@@ -138,6 +149,28 @@ try {
   put(join(store, 'repakxtra-state.json'), { game_path: customMods })
   assert.equal(check('last', 1), 'ok')
   assert(!exists(customBuilt) && exists(own))
+  // Another install the app was switched away from is on record with its built-in.
+  const first = join(root, 'First', '~mods'), linked = join(root, 'Linked', '~mods')
+  const firstBuilt = join(first, '.repakxtra-builtin', 'repakxtra-skip-intro-movies_9999999_P.pak')
+  const before = read(built, 'utf8')
+  const record = (...paths) => put(built, { 'skip-intro-movies': { built_for: '123', on: true, excluded: [], folders: Object.fromEntries(paths.map(p => [p.toLowerCase(), {}])) }, 'attack-or-defend': { on: false } })
+  put(firstBuilt)
+  put(customBuilt)
+  record(first)
+  assert.equal(check('last', 1), 'ok')
+  assert(!exists(firstBuilt) && !exists(customBuilt), 'every folder on record is cleaned, not only the current one')
+  // one folder that cannot be cleaned stops neither the others nor a later try
+  put(firstBuilt)
+  put(join(root, 'elsewhere', 'mine.txt'))
+  mkdirSync(linked, { recursive: true })
+  symlinkSync(join(root, 'elsewhere'), join(linked, '.repakxtra-builtin'), 'junction')
+  record(linked, first)
+  put(join(store, 'repakxtra-state.json'), { game_path: linked })
+  check('last', 1, 1, true)
+  assert(!exists(firstBuilt), 'the others are cleaned')
+  assert(exists(join(root, 'elsewhere', 'mine.txt')) && JSON.parse(read(built, 'utf8'))['skip-intro-movies'].folders[linked.toLowerCase()], 'its record stays')
+  unlinkSync(join(linked, '.repakxtra-builtin'))
+  put(built, before)
   put(join(store, 'repakxtra-state.json'), { game_path: mods })
   const outside = join(root, 'outside', 'mine')
   put(outside)
@@ -174,9 +207,15 @@ try {
   put(savedPath, [mods, 'C:\\Games\\..\\old', 'not a path'].join('\n'))
   put(customBuilt)
   put(join(store, 'repakxtra-state.json'), { game_path: customMods })
-  const scanCaches = [join(store, 'mod-notices', 'a.json'), join(store, 'mod-package-names', 'a.json'), join(store, 'repakxtra-mesh-unjudged.json'), join(store, 'ko-heroes.json')]
+  const scanCaches = [join(store, 'mod-notices', 'a.json'), join(store, 'mod-package-names', 'a.json'), join(store, 'repakxtra-mesh-unjudged.json'), join(store, 'ko-heroes.json'), join(store, 'repakxtra-scan-pass.json'), join(store, 'sound-merges.json.damaged'), join(store, 'sound-merges.json.damaged-2'), join(store, 'repakxtra-builtins.json.damaged-2')]
   for (const f of scanCaches) put(f)
+  const ownNotes = ['notes.txt', 'notes.damaged'].flatMap(n => [join(store, 'repakxtra-builtins.json.damaged-' + n), join(store, 'sound-merges.json.damaged-' + n)])
+  ownNotes.forEach(f => put(f))
+  assert(allBuilt.length >= 40)
+  allBuilt.forEach(f => put(f))
   assert.equal(check('last', 1, 1), 'ok')
+  assert.deepEqual(allBuilt.filter(f => exists(f)), [], 'uninstalling leaves no built-in in the game')
+  assert(ownNotes.every(f => exists(f)), 'a file of the user with a like name stays')
   assert(scanCaches.every(f => !exists(f)) && !exists(join(store, 'mod-notices')) && !exists(join(store, 'mod-package-names')))
   assert(!exists(savedPath) && !exists(customBuilt))
   assert(exists(migration) && !exists(snapshot + '.tmp'))

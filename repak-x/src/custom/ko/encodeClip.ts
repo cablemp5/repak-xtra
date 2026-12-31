@@ -6,17 +6,25 @@ const yieldNow = () => new Promise<void>(r => { const c = new MessageChannel(); 
 
 const vp8 = (size: { w: number; h: number }): VideoEncoderConfig => ({ codec: 'vp8', width: size.w, height: size.h, framerate: FPS, bitrate: 4_000_000, alpha: 'discard' })
 const support = new Map<string, Promise<boolean>>()
+/** A moving glow's clip (viewer3d/draw.ts), which previews.tsx asks about while the kit still reads. */
+export const GLOW = { w: 384, h: 544 }
 /** Whether this WebView encodes the clip. The first answer takes about 1 s, so a caller can ask early, while it reads. */
 export function encoderSupported(size: { w: number; h: number }): Promise<boolean> {
-  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return Promise.resolve(false)
+  const none = typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined'
   const key = `${size.w}x${size.h}`
   let p = support.get(key)
   if (!p) {
-    p = VideoEncoder.isConfigSupported(vp8(size)).then(r => Boolean(r.supported), () => false)
+    p = none ? Promise.resolve(false) : VideoEncoder.isConfigSupported(vp8(size)).then(r => Boolean(r.supported), () => false)
     p.then(ok => { if (!ok) support.delete(key) }) // asked again next time, as before
     support.set(key, p)
   }
   return p
+}
+
+/** Read a pixel at a time: opacity is its top byte. */
+function opacityInto(gray: Uint8Array, rgba: Uint8ClampedArray) {
+  const pixels = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.length / 4)
+  for (let p = 0; p < pixels.length; p++) gray[p] = pixels[p]! >>> 24
 }
 
 /** rendered offline so a busy window never drops frames; WebCodecs cannot keep alpha, so color and alpha are two VP8 streams */
@@ -52,7 +60,7 @@ export async function encodeClip(ctx: CanvasRenderingContext2D | null, size: { w
       else {
         await resume?.()
         while (reads.length < 4 && i + reads.length < count) {
-          const next = paint((i + reads.length) / FPS)
+          const next = paint(Math.min((i + reads.length) / FPS, length))
           if (!next) return null
           reads.push(Promise.resolve(next).catch(() => null))
         }
@@ -61,7 +69,7 @@ export async function encodeClip(ctx: CanvasRenderingContext2D | null, size: { w
       const rgba = ctx ? (painted instanceof Uint8ClampedArray ? painted : ctx.getImageData(0, 0, size.w, size.h).data) : await reads.shift()
       if (!rgba || rgba.length !== size.w * size.h * 4) return null
       // WebM uses the luma plane as opacity, including its full 0 to 255 range: written directly, as gray RGB an encoder may squeeze it
-      for (let p = 0; p < rgba.length; p += 4) gray[p / 4] = rgba[p + 3] ?? 0
+      opacityInto(gray, rgba)
       const timestamp = Math.round(i * 1e6 / FPS), key = i % FPS === 0 // both streams keyed on the same frames
       for (const [enc, data] of [[color, rgba], [alpha, gray]] as const) {
         if (enc.state !== 'configured') continue // failed: its error ends the loop
@@ -89,4 +97,11 @@ export async function encodeClip(ctx: CanvasRenderingContext2D | null, size: { w
   const bytes = (c: EncodedVideoChunk) => { const b = new Uint8Array(c.byteLength); c.copyTo(b); return b }
   const frames: Frame[] = made.color.map((c, i) => ({ ms: Math.round(c.timestamp / 1000), key: c.type === 'key', color: bytes(c), alpha: bytes(made.alpha[i]!) }))
   return new Blob([muxWebm(frames, size.w, size.h, Math.round(length * 1000), space)], { type: 'video/webm' })
+}
+
+if (import.meta.env.DEV) {
+  const gray = new Uint8Array(4).fill(128)
+  opacityInto(gray, new Uint8ClampedArray([9, 9, 9, 9, 1, 2, 3, 0, 5, 6, 7, 255, 8, 8, 8, 200]).subarray(4))
+  console.assert(gray.join() === '0,255,200,128', 'clip opacity is each pixel\'s fourth byte')
+  console.assert(encoderSupported(GLOW) === encoderSupported({ ...GLOW }), 'a clip gets the answer asked for early, not a second question')
 }

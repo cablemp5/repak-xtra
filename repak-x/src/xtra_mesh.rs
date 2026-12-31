@@ -11,6 +11,7 @@ use tauri::State;
 use crate::vfx_updater::uasset_tool::{run_vfx_uat_request, VfxUatRequest};
 use crate::xtra_vfx::files_id;
 use crate::AppState;
+#[path = "xtra_scan_bones.rs"] pub(crate) mod scan_pass; // stamp:skip
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub(crate) struct Done {
@@ -50,7 +51,7 @@ fn unread_key(utoc: &Path, parser: &str, build: &str, mapping: &str, files: &str
 }
 
 pub(crate) fn load_done() -> HashMap<String, Done> {
-    std::fs::read_to_string(store()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    crate::xtra_datadir::read_store(&store()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
 pub(crate) fn now() -> u64 {
@@ -100,6 +101,16 @@ pub(crate) fn forget(utocs: &HashSet<String>) -> usize {
         save(&all);
     }
     n
+}
+
+/// For files read outside the mods folder: their history goes too.
+pub(crate) fn leave_out(utocs: &HashSet<String>) {
+    let mut all = load_done();
+    let had = all.len();
+    all.retain(|k, _| !utocs.contains(k.split('|').next().unwrap_or_default()));
+    if all.len() < had {
+        save(&all);
+    }
 }
 
 fn forget_in(all: &mut HashMap<String, Done>, utocs: &HashSet<String>) -> usize {
@@ -389,7 +400,7 @@ async fn bones_in(container: &Path, usmap: &str, skel: &str, bases: &[PathBuf], 
     Ok(Some(bones))
 }
 
-static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// checks mesh mods whose skeleton the game rebuilt since they were made, once per file and game update; steps aside for other background work
 #[tauri::command]
@@ -417,6 +428,11 @@ pub async fn xtra_mesh_scan(app: tauri::AppHandle, mod_paths: Vec<String>, state
     let listed = mod_paths.clone();
     // mods with work left come first, so the progress counts those and not the whole list
     let mut todo = Vec::new();
+    let has = |p: &Path| crate::compute_mod_details(&p.to_path_buf(), &state).is_ok_and(|d| !d.unlisted && !meshes_in(&d.files).is_empty()); // stamp:skip
+    let mod_paths = crate::xtra_vfx::with_work(mod_paths, |path| { // stamp:skip
+        let utoc = crate::xtra_bundle::companion(path, "utoc"); // stamp:skip
+        !checked(&all, &utoc, &build) && (record(&all, &utoc).is_some() || has(path)) // one with an earlier answer is looked at for whether that still holds // stamp:skip
+    }); // stamp:skip
     for p in mod_paths {
         if crate::xtra_vfx::held() {
             crate::xtra_vfx::note_stopped();

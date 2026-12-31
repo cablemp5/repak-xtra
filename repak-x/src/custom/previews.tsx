@@ -13,14 +13,14 @@ import { revealOnLoad } from './motion'
 import { EGG_MS, stepEgg, stepText } from './previewStages'
 import { ordinal, plural } from './modName'
 import { blend, forText, learn, leftText, typical } from './eta'
-import { animatedUrls, coverStills, isIdle } from './idlePause'
+import { animatedUrls, coverStills, isIdle, rest } from './idlePause'
 import { smallClipAway, smallCopyAway } from './thumbWorker'
 import { prepareKo } from './ko/koPreview'
 import { checkKoMod, knownKoMod } from './ko/openMod'
 import { verdictOf } from './brokenMods'
 import { APP_NAME } from './edition'
-import { fixInVfxWindow } from './vfx/handoff'
-import { KO_BEAT } from './ko/render'
+import { fixInUpdater } from './vfx/handoff'
+import { KO_BEAT } from './ko/beat'
 import { Rotate3DButton, Viewer3D, shows3d, use3dPossible, usePrepare3d } from './viewer3d/Rotate3D'
 import { modStem } from './loadoutIdentity'
 import { scanRunning } from './scanProgress'
@@ -44,11 +44,16 @@ const markNone = (name: string, on: boolean) => {
   const key = noneKey(name, generatingWithBlender)
   if (none.has(key) === on) return
   if (on) none.add(key); else none.delete(key)
+  filesVersion++
   try { localStorage.setItem(NONE_KEY, JSON.stringify([...none])) } catch { /* storage full or off: only this session knows */ }
 }
 /** stale: failed mods that need an update, since a game update is the likely cause; full errors are in the Logs */
 type Failure = { name: string; failed: number; setFailed: boolean; stale: string[] }
 const failureListeners = new Set<(f: Failure) => void>()
+/** The main window (mainWindow.tsx) starts the previews. The other windows load this file too, and there it reads and hears nothing. */
+export let startPreviews = () => {}
+const started = new Promise<void>(resolve => { startPreviews = resolve })
+const hear: typeof listen = (event, handler) => started.then(() => listen(event, handler))
 /** Opens Setup at its Mod previews card (SetupPanel.tsx listens). */
 export const openPreviewSetup = () => window.dispatchEvent(new CustomEvent('repakxtra-open-setup', { detail: 'previews' }))
 const loadoutOf = (setKey: string) => readLoadouts().find(x => previewSetKey(x.id) === setKey)
@@ -88,17 +93,17 @@ const queue: QueuedJob[] = []
 /** deletes renders of loadouts gone for good; one in Recently deleted keeps its render, so Restore brings the picture back */
 const dropLoadoutPreviews = (gone: string[]) => {
   if (!gone.length) return
-  invoke<number>('delete_loadout_previews', { keys: gone }).then(() => { void syncPreviewList() }).catch(() => undefined)
+  invoke<number>('delete_loadout_previews', { keys: gone }).then(() => { void syncPreviewList(true) }).catch(() => undefined)
 }
 /** The loadout render keys among preview keys, one per loadout (its before picture and other forms fold into it). */
 export const loadoutRenderKeys = (keys: string[]) => [...new Set(keys.filter(k => k.startsWith('loadout-')).map(k => k.split(/[.@]/)[0]))]
-window.addEventListener('repakxtra-loadouts-kept', e => {
+void started.then(() => window.addEventListener('repakxtra-loadouts-kept', e => {
   const keep = (e as CustomEvent<Set<string>>).detail
   invoke<string[]>('list_mod_previews')
     .then(keys => dropLoadoutPreviews(loadoutRenderKeys(keys).filter(k => !keep.has(k.slice('loadout-'.length)))))
     .catch(() => undefined)
-})
-window.addEventListener('repakxtra-loadouts-gone', e => dropLoadoutPreviews((e as CustomEvent<string[]>).detail.map(id => `loadout-${id}`)))
+}))
+void started.then(() => window.addEventListener('repakxtra-loadouts-gone', e => dropLoadoutPreviews((e as CustomEvent<string[]>).detail.map(id => `loadout-${id}`))))
 let active = false // a run was accepted and its done event has not arrived yet
 let batchDone = 0  // jobs finished since the queue was last empty, for Home's "3 of 21"
 // The batch's own pace, for its time left (previewLeft): when it started and how many mods its finished jobs had
@@ -110,9 +115,12 @@ type SetResult = 'ok' | 'none' | 'failed' | undefined
 let run = { id: '', total: 0, made: 0, none: 0, failed: 0, stopping: false, summary: '', set: undefined as string | undefined, name: '', setResult: undefined as SetResult, busy: '',
   show: false, step: undefined as string | undefined, quiet: false, redraw: false }
 let runPaths = new Map<string, string>() // the run's mods by preview key, for the failure toast
-let version = 0
+let version = 0      // anything changed, a render's step too
+let filesVersion = 0 // what the saved previews show changed
+let places: Map<string, number> | null = null // each queued job's place in line, counted once per change
 const listeners = new Set<() => void>()
-const notify = () => { version++; listeners.forEach(l => l()); saveLeft() }
+const notify = () => { version++; places = null; listeners.forEach(l => l()); saveLeft() }
+const placeOf = (id: string) => (places ??= new Map(queue.map((q, i) => [q.id, i + 1]))).get(id)
 const subscribe = (l: () => void) => { listeners.add(l); return () => listeners.delete(l) }
 
 /** reads which previews exist; drops the @2 images a run deleted, since nothing else reports them gone */
@@ -129,14 +137,25 @@ type PreviewFiles = {
   stale?: string[] // Three.js previews drawn in an older look (xtra_previews.rs stale_previews)
 }
 let catalog: PreviewFiles = { dir: '', files: {}, covers: {} }
+let catalogText = ''
 let olderLook = new Set<string>()
 let listing = 0
+let reading: Promise<void> | null = null
+let nextRead: Promise<void> | null = null
 export const previewEngine = (key: string) => catalog.files[key]?.[3]
-async function syncPreviewList() {
-  const mine = ++listing
+/** One read at a time, and all who ask during it share the next. `moved`: what a read under way finds is out of date, never shown. */
+function syncPreviewList(moved = false): Promise<void> {
+  if (moved) listing++
+  if (!reading) return reading = readPreviewList().finally(() => { reading = null })
+  return nextRead ??= reading.then(() => { nextRead = null; return syncPreviewList() })
+}
+async function readPreviewList() {
+  const mine = listing
   try {
     const next = await invoke<PreviewFiles>('list_preview_files', { blender: blenderPreviews() })
     if (mine !== listing || !next?.files) return
+    const text = JSON.stringify(next), before = lastRev
+    const wasRevs = revs.size
     for (const k of revs.keys()) {
       if (!Object.prototype.hasOwnProperty.call(next.files, k)) { revs.delete(k); dropCached(k) }
     }
@@ -150,17 +169,21 @@ async function syncPreviewList() {
         revs.set(k, ++lastRev)
       }
     }
+    if (text !== catalogText || lastRev !== before || revs.size !== wasRevs) filesVersion++
+    catalogText = text
     catalog = next
     olderLook = new Set(next.stale)
     setPreviewSounds(next.anim, next.audio)
   } catch (error) {
     console.warn('Could not read saved previews', error)
   } finally {
-    if (mine === listing) { listed = true; notify(); nextRedraw() }
+    if (mine === listing) { if (!listed) filesVersion++; listed = true; notify(); if (!nextRead) nextRedraw() }
   }
 }
-onPreviewChoice(syncPreviewList)
-syncPreviewList()
+void started.then(() => {
+  onPreviewChoice(() => { filesVersion++; void syncPreviewList(true) })
+  void syncPreviewList()
+})
 /** Refreshes the in-memory preview cache after a Special (!) rename moved files on disk. */
 export const refreshPreviewsAfterRename = (oldKey: string, newKey: string) => refreshPreviewsAfterRenames([[oldKey, newKey]])
 /** The same for many keys at once: one look at the previews folder, one re-render. */
@@ -174,17 +197,17 @@ const refreshPreviewsAfterRenames = (pairs: [string, string][]) => {
     dropCached(base)
     for (let n = 2; n <= 8; n++) { const fk = `${base}@${n}`; revs.delete(fk); dropCached(fk) }
   }
-  void syncPreviewList()
+  void syncPreviewList(true)
 }
 // a scan moved the previews of mods renamed outside the app (spaces to "_", xtra_respace.rs) to their new names
-listen<[string, string][]>('repakxtra-previews-relinked', e => refreshPreviewsAfterRenames(e.payload)).catch(() => undefined)
+hear<[string, string][]>('repakxtra-previews-relinked', e => refreshPreviewsAfterRenames(e.payload)).catch(() => undefined)
 /** A character's other forms (Magik's Darkchylde, Hulk's other two), or an animation mod's other emotes: <key>@2, <key>@3 beside <key>. */
 export const formKeys = (key: string) => [2, 3, 4, 5, 6, 7, 8].map(n => `${key}@${n}`).filter(k => revs.has(k))
 // No generator on this PC (a friend's copy without the preview kit): Generate buttons stay hidden, existing previews still show
 let available = false
 /** Asks the backend again (after the preview kit was installed or removed in Setup). */
 export const refreshPreviewsAvailable = () => invoke<boolean>('previews_available').then(v => { available = v; notify() }).catch(() => undefined)
-const firstLook = refreshPreviewsAvailable()
+const firstLook = started.then(refreshPreviewsAvailable)
 export const usePreviewsAvailable = () => useSyncExternalStore(subscribe, () => available)
 let warmedAt = -Infinity
 /** Starts the preview reader ahead of a likely Generate (its control in view or pointed at, an install that will get a
@@ -204,13 +227,21 @@ export const warmPreviewFor = (path: string) => {
 /** A dance's shaders compile while its clips export. A still's only at idle: during its export they cost what they saved. */
 const warmDraw = (stage: string) => {
   if (generatingWithBlender || (stage !== 'read' && stage !== 'clips')) return
+  if (stage === 'read') void import('./ko/encodeClip').then(m => m.encoderSupported(m.GLOW)).catch(() => undefined)
   void import('./viewer3d/gpuWarm').then(m => {
     m.recordDraw(stage === 'clips' ? 'dance' : 'still')
-    if (stage === 'clips') void m.warmPipelines('dance')
+    if (stage === 'clips' && !gameOn) void m.warmPipelines('dance')
   }).catch(() => undefined)
 }
-/** Heavier work the idle warm-up gives way to: a preview run, a scan, or an install or update in line. */
-const busyForWarm = () => active || scanRunning() || inLine() > 0
+let gameOn = false
+/** The game gets the graphics memory of the shaders kept ready (App.tsx's game check): the next draw makes them again. */
+export const previewsGame = (running: boolean) => {
+  if (running && !gameOn) void import('./viewer3d/gpuWarm').then(m => m.dropWarm()).catch(() => undefined)
+  gameOn = running
+  rest.game(running)
+}
+/** Heavier work the idle warm-up gives way to: the game, a preview run, a scan, or an install or update in line. */
+const busyForWarm = () => gameOn || active || scanRunning() || inLine() > 0
 /** Once the app is idle after launch recent shaders compile and the reader started at launch is kept, so an early Generate skips both. */
 const warmWhenIdle = () => {
   // oxlint-disable-next-line no-restricted-properties -- a real delay: busy has three sources with no shared end event, checked again shortly
@@ -231,7 +262,7 @@ export const warmPreviewsWhenIdle = () => {
   void firstLook.then(() => { if (available) { warmPreviews(); window.setTimeout(warmWhenIdle, IDLE_WARM_MS) } })
 }
 let lastRev = 0 // one counter for every key, so a key deleted and rendered again never gets back a revision it had
-listen<string>('mod-preview-draw', async ({ payload: key }) => {
+hear<string>('mod-preview-draw', async ({ payload: key }) => {
   if (!/^draw-[a-f0-9]{32}$/.test(key)) return
   const event = 'preview-drawn-' + key.slice(5)
   try {
@@ -243,7 +274,7 @@ listen<string>('mod-preview-draw', async ({ payload: key }) => {
   }
 }).catch(error => console.error('Preview renderer unavailable', error))
 
-listen<string>('mod-preview-ready', e => {
+hear<string>('mod-preview-ready', e => {
   // The catalog owns the filename, tracks and revision. Refresh them together.
   void syncPreviewList()
   outcome.delete(e.payload)
@@ -253,18 +284,18 @@ listen<string>('mod-preview-ready', e => {
   if (active && pending.delete(e.payload)) run.made++
   notify()
 }).catch(() => undefined)
-listen<string>('mod-preview-stage', e => { // what the generator is doing now (previewStages.ts)
+hear<string>('mod-preview-stage', e => { // what the generator is doing now (previewStages.ts)
   if (!active || run.step === e.payload) return
   warmDraw(e.payload)
   run.step = e.payload
   notify()
 }).catch(() => undefined)
-listen<string>('mod-preview-in', e => { // shown in the loadout's combined render instead of its own
+hear<string>('mod-preview-in', e => { // shown in the loadout's combined render instead of its own
   outcome.delete(e.payload)
   if (active && pending.delete(e.payload)) run.made++
   notify()
 }).catch(() => undefined)
-listen<string>('mod-preview-none', e => {
+hear<string>('mod-preview-none', e => {
   void syncPreviewList()
   if (e.payload.startsWith(previewSetKey(''))) { // a loadout render with nothing to combine: its mods render one by one
     if (active && e.payload === run.set) run.setResult = 'none'
@@ -276,7 +307,7 @@ listen<string>('mod-preview-none', e => {
   }
   notify()
 }).catch(() => undefined)
-listen<string>('mod-preview-failed', e => { // its last good preview stays
+hear<string>('mod-preview-failed', e => { // its last good preview stays
   if (!active || run.redraw) return
   if (e.payload === run.set) {
     run.setResult = 'failed'
@@ -289,8 +320,8 @@ listen<string>('mod-preview-failed', e => { // its last good preview stays
 }).catch(() => undefined)
 // a mod the generator could not read (encrypted with another key): the window that started the run says so
 const warnListeners = new Set<(key: string) => void>()
-listen<string>('mod-preview-warn', e => { if (active && !run.quiet) warnListeners.forEach(l => l(e.payload)) }).catch(() => undefined)
-listen('mod-previews-busy', () => { // the generator refused: another one holds its lock. Nothing starts until done
+hear<string>('mod-preview-warn', e => { if (active && !run.quiet) warnListeners.forEach(l => l(e.payload)) }).catch(() => undefined)
+hear('mod-previews-busy', () => { // the generator refused: another one holds its lock. Nothing starts until done
   if (!active || run.redraw) return
   leftPending = unfinished()
   if (resuming) { active = false; launched = false; pending.clear(); queue.length = 0; retryLater(); return } // the last session's generator, still ending
@@ -305,12 +336,13 @@ let launched = false
 // a done that arrives before the backend's yes is kept and taken then, or the queue sticks
 let asking = false
 let earlyDone: boolean | null = null
-listen<boolean>('mod-previews-done', e => { if (launched) finish(e.payload); else if (asking) earlyDone = e.payload }).catch(() => undefined)
+hear<boolean>('mod-previews-done', e => { if (launched) finish(e.payload); else if (asking) earlyDone = e.payload }).catch(() => undefined)
 /** A run's end: the kit's done event, or the KO renderer's when the kit had nothing to do (ok: it ran through). */
 function finish(ok: boolean) {
   if (!active) return // a window that did not start this run (Asset Explorer, VFX Updater) stays quiet
   active = false
   launched = false
+  runsEnded++
   if (run.redraw) { // no sound, summary, or pace. One that gave way to a click redraws later, a failed one keeps its old preview
     pending.clear()
     if (run.stopping && current) { redrawTried.delete(current.id); redrawWanted.unshift(current) }
@@ -353,7 +385,13 @@ function settle() {
   if (!active) { batchDone = 0; batchMods = 0; batchStart = 0; void import('./viewer3d/draw').then(m => m.disposePosterRenderer()).catch(() => undefined) }
 }
 
-export const usePreviewVersion = () => useSyncExternalStore(subscribe, () => version)
+/** Renders again when the saved previews change, never for a run's steps or its queue. */
+export const usePreviewVersion = () => useSyncExternalStore(subscribe, () => filesVersion)
+const useRunVersion = () => useSyncExternalStore(subscribe, () => version)
+let runsEnded = 0 // the kit writes what it found of each mod by the end of its run
+/** Changes when Rotate in 3D's answer for these previews can: one was made or found empty, or a run ended. Never for a run's steps. */
+const viewerRev = (keys: string[]) => `${runsEnded}|${keys.map(k => revs.get(k) ?? (none.has(noneKey(k, generatingWithBlender)) ? '-' : '')).join()}`
+export const useViewerRev = (keys: string[]) => useSyncExternalStore(subscribe, () => viewerRev(keys))
 export const hasPreview = (key: string) => revs.has(key)
 // Mods the KO renderer makes previews for: the kit never sees them, so a loadout's combined render was not made for them
 const KO_KEYS = 'repakxtra.koPreviews'
@@ -658,7 +696,7 @@ export async function readyPreview(key: string | undefined, thumb = false): Prom
 
 /** object URL of the mod's preview, null while none exists; shared, so unmounting never revokes it */
 export function usePreviewUrl(key: string | undefined, thumb = false) {
-  usePreviewVersion()
+  useSyncExternalStore(subscribe, () => key === undefined ? '' : `${revs.get(key)}|${cachedPreviewUrl(key, thumb)}`)
   const rev = key !== undefined ? revs.get(key) : undefined
   const cached = cachedPreviewUrl(key, thumb)
   const [shown, setShown] = useState<{ key?: string; rev?: number; url: string | null }>({ key, rev, url: cached })
@@ -678,6 +716,7 @@ type Left = { jobs: Job[]; done: number }
 let current: QueuedJob | null = null
 let leftArmed = false
 let leftSaved: string | undefined
+let leftSeen: unknown[] = []
 let leftPending: Left | null = null
 // a generator left running by the closed session refuses starts: retry every few seconds, since fast retries fail the whole batch
 let resuming = false
@@ -708,12 +747,15 @@ function unfinished(): Left {
 }
 function saveLeft() {
   if (!leftArmed) return
+  // a queued job is never edited in place: the same ones in the same order are saved already
+  const seen = [leftPending, active && !run.stopping && current, batchDone, ...queue]
+  if (seen.length === leftSeen.length && seen.every((x, i) => x === leftSeen[i])) return
   const left = leftPending ?? unfinished()
   const text = left.jobs.length ? JSON.stringify(left) : ''
-  if (text === leftSaved) return
   try {
-    if (text) localStorage.setItem(LEFT_KEY, text); else localStorage.removeItem(LEFT_KEY)
+    if (text !== leftSaved) { if (text) localStorage.setItem(LEFT_KEY, text); else localStorage.removeItem(LEFT_KEY) }
     leftSaved = text
+    leftSeen = seen
   } catch { /* Retry on the next progress event if storage is temporarily unavailable. */ }
 }
 function armLeft() {
@@ -765,12 +807,12 @@ function nextRedraw() {
   redrawTried.add(job.id)
   void start(job)
 }
-/** The backend did not take the redraw (the reader busy, the game running): it waits its turn again. */
+/** The backend did not take the redraw (the reader busy, the game running): it waits its turn again, behind the others. */
 function redrawRefused(job: QueuedJob) {
   active = false
   pending.clear()
   redrawTried.delete(job.id)
-  redrawWanted.unshift(job)
+  redrawWanted.push(job)
   redrawAt = Date.now() + REDRAW_RETRY_MS
   notify()
   if (queue.length) startNext() // a user's Generate queued while this one was asked
@@ -779,26 +821,32 @@ function redrawRefused(job: QueuedJob) {
 }
 
 /** renders now or queues behind the running job; returns the reason it could not start, or null when started or queued */
-export const generatePreviews = (job: Job): Promise<string | null> => {
-  const q: QueuedJob = { ...job, id: jobId(job) }
-  if (active && (run.redraw || (run.quiet && !job.quiet))) { // deliberate requests take priority over background work
-    if (!queue.some(x => x.id === q.id)) queue.unshift(q)
+export const generatePreviews = (...jobs: Job[]): Promise<string | null> => {
+  const asked: QueuedJob[] = jobs.map(job => ({ ...job, id: jobId(job) }))
+  const [first, ...rest] = asked
+  if (!first) return Promise.resolve(null)
+  const fresh = (from: QueuedJob[]) => { // each job once, and none that waits already
+    const ids = new Set(queue.map(x => x.id))
+    return from.filter(q => !ids.has(q.id) && ids.add(q.id))
+  }
+  if (active && (run.redraw || (run.quiet && !first.quiet))) { // deliberate requests take priority over background work
+    queue.unshift(...fresh(asked))
     if (!run.stopping) { run.stopping = true; invoke('cancel_mod_previews').catch(() => undefined) }
     notify()
     return Promise.resolve(null)
   }
   if (leftPending && !active) {
     batchDone = leftPending.done
-    for (const j of leftPending.jobs) {
-      const id = jobId(j)
-      if (!queue.some(x => x.id === id)) queue.push({ ...j, id })
-    }
+    queue.push(...fresh([...leftPending.jobs.map(j => ({ ...j, id: jobId(j) })), ...asked]))
     leftPending = null
-    if (!queue.some(x => x.id === q.id)) queue.push(q)
     return start(queue.shift()!)
   }
-  if (!running()) return start(q)
-  if (!queue.some(x => x.id === q.id)) { queue.push(q); notify() }
+  if (!running()) {
+    queue.push(...fresh(rest)) // before the start, whose notify saves the whole batch at once
+    return start(first)
+  }
+  const added = fresh(asked)
+  if (added.length) { queue.push(...added); notify() }
   return Promise.resolve(null)
 }
 
@@ -831,7 +879,7 @@ const start = async (job: QueuedJob): Promise<string | null> => {
   current = job
   jobs.forEach(([, k]) => { pending.add(k); outcome.delete(k) })
   if (job.set) outcome.delete(job.set)
-  runPaths = new Map(job.paths.map(p => [nameKey(p), p]))
+  const paths = runPaths = new Map(job.paths.map(p => [nameKey(p), p]))
   runStart = Date.now()
   if (!batchStart && !job.redraw) batchStart = runStart
   run = { id: job.id, total: jobs.length, made: 0, none: 0, failed: 0, stopping: false, summary: job.redraw ? run.summary : '', set: job.set, name: job.name, setResult: undefined, busy: '',
@@ -842,7 +890,7 @@ const start = async (job: QueuedJob): Promise<string | null> => {
   const mine = run
   // the next mod is read while this one records: one never waits on the other
   const read = (at: number) => {
-    const k = jobs[at]?.[1], path = job.paths.find(p => nameKey(p) === k)
+    const k = jobs[at]?.[1], path = k && paths.get(k) // of two mods with one name, the same one the kit gets
     return k && path ? prepareKo(path, k, () => { if (run === mine) { run.step = 'ko'; notify() } }, Boolean(job.force)).then(ready => ({ ready }), error => ({ error })) : undefined
   }
   let ahead = read(0)
@@ -855,6 +903,7 @@ const start = async (job: QueuedJob): Promise<string | null> => {
       const ko = typeof got.ready === 'function' ? await got.ready() : got.ready
       if (!ko) kit.push([dir, k])
       else {
+        if (!koKeys.has(k)) filesVersion++
         koKeys.add(k); localStorage.setItem(KO_KEYS, JSON.stringify([...koKeys]))
         if (ko === 'kept' && pending.delete(k)) { run.made++; notify() } // unchanged: no ready event comes for it
       }
@@ -875,11 +924,11 @@ const start = async (job: QueuedJob): Promise<string | null> => {
     asking = true
     earlyDone = null
     generatingWithBlender = blenderPreviews()
-    // the poster renderer builds while the reader mounts and exports: the main thread waits on it then
-    if (!generatingWithBlender) void import('./viewer3d/draw').then(m => m.preparePosterRenderer()).catch(() => undefined)
     const took = await invoke<boolean>('generate_mod_previews', { jobs: kit, set: job.set ?? null, force: Boolean(job.force), blender: generatingWithBlender, background: Boolean(job.redraw) }).finally(() => { asking = false })
     if (took) {
       launched = true
+      // the poster renderer builds while the reader mounts and exports: the main thread waits on it then. Never for a refused run (the game is on)
+      if (!generatingWithBlender) void import('./viewer3d/draw').then(m => m.preparePosterRenderer()).catch(() => undefined)
       // a Stop sent while this start was asked counted for nothing: the backend resets it when a run starts
       if (run.stopping) invoke('cancel_mod_previews').catch(() => undefined)
       if (earlyDone !== null) finish(earlyDone)
@@ -933,17 +982,17 @@ export function prepareInstallPreview(path: string) {
 
 /** once its combined render lands the card is done; mods it does not show (emotes, UI, sound) run on without this card's steps */
 export function usePreviewState(set: string) {
-  usePreviewVersion()
-  if (running() && run.set === set && run.setResult !== 'ok') return { kind: 'running' as const, done: doneOf(), total: run.total }
-  const at = queue.findIndex(q => q.set === set)
-  return at >= 0 ? { kind: 'queued' as const, at: at + 1 } : null
+  const at = useSyncExternalStore(subscribe, () => stateOf(set))
+  return at === 'running' ? { kind: 'running' as const } : at !== undefined ? { kind: 'queued' as const, at } : null
 }
+/** 'running', its place in line, or undefined: a plain value, so a card renders again only when its own changes. */
+const stateOf = (set: string) => (running() && run.set === set && run.setResult !== 'ok' ? 'running' as const : placeOf(set))
 
 /** the generator's step for the current mod in words; an easter-egg step shows first for EGG_MS (previewStages.ts) */
 export function usePreviewStage(on: boolean) {
-  usePreviewVersion()
+  useSyncExternalStore(subscribe, () => on ? `${run.id}:${doneOf()}:${run.step}:${run.stopping}` : '')
   const seed = on ? `${run.id}:${doneOf()}:${run.step}` : ''
-  const egg = run.step ? stepEgg(seed) : null
+  const egg = on && run.step ? stepEgg(seed) : null
   const [eggDone, setEggDone] = useState('')
   useEffect(() => {
     if (!egg) return
@@ -956,12 +1005,6 @@ export function usePreviewStage(on: boolean) {
   return line.endsWith('…') ? line : `${line}…`
 }
 
-/** What waits behind the run: loadouts, selections, or "preview jobs" when the queue holds both. */
-const queuedText = () => {
-  const sets = queue.filter(q => q.set).length
-  return sets === queue.length ? plural(sets, 'loadout') : sets === 0 ? plural(queue.length, 'selection') : `${queue.length} preview jobs`
-}
-
 /** time left in ms for the batch: this PC's time per mod, blended with the batch's own pace once a mod is done */
 const previewLeft = (now = Date.now()) => {
   const done = batchMods + run.total - pending.size
@@ -972,18 +1015,23 @@ const previewLeft = (now = Date.now()) => {
 
 /** The run going now and how many wait behind it (Home's status line); null when idle. */
 export function usePreviewBatch() {
-  usePreviewVersion()
-  if (!running() || run.quiet) return null
-  return { name: run.name, done: doneOf(), total: run.total, left: queue.length, leftText: queuedText(), stopping: run.stopping,
-    job: batchDone + 1, jobs: batchDone + 1 + queue.length, timeLeft: run.stopping ? '' : leftText(previewLeft()) }
+  const shown = () => running() && !run.quiet
+  useSyncExternalStore(subscribe, () => shown() ? `${batchDone}:${queue.length}:${run.stopping}:${run.name}` : '')
+  if (!shown()) return null
+  return { name: run.name, left: queue.length, stopping: run.stopping, job: batchDone + 1, jobs: batchDone + 1 + queue.length }
+}
+/** The generator's step now and the batch's time left, in the running Generate button's menu. */
+export function PreviewBatchStatus() {
+  const stage = usePreviewStage(true)
+  const left = run.stopping ? '' : leftText(previewLeft())
+  return <><span>{stage}</span>{left && <span>{left}</span>}</>
 }
 /** "about 4 minutes" for `mods` mods not started yet, at this PC's pace. */
 export const previewsTake = (mods: number) => forText(mods * perMod())
 
 /** The last run's result line ("4 made · 1 failed"), kept until the next run starts or it is dismissed. */
 export function usePreviewSummary() {
-  usePreviewVersion()
-  return running() ? '' : run.summary
+  return useSyncExternalStore(subscribe, () => running() ? '' : run.summary)
 }
 export const dismissPreviewSummary = () => { run.summary = ''; notify() }
 
@@ -1001,8 +1049,7 @@ export const loadoutsTake = (loadouts: LoadoutList, mods: { path: string }[], wh
   previewsTake(loadoutJobs(loadouts, mods, which).reduce((n, j) => n + new Set(j.paths.map(nameKey)).size, 0))
 export async function generateAllLoadouts(loadouts: LoadoutList, mods: { path: string }[], which: 'missing' | 'all' = 'all') {
   const jobs = loadoutJobs(loadouts, mods, which)
-  const started = jobs.map(generatePreviews) // all asked for in this tick: the first starts, the rest queue behind it
-  const error = (await Promise.all(started)).find(Boolean) ?? null
+  const error = await generatePreviews(...jobs) // the first starts, the rest queue behind it
   return { count: error ? 0 : jobs.length, error }
 }
 
@@ -1024,7 +1071,7 @@ export function usePreviewFailureToast(alert: ReturnType<typeof useAlert>) {
         const n = f.stale.length
         const id = alert.warning('Previews need updated mods', `${plural(n, 'mod')} ${n === 1 ? 'needs' : 'need'} an update before previews can generate. Update ${n === 1 ? 'it' : 'them'} first.${f.failed > n ? ` ${plural(f.failed - n, 'other preview')} failed too, the full error is in Logs.` : ''}`, {
           duration: 15000,
-          action: { label: 'Open Mod Updater', onClick: () => { alert.dismissAlert(id); void fixInVfxWindow(f.stale, false, true) } },
+          action: { label: 'Open Mod Updater', onClick: () => { alert.dismissAlert(id); fixInUpdater(f.stale, false, true) } },
         })
         return
       }
@@ -1047,9 +1094,10 @@ export function usePreviewFailureToast(alert: ReturnType<typeof useAlert>) {
       leftPending = null
       batchDone = left.done
       // Stage the whole batch before starting, so the first save cannot drop the remaining jobs.
+      const ids = new Set(queue.map(q => q.id))
       for (const j of left.jobs) {
         const id = jobId(j)
-        if (!queue.some(q => q.id === id)) queue.push({ ...j, id })
+        if (!ids.has(id)) { ids.add(id); queue.push({ ...j, id }) }
       }
       startNext()
       if (told) return
@@ -1093,6 +1141,7 @@ const ask = async (alert: ReturnType<typeof useAlert>, job: Job) => {
 
 /** Preview block for the mod details panel: the image (if any) and a Generate / Regenerate button. */
 export function ModPreview({ path, categories = [] }: { path: string; categories?: (string | null | undefined)[] }) {
+  useRunVersion()
   const alert = useAlert()
   const canGenerate = usePreviewsAvailable()
   const key = nameKey(path)
@@ -1107,7 +1156,7 @@ export function ModPreview({ path, categories = [] }: { path: string; categories
   const stage = usePreviewStage(busy)
   const [threeD, setThreeD] = useState(false) // Rotate in 3D: the model in this frame instead of the image
   useEffect(() => setThreeD(false), [key])
-  const can3d = use3dPossible(key, usePreviewVersion()) && shows3d(categories) // a mesh, retexture, or material mod
+  const can3d = use3dPossible(key, path, useViewerRev([key])) && shows3d(categories) // a mesh, retexture, or material mod
   usePrepare3d(can3d, key, [path], null)
   const unmade = canGenerate && !hasPreview(key)
   useEffect(() => { // its Generate preview in view for a second: likely the next click
@@ -1154,7 +1203,7 @@ export function GeneratePreviewsButton({ paths, set, name, className = 'btn-ghos
   /** stopOnly: while it runs, only its Stop button (a loadout page, whose card already shows the progress) */
   paths: string[]; set?: string; name?: string; className?: string; label?: string; stopOnly?: boolean
 }) {
-  usePreviewVersion()
+  useRunVersion()
   const alert = useAlert()
   const canGenerate = usePreviewsAvailable()
   const n = new Set(paths.map(modKey)).size

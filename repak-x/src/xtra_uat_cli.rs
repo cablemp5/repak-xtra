@@ -29,14 +29,23 @@ pub(crate) fn asked() -> (Asked, impl Fn() -> bool + Send + Sync + Clone + 'stat
     (Asked(gone, None), move || told.load(std::sync::atomic::Ordering::Relaxed))
 }
 
-/// The command line: beside the app, else the workspace's build (dev copy, tests). None when switched off or missing.
+/// The command line: beside the app, else the workspace's build (tests). None when switched off, missing, or without the library it runs.
 pub(crate) fn cli() -> Option<PathBuf> {
     if std::env::var("REPAKXTRA_UAT_CLI").is_ok_and(|v| v.eq_ignore_ascii_case("off")) {
         return None;
     }
     let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(EXE)));
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("target").join("uassettool-cli").join("UAssetTool.exe");
-    [beside, Some(workspace)].into_iter().flatten().find(|p| p.is_file())
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("target").join("uassettool").join(EXE);
+    [beside, Some(workspace)].into_iter().flatten().find(|p| p.is_file() && p.with_file_name("UAssetTool.dll").is_file())
+}
+
+/// The command line for a run of it: None as well while UAssetTool may not be used. cli() is for naming the file.
+pub(crate) fn runnable() -> Option<PathBuf> {
+    allowed(cli())
+}
+
+fn allowed(exe: Option<PathBuf>) -> Option<PathBuf> {
+    exe.filter(|_| crate::xtra_switches::tool_may().is_ok())
 }
 
 /// the class search takes about 20 CPU seconds for the same answer, so its result is kept on disk for every process
@@ -82,7 +91,7 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
     if request.action != "extract_iostore_legacy" {
         return None;
     }
-    let exe = cli()?;
+    let exe = runnable()?;
     // one at a time, as the library's calls are: two starting together can trip over the tool's Oodle file
     let one = ONE.lock().await;
     let (Some(paks), Some(out)) = (request.game_paks.clone(), request.output_path.clone()) else { return None };
@@ -135,12 +144,19 @@ pub(crate) async fn extract(request: &VfxUatRequest<'_>) -> Option<Result<VfxUat
             // shortcut: a served extract keeps the server's below-normal priority even when urgent, raise it per request if a click's whole-game read is slow on a busy PC
             let served = if game { serve(&exe, &args, &gone) } else { None };
             let changed = || files(&out_dir).into_iter().filter(|(p, at)| before.get(p).is_none_or(|old| old != at)).map(|(p, _)| p).collect::<Vec<_>>();
+            let left = match served {
+                Some((true, _)) if !may_lack => unnamed(&changed()),
+                _ => 0,
+            };
             let ran = match served {
-                // a server that lost the game's class names writes __ScriptImport_ names, so it is stopped and this request runs one-shot
-                Some((true, _)) if !may_lack && unnamed(&changed()) => {
-                    log::warn!("[uat serve] an extract came back without the game's class names: the command line restarts, and this one runs one-shot");
-                    reset();
-                    one_shot()
+                // __ScriptImport_ names: run one-shot, restarting the server if the one-shot names any of them (a mod naming dropped classes writes those either way)
+                Some((true, _)) if left > 0 => {
+                    let shot = one_shot();
+                    if server_lost_names(left, matches!(shot, Ok((true, _))), unnamed(&changed())) {
+                        log::warn!("[uat serve] an extract came back without the game's class names: the command line restarts");
+                        reset();
+                    }
+                    shot
                 }
                 Some(r) => Ok(r),
                 None => one_shot(),
@@ -241,18 +257,7 @@ struct Server {
 
 static SERVER: std::sync::Mutex<Option<Server>> = std::sync::Mutex::new(None);
 
-/// each package with its class, from list_iostore --types (about 0.3 s a mod)
-/// None without the command line or when it fails
-pub(crate) fn classes(utoc: &Path, paks: &Path) -> Option<Vec<(String, String)>> {
-    Some(listing(utoc, paks)?.into_iter().map(|(p, c, _)| (p, c)).collect())
-}
-
-/// packages the game cannot load as they are: damaged (an export with no class), moved (a class a game update moved), stale (a class the game dropped)
-/// None without the command line or when it fails. An older command line marks nothing
-pub(crate) fn class_marks(utoc: &Path, paks: &Path) -> Option<Vec<(String, String)>> {
-    Some(listing(utoc, paks)?.into_iter().filter(|(_, _, mark)| !mark.is_empty()).map(|(p, _, mark)| (p, mark)).collect())
-}
-
+/// Each package with its class and its mark, empty for one the game loads as it is: damaged (an export with no class), moved (a class a game update moved), stale (a class the game dropped).
 pub(crate) type Listing = Vec<(String, String, String)>;
 
 #[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -276,7 +281,7 @@ pub(crate) type Files = Vec<(PathBuf, u64, SystemTime)>;
 pub(crate) fn files_of(utoc: &Path) -> Option<Files> {
     let mut files = Vec::new();
     let mut stamp = |path: &Path| -> Option<()> {
-        let m = path.metadata().ok()?;
+        let m = crate::xtra_look::metadata(path).ok()?;
         files.push((path.to_owned(), m.len(), m.modified().ok()?));
         Some(())
     };
@@ -285,13 +290,13 @@ pub(crate) fn files_of(utoc: &Path) -> Option<Files> {
     let stem = utoc.file_stem()?.to_str()?;
     for i in 1.. {
         let part = utoc.with_file_name(format!("{stem}_s{i}.ucas"));
-        if !part.try_exists().ok()? { break; }
+        if !crate::xtra_look::try_exists(&part).ok()? { break; }
         stamp(&part)?;
     }
     Some(files)
 }
 
-fn listings() -> PathBuf {
+pub(crate) fn listings() -> PathBuf {
     crate::app_dir().join("mod-class-listings")
 }
 
@@ -325,7 +330,7 @@ fn saved_in(dir: &Path, utoc: &Path, key: &ListingKey) -> Option<Listing> {
 }
 
 fn read_listing(dir: &Path, utoc: &Path, key: &ListingKey) -> Result<Listing, &'static str> {
-    let data = std::fs::read(listing_file(dir, utoc, &key.parser)).map_err(|e| match e.kind() {
+    let data = crate::xtra_datadir::read_store(&listing_file(dir, utoc, &key.parser)).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => "listing-absent",
         _ => "listing-unreadable",
     })?;
@@ -344,11 +349,6 @@ fn save_in(dir: &Path, utoc: &Path, key: &ListingKey, lines: &Listing) {
             }
         }
     }
-}
-
-/// The listing of `utoc` when it is already saved: no process runs.
-pub(crate) fn saved(utoc: &Path, paks: &Path) -> Option<Listing> {
-    saved_in(&listings(), utoc, &listing_key(utoc, paks, crate::xtra_vfx::parser_id())?)
 }
 
 // The Library has already read the game containers and verifies them again before returning any badges.
@@ -370,6 +370,65 @@ pub(crate) fn partial(utoc: &Path, files: &Files, game: &str) -> bool {
     let parser = crate::xtra_vfx::parser_id();
     let dir = partials();
     listing_file(&dir, utoc, parser).is_file() && in_game(&dir, utoc, files.clone(), game, parser).is_some()
+}
+
+/// A listing told without the tool, as the tool would list it: its paths keep the mount point's "../".
+pub(crate) fn as_listed(classes: &[(String, String, &'static str)]) -> Listing {
+    classes.iter().map(|(path, class, mark)| (format!("../../../{path}"), class.clone(), (*mark).to_string())).collect()
+}
+
+/// Whether `lines` say enough to be kept as the tool's own, whole or as a partial listing.
+pub(crate) fn kept(lines: &Listing) -> bool {
+    !crate::xtra_vfx::parser_id().starts_with(crate::xtra_vfx::NO_PARSER) && (named(lines) || lines.iter().all(|(_, _, mark)| mark.is_empty()) && crate::xtra_broken::partial_classes(lines))
+}
+
+/// What to write to keep `lines` as the tool's own (None: it says too little), of the mod's `files` and the `game` (build_key) before it was read.
+pub(crate) fn listing_files(utoc: &Path, files: &Files, (game, build): (&str, &str), lines: &Listing) -> Option<Vec<(PathBuf, Option<String>)>> {
+    if !kept(lines) { return None; }
+    let parser = crate::xtra_vfx::parser_id();
+    let text = |game: &str| serde_json::to_string(&(ListingKey { files: files.clone(), parser: parser.into(), game: game.into() }, lines)).ok();
+    let partial = listing_file(&partials(), utoc, parser);
+    if named(lines) {
+        return Some(vec![(listing_file(&listings(), utoc, parser), Some(text(game)?)), (partial, None)]);
+    }
+    Some(vec![(partial, Some(text(build)?))])
+}
+
+/// Drops the listings of the mods `ours` names (checked_key), whichever parser's, from the app folder `app`. One that cannot go does not keep the others.
+pub(crate) fn drop_listings(app: &Path, ours: &dyn Fn(&str) -> bool) -> std::io::Result<()> {
+    let mut done = Ok(());
+    for dir in [app.join("mod-class-listings"), app.join("mod-class-listings").join("partial")] {
+        let all = match std::fs::read_dir(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            all => all?,
+        };
+        for file in all {
+            let file = file?.path();
+            if file.extension().is_none_or(|x| x != "json") { continue; }
+            done = done.and(drop_listing(&file, ours));
+        }
+    }
+    done
+}
+
+fn drop_listing(file: &Path, ours: &dyn Fn(&str) -> bool) -> std::io::Result<()> {
+    // gone since it was listed (sweep_listings, another copy of the app): dropped all the same
+    let gone = |e: std::io::Error| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) };
+    let bytes = match std::fs::read(file) {
+        Ok(b) => b,
+        Err(e) => return gone(e),
+    };
+    let of = serde_json::from_slice::<(ListingKey, serde::de::IgnoredAny)>(&bytes).ok().and_then(|(k, _)| Some(crate::xtra_broken::checked_key(&k.files.first()?.0)));
+    // one that cannot be read is of nobody, and read by nobody
+    if of.is_some_and(|of| ours(&of)) { crate::xtra_datadir::drop_from_store(file, None).or_else(gone)?; }
+    Ok(())
+}
+
+/// Drops the listings kept of these mods (their .utoc) under this parser, and opens no other mod's.
+pub(crate) fn drop_listings_of(app: &Path, utocs: &[PathBuf]) -> std::io::Result<()> {
+    let keys: Vec<String> = utocs.iter().map(|u| crate::xtra_broken::checked_key(u)).collect();
+    let dirs = [app.join("mod-class-listings"), app.join("mod-class-listings").join("partial")];
+    dirs.iter().flat_map(|d| utocs.iter().map(move |u| listing_file(d, u, crate::xtra_vfx::parser_id()))).map(|f| drop_listing(&f, &|of| keys.iter().any(|k| k == of))).fold(Ok(()), |done, this| done.and(this))
 }
 
 pub(crate) fn forget_partial(utoc: &Path) {
@@ -406,6 +465,11 @@ fn sweep_in(dir: &Path) {
             let _ = std::fs::remove_file(&file);
         }
     }
+}
+
+/// The mod's saved listing as it is now, without asking the tool.
+pub(crate) fn listing_saved(utoc: &Path, paks: &Path) -> Option<Listing> {
+    saved_in(&listings(), utoc, &listing_key(utoc, paks, crate::xtra_vfx::parser_id())?)
 }
 
 pub(crate) fn listing(utoc: &Path, paks: &Path) -> Option<Listing> {
@@ -477,13 +541,36 @@ fn run_output(mut cmd: std::process::Command, stop: &dyn Fn() -> bool) -> std::i
 
 /// `listing`, for a pass in the background: None when `stop` ended it (a few seconds a mod, so Pause never waits for one).
 pub(crate) fn listing_until(utoc: &Path, paks: &Path, stop: &dyn Fn() -> bool) -> Option<Option<Listing>> {
-    let Some(exe) = cli() else { return Some(None) };
     let parser = crate::xtra_vfx::parser_id();
     let key = listing_key(utoc, paks, parser);
     let miss = match key.as_ref().ok_or("listing-no-key").and_then(|k| read_listing(&listings(), utoc, k)) {
         Ok(lines) => return Some(Some(lines)),
         Err(reason) => reason,
     };
+    let keep = |key: Option<ListingKey>, lines: &Listing| {
+        // a parser that could not be read has another id at each start: nothing would ever read such a file
+        if let Some(key) = key.filter(|k| named(lines) && !parser.starts_with(crate::xtra_vfx::NO_PARSER) && listing_key(utoc, paks, parser).as_ref() == Some(k)) {
+            save_in(&listings(), utoc, &key, lines);
+            forget_partial(utoc);
+        }
+    };
+    if crate::xtra_native_route::enabled() {
+        match read_here(utoc, paks) {
+            Ok(lines) => {
+                keep(key, &lines);
+                return Some(Some(lines));
+            }
+            Err(e) => {
+                log::info!("[listing] {}: {e}, so UAssetTool lists it", utoc.display());
+                #[cfg(test)]
+                eprintln!("[listing] {}: {e}", utoc.display());
+                if !crate::xtra_switches::fallback() {
+                    return Some(None);
+                }
+            }
+        }
+    }
+    let Some(exe) = runnable() else { return Some(None) };
     let mut cmd = tool(&exe);
     cmd.arg("list_iostore").arg(utoc).arg("--types").arg("--class-marks").arg("--game-paks").arg(paks);
     #[cfg(windows)]
@@ -502,14 +589,41 @@ pub(crate) fn listing_until(utoc: &Path, paks: &Path, stop: &dyn Fn() -> bool) -
     drop(place);
     let Some(out) = out? else { return Some(None) };
     let lines: Vec<_> = String::from_utf8_lossy(&out).lines().filter_map(class_line).collect();
-    if named(&lines) {
-        // a parser that could not be read has another id at each start: nothing would ever read such a file
-        if let Some(key) = key.filter(|k| !parser.starts_with(crate::xtra_vfx::NO_PARSER) && listing_key(utoc, paks, parser).as_ref() == Some(k)) {
-            save_in(&listings(), utoc, &key, &lines);
-            forget_partial(utoc);
-        }
-    }
+    keep(key, &lines);
     Some(Some(lines))
+}
+
+/// The same listing read here, whole or not at all.
+pub(crate) fn read_here(utoc: &Path, paks: &Path) -> Result<Listing, String> {
+    use crate::xtra_asset_answers::{class, mark};
+    use crate::xtra_asset_read::Pkg;
+    use crate::xtra_iostore_read::{aes_key, Container, Index};
+    use rayon::prelude::*;
+
+    let key = aes_key();
+    let mut c = Container::open(utoc, &key).map_err(|e| format!("a container that does not open: {e}"))?;
+    let files = c.files().filter(|f| !f.is_empty()).ok_or("no list of its files")?;
+    if files.iter().any(|f| f.raw.to_ascii_lowercase().ends_with(".umap")) {
+        return Err("a map".into());
+    }
+    let files: Vec<_> = files.into_iter().filter(|f| f.raw.to_ascii_lowercase().ends_with(".uasset")).collect();
+    c.hold_tables().ok_or("the container tables changed while listing")?;
+    let _open = crate::xtra_iostore_read::Borrowed::new(std::slice::from_ref(&c));
+    let packages = (0..u32::try_from(c.unique_entries().ok_or("two chunks of one id")?).map_err(|e| e.to_string())?).filter(|i| c.chunk_id(*i).is_some_and(|id| id[11] == crate::xtra_container_write::PACKAGE_DATA)).count();
+    if packages != files.len() {
+        return Err("packages its list does not name".into());
+    }
+    let scripts = crate::xtra_native_route::natives(paks, &key)?;
+    let heads: Vec<_> = files.par_iter().map(|f| Index::header_at(&c, f.entry, &key).ok_or("a package that does not read")).collect::<Result<_, _>>()?;
+    let lost: Vec<Vec<u64>> = heads.par_iter().map(|(_, b)| Ok(Pkg::head(b).ok_or("no header of the known shape")?.lost(&scripts))).collect::<Result<_, &str>>()?;
+    let moved = scripts.moved(&lost.concat());
+    let rows: Listing = files.par_iter().zip(&heads).map(|(f, (id, bytes))| {
+        let p = Pkg::head(bytes).ok_or("no header of the known shape")?;
+        let mark = mark(&p, &scripts, &moved, || Ok(Index::stock(paks, &key)?.chunk(id, &key)))?;
+        Ok((format!("../../../{}", f.raw), class(&p, &scripts).unwrap_or("unknown").to_string(), mark.to_string()))
+    }).collect::<Result<_, String>>()?;
+    if !c.unchanged() { return Err("the container changed while listing".into()); }
+    Ok(rows)
 }
 
 /// one listing line: the package path, its class, then !moved, !damaged or !stale when the listing marks it
@@ -698,13 +812,19 @@ fn serve(exe: &Path, args: &[String], stop: &dyn Fn() -> bool) -> Option<(bool, 
     None
 }
 
-/// true when an extract wrote __ScriptImport_ class names, meaning the converter could not name the game's classes
-fn unnamed(written: &[PathBuf]) -> bool {
+/// the packages written with __ScriptImport_ class names
+pub(crate) fn unnamed(written: &[PathBuf]) -> usize {
     const MARK: &[u8] = b"__ScriptImport_";
     written
         .iter()
         .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("uasset")))
-        .any(|p| std::fs::read(p).is_ok_and(|b| b.windows(MARK.len()).any(|w| w == MARK)))
+        .filter(|p| std::fs::read(p).is_ok_and(|b| b.windows(MARK.len()).any(|w| w == MARK)))
+        .count()
+}
+
+/// a one-shot run that named a class the server left unnamed proves the server lost the game's names
+fn server_lost_names(served: usize, shot_ok: bool, shot: usize) -> bool {
+    shot_ok && shot < served
 }
 
 /// shortcut: why a server loses the game's class names is unknown, find it if the [uat serve] warning shows in a log
@@ -743,6 +863,22 @@ fn uniq() -> u64 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_command_line_never_runs_while_the_tool_is_off() {
+        const CHILD: &str = "REPAKXTRA_TEST_TOOL_OFF";
+        let exe = || allowed(Some("UAssetTool.exe".into()));
+        if std::env::var_os(CHILD).is_some() {
+            assert_eq!(exe(), None);
+            return;
+        }
+        // the switches are the whole process's, so another one sets them
+        let out = crate::hidden_command(std::env::current_exe().unwrap())
+            .args(["--exact", "xtra_uat_cli::tests::the_command_line_never_runs_while_the_tool_is_off"])
+            .envs([(CHILD, "1"), (crate::xtra_native_route::SWITCH, "1"), (crate::xtra_switches::TOOL_OFF, "1")]).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+    }
+
     #[tokio::test]
     async fn only_urgent_extracts_leave_below_normal_priority() {
         const BELOW_NORMAL: u32 = 0x0000_4000;
@@ -750,6 +886,21 @@ mod tests {
         assert_eq!(extract_flags(waited_on(async { urgent() }).await) & BELOW_NORMAL, 0);
         assert!(!urgent(), "the scope ends with the work");
         assert!(extract_flags(true) & extract_flags(false) & 0x0800_0000 != 0, "never a console window");
+    }
+
+    #[test]
+    fn a_listing_gone_while_they_are_dropped_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let all = dir.path().join("mod-class-listings");
+        std::fs::create_dir(&all).unwrap();
+        for n in ["A", "B"] {
+            let key = serde_json::json!({ "files": [[format!("C:/M/{n}_P.utoc"), 1, { "secs_since_epoch": 1, "nanos_since_epoch": 0 }]], "parser": "p", "game": "g" });
+            std::fs::write(all.join(format!("{n}.json")), serde_json::json!([key, []]).to_string()).unwrap();
+        }
+        // asked between reading one and removing it: the sweep comes first, for both
+        let swept = |_: &str| { ["A", "B"].iter().for_each(|n| drop(std::fs::remove_file(all.join(format!("{n}.json"))))); true };
+        drop_listings(dir.path(), &swept).unwrap();
+        assert_eq!(std::fs::read_dir(&all).unwrap().count(), 0);
     }
 
     #[test]
@@ -801,6 +952,27 @@ mod tests {
         assert_eq!(ask(&build(), "p"), [None, Some("B".into())]);
         std::fs::write(paks.join("global.utoc"), b"patched").unwrap();
         assert_eq!(ask(&build(), "p"), [None, None]);
+    }
+
+    #[test]
+    fn a_dropped_mods_listings_go_without_opening_another_mods() {
+        let (dir, a, _) = library();
+        let (paks, app, reader) = (dir.path().join("Paks"), dir.path().join("app"), crate::xtra_vfx::parser_id());
+        let b = paks.join("~mods/B_P.utoc");
+        for ext in ["utoc", "ucas"] { std::fs::write(b.with_extension(ext), b"x").unwrap(); }
+        let whole = app.join("mod-class-listings");
+        let dirs = [whole.clone(), whole.join("partial")];
+        let row = || vec![("f".to_string(), "Texture2D".to_string(), String::new())];
+        for d in &dirs {
+            for p in [&a, &b] { save_in(d, p, &listing_key(p, &paks, reader).unwrap(), &row()); }
+        }
+        // one that names another mod is not this mod's, whatever it is filed under
+        let gone = paks.join("~mods/Gone_P.utoc");
+        std::fs::copy(listing_file(&whole, &b, reader), listing_file(&whole, &gone, reader)).unwrap();
+        drop_listings_of(&app, &[a.clone(), gone.clone()]).unwrap();
+        let there = |p: &Path| dirs.each_ref().map(|d| listing_file(d, p, reader).is_file());
+        assert_eq!((there(&a), there(&b), there(&gone)), ([false, false], [true, true], [true, false]));
+        drop_listings_of(&app, &[a.clone()]).unwrap();
     }
 
     #[test]
@@ -899,6 +1071,18 @@ mod tests {
         assert!(gone());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn the_idle_tools_end_when_the_game_starts() {
+        let mut ping = crate::hidden_command("ping");
+        ping.args(["-n", "30", "127.0.0.1"]);
+        let idle = server_of(ping).unwrap();
+        let id = idle.child.id();
+        LIST_SERVERS.lock().unwrap().push(idle);
+        crate::xtra_idle::game_started();
+        assert!(LIST_SERVERS.lock().unwrap().iter().all(|s| s.child.id() != id));
+    }
+
     #[test]
     fn three_listings_run_at_once_whoever_asks() {
         let held: Vec<Place> = (0..LISTERS).map(|_| Place::take(&|| false).unwrap()).collect();
@@ -956,8 +1140,16 @@ mod tests {
         std::fs::write(&good, b"..MaterialInstanceConstant../Script/Engine..").unwrap();
         std::fs::write(&bad, b"..__ScriptImport_7F7253AB5570E48F__..").unwrap();
         std::fs::write(&data, b"..__ScriptImport_..").unwrap();
-        assert!(!unnamed(&[good.clone(), data.clone()]), "named classes, and export data is not looked at");
-        assert!(unnamed(&[good, bad]));
+        assert_eq!(unnamed(&[good.clone(), data.clone()]), 0, "named classes, and export data is not looked at");
+        assert_eq!(unnamed(&[good, bad]), 1);
+    }
+
+    #[test]
+    fn the_server_restarts_when_a_one_shot_names_any_class_it_left_unnamed() {
+        assert!(server_lost_names(3, true, 1), "a mod with a dropped class still restarts a server that lost the others");
+        assert!(server_lost_names(1, true, 0));
+        assert!(!server_lost_names(1, true, 1), "only the mod's own dropped class: the server is fine");
+        assert!(!server_lost_names(3, false, 0), "a failed one-shot proves nothing");
     }
 
     #[test]

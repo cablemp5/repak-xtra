@@ -242,14 +242,10 @@ fn strip_one_priority_suffix(name: &str) -> String {
     name[..digits_start - 1].to_string()
 }
 
-/// a run of seven or more nines in the file stem sets the priority: seven is 1, eight is 2, fewer than seven is 0 (unranked)
-/// a leading ! is read apart by xtra_conflicts::rank, not here
+/// The load priority in the file stem, 1 to 7, or 0 (unranked). An older run of eight or more nines shows as the priority it was made as.
+/// A leading ! is read apart by xtra_conflicts::rank, not here
 pub fn mod_priority(file_stem: &str) -> usize {
-    let base = crate::install_mod::install_mod_logic::BASE_MOD_NINES;
-    match file_stem.strip_suffix("_P").and_then(|b| b.rsplit_once('_')) {
-        Some((_, n)) if n.len() >= base && n.bytes().all(|c| c == b'9') => n.len() + 1 - base,
-        _ => 0,
-    }
+    crate::xtra_conflicts::displayed(crate::xtra_conflicts::rank(file_stem).1)
 }
 
 /// One mod's contribution to the merged index.
@@ -350,10 +346,11 @@ mod tests {
     fn priority_matches_the_mods_list_rule() {
         assert_eq!(mod_priority("!Cool_Mod"), 0);
         assert_eq!(mod_priority("Cool_Mod_9999999_P"), 1);
+        assert_eq!(mod_priority("Cool_Mod_10299999_P"), 2);
         assert_eq!(mod_priority("Cool_Mod_99999999_P"), 2);
         assert_eq!(mod_priority("!Cool_Mod_9999999_P"), 1, "! is read apart");
         assert_eq!(mod_priority("Cool_Mod_9999999_P_9999999_P"), 1);
-        // Fewer than seven nines, or digits that are not all nines, is not a
+        // Fewer than seven nines, or digits the app does not write, is not a
         // priority suffix.
         assert_eq!(mod_priority("Cool_Mod_999_P"), 0);
         assert_eq!(mod_priority("Cool_Mod_1234567_P"), 0);

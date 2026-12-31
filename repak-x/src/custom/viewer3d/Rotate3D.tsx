@@ -24,18 +24,15 @@ export const shows3d = (categories: (string | null | undefined)[]) => categories
 
 /** One mod for the 3D gate: its file path and its types (none while its details are not read yet). */
 export type Mod3d = { path: string; categories: (string | null | undefined)[] }
-/** whether a loadout has a model to turn: the kit's verdict first, else a mesh, retexture or material mod; asked again when previews change */
-export function useLoadout3d(setKey: string, mods: Mod3d[], keyOf: (path: string) => string, rev: number) {
+/** whether a loadout has a model to turn: the kit's verdict first, else a mesh, retexture or material mod; asked again when rev (previews.tsx useViewerRev) changes */
+export function useLoadout3d(setKey: string, mods: Mod3d[], keyOf: (path: string) => string, rev: string) {
   const [ok, setOk] = useState(false)
   const sig = setKey + '|' + mods.map(m => m.path + ':' + m.categories.join(',')).join('|')
   useEffect(() => {
     let live = true
-    const state = (key: string) => invoke<string>('viewer_state', { key, paths: [] }).catch(() => 'missing')
-    const found = (s: string) => s === 'ready' || s === 'stale' || s === 'character'
     const fits = (m: Mod3d) => !m.categories.some(Boolean) || shows3d(m.categories) || /skin.?table|mat.?swap/i.test(m.path)
-    Promise.all([state(setKey), ...mods.map(m => state(keyOf(m.path)))]).then(([own, ...states]) => {
-      if (live) setOk(found(own) || states.some((s, i) => found(s) || (s !== 'none' && fits(mods[i]))))
-    })
+    const asked = [{ key: setKey, paths: mods.map(m => m.path), fits: false }, ...mods.map(m => ({ key: keyOf(m.path), paths: [m.path], fits: fits(m) }))]
+    invoke<boolean>('viewer_any', { asked }).catch(() => asked.some(a => a.fits)).then(any => { if (live) setOk(Boolean(any)) })
     return () => { live = false }
   }, [sig, rev])
   return ok
@@ -52,7 +49,7 @@ export function Rotate3DButton({ on, hasImage, onClick, className }: { on: boole
   )
 }
 
-/** the 3D view of one preview key; its default skin is exported in the background so swapping skins is quick */
+/** the 3D view of one preview key; its default skin is exported once Options opens so swapping skins is quick */
 export function Viewer3D({ viewKey, paths, set, control, hint = true, name, onReady }: {
   viewKey: string; paths: string[]; set?: string; control?: MutableRefObject<Viewer | null>; hint?: boolean; name?: string; onReady?: (ready: boolean) => void
 }) {
@@ -116,23 +113,24 @@ export function Viewer3D({ viewKey, paths, set, control, hint = true, name, onRe
     return () => { live = false; stopStage.then(f => f()).catch(() => undefined); viewer?.dispose(); onReady?.(false) }
   }, [viewKey, set, attempt, pathsSig])
 
-  // the default skin is built for the GPU only once Options opens: built at once, its first frame stalled the GPU for about 2 s
+  // Options opening exports the default skin's files. Its view is built once it is picked: its first frame stalls the GPU for about 2 s
   const own = opened && !opened.key.startsWith('default-') ? opened.key : null
+  const ownMesh = own && opened?.viewer.mesh
+  const altTarget = ownMesh && ownMesh.startsWith('/Game/Marvel/Characters/') ? ownMesh : '' // the row is only offered for a hero's mesh
   const [altKey, setAltKey] = useState('')
-  const [altWanted, setAltWanted] = useState(false)
+  const [optionsOpened, setOptionsOpened] = useState(false)
+  const [altPicked, setAltPicked] = useState(false)
   const [altAttempt, setAltAttempt] = useState(0) // Default skin picked again after it failed: asks anew
   const [held, setHeld] = useState(false) // Options > Pause idle, for every view of this window
-  useEffect(() => { setAltWanted(false) }, [viewKey])
+  useEffect(() => { setOptionsOpened(false); setAltPicked(false) }, [viewKey])
   useEffect(() => {
     setAltKey('')
-    if (!own) return
+    if (own) setAlt({ phase: altTarget ? 'making' : 'none', load: [0, ''], error: '', viewer: null })
+  }, [own, altTarget, altAttempt])
+  useEffect(() => {
+    if (!altTarget || !optionsOpened) return
     let live = true
-    setAlt({ phase: 'making', load: [0, ''], error: '', viewer: null })
-    ;(async () => {
-      const model = JSON.parse(new TextDecoder().decode(await invoke<ArrayBuffer>('get_viewer_file', { key: own, file: 'model.json' }))) as { mesh?: string }
-      const key = await invoke<string>('generate_default_viewer', { target: model.mesh ?? '' })
-      if (live) setAltKey(key)
-    })().catch(e => {
+    invoke<string>('generate_default_viewer', { target: altTarget }).then(key => { if (live) setAltKey(key) }, e => {
       if (!live) return
       console.warn('[viewer3d] default skin', e)
       // no default for this model (a mesh outside the heroes' folders): the row goes, nothing to retry
@@ -140,8 +138,8 @@ export function Viewer3D({ viewKey, paths, set, control, hint = true, name, onRe
       setAlt(a => ({ ...a, phase: 'failed', error: typeof e === 'string' ? e : 'The default skin could not be opened.' }))
     })
     return () => { live = false }
-  }, [own, altAttempt])
-  const buildAlt = altKey !== '' && (altWanted || vanilla)
+  }, [own, altTarget, optionsOpened, altAttempt])
+  const buildAlt = altKey !== '' && altPicked
   useEffect(() => {
     if (!buildAlt) return
     let live = true, viewer: Viewer | null = null
@@ -185,7 +183,7 @@ export function Viewer3D({ viewKey, paths, set, control, hint = true, name, onRe
       {busy && (
         <div className="v3d-loading">
           <ProgressLoader key={showAlt ? 'alt' : 'mod'} title={showAlt ? 'Opening the default skin in 3D' : name ? `Opening ${name} in 3D` : 'Opening the model in 3D'}
-            pct={pct} next={shown === 'loading' ? undefined : Math.min(...Object.values(PCT).filter(v => v > pct))}
+            pct={pct}
             step={shown === 'loading' ? text || 'Loading the model' : step || (shown === 'making' ? 'Starting the preview reader' : 'Looking for the 3D files')} />
         </div>
       )}
@@ -214,8 +212,8 @@ export function Viewer3D({ viewKey, paths, set, control, hint = true, name, onRe
       {shown === 'ready' && active?.cosmic && (
         <p className="v3d-note"><TriangleAlert size={14} aria-hidden="true" />Cosmic effects are approximate here. They look their best in game.</p>
       )}
-      {(phase === 'ready' || showAlt) && <OptionsMenu vanilla={vanilla} held={held} onHeld={setHeld} onOpen={() => setAltWanted(true)}
-        onVanilla={own && alt.phase !== 'none' ? on => { if (on && alt.phase === 'failed') setAltAttempt(a => a + 1); setVanilla(on) } : undefined} />}
+      {(phase === 'ready' || showAlt) && <OptionsMenu vanilla={vanilla} held={held} onHeld={setHeld} onOpen={() => setOptionsOpened(true)}
+        onVanilla={own && alt.phase !== 'none' ? on => { if (on && alt.phase === 'failed') setAltAttempt(a => a + 1); if (on) setAltPicked(true); setVanilla(on) } : undefined} />}
     </div>
   )
 }
@@ -315,13 +313,13 @@ export function usePrepare3d(on: boolean, key: string, paths: string[], set: str
   }, [on, key, sig, set]) // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-/** whether Rotate in 3D can show anything for this key; asked again whenever previews change */
-export function use3dPossible(key: string, rev: number) {
+/** whether Rotate in 3D can show anything for this mod as its files are now; asked again when rev (previews.tsx useViewerRev) changes */
+export function use3dPossible(key: string, path: string, rev: string) {
   const [ok, setOk] = useState(false)
   useEffect(() => {
     let live = true
-    invoke<string>('viewer_state', { key, paths: [] }).then(s => { if (live) setOk(s !== 'none') }).catch(() => undefined)
+    invoke<string>('viewer_state', { key, paths: [path] }).then(s => { if (live) setOk(s !== 'none') }).catch(() => undefined)
     return () => { live = false }
-  }, [key, rev])
+  }, [key, path, rev])
   return ok
 }

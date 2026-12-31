@@ -13,8 +13,13 @@ pub(crate) fn utoc_files(utoc: &Path) -> Result<Vec<UtocFileEntry>, String> {
     }
 }
 
-/// Only the plain case where both readers list the same paths in the same table order, else None for the tool.
 fn direct_utoc(utoc: &Path) -> Option<Vec<UtocFileEntry>> {
+    let entry = |raw: String| UtocFileEntry { file_path: crate::utoc_utils::normalize_iostore_path(&raw), bulkdata_chunks: 0, packagedata_chunks: 0 };
+    Some(direct_raw(utoc)?.into_iter().map(entry).collect())
+}
+
+/// Only the plain case where both readers list the same paths in the same table order, else None for the tool.
+pub(crate) fn direct_raw(utoc: &Path) -> Option<Vec<String>> {
     if !utoc.with_extension("ucas").is_file() {
         return None;
     }
@@ -38,16 +43,7 @@ fn direct_utoc(utoc: &Path) -> Option<Vec<UtocFileEntry>> {
     {
         return None;
     }
-    Some(
-        files
-            .into_iter()
-            .map(|f| UtocFileEntry {
-                file_path: crate::utoc_utils::normalize_iostore_path(&f.raw),
-                bulkdata_chunks: 0,
-                packagedata_chunks: 0,
-            })
-            .collect(),
-    )
+    Some(files.into_iter().map(|f| f.raw).collect())
 }
 
 /// UAssetTool's ResolveGamePathToContent check is culture-aware, so any case of game/ or a non-ASCII first folder goes to it.
@@ -129,6 +125,28 @@ pub(crate) fn pak_list(pak: &Path) -> Result<uasset_toolkit::PakListResult, Stri
     }
 }
 
+/// uasset_toolkit::list_pak's answer, read here only with native-first on.
+pub(crate) fn pak_list_first(pak: &Path) -> Result<uasset_toolkit::PakListResult, String> {
+    if crate::xtra_native_route::enabled() {
+        return pak_list(pak);
+    }
+    uasset_toolkit::list_pak(&pak.to_string_lossy(), Some(crate::install_mod::AES_KEY_HEX), None).map_err(|e| e.to_string())
+}
+
+/// Only the paths of pak_list_first.
+pub(crate) fn pak_names(pak: &Path) -> Result<Vec<String>, String> {
+    pak_list_first(pak).map(|l| l.files.into_iter().map(|e| e.path).collect())
+}
+
+/// uasset_toolkit::is_iostore_compressed's answer, read here only with native-first on.
+pub(crate) fn compressed(utoc: &Path) -> Result<bool, String> {
+    let here = || crate::xtra_iostore_read::Container::open(utoc, &crate::xtra_iostore_read::aes_key()).ok()?.compressed();
+    match crate::xtra_native_route::enabled().then(here).flatten() {
+        Some(told) => Ok(told),
+        None => uasset_toolkit::is_iostore_compressed(&utoc.to_string_lossy()).map_err(|e| e.to_string()),
+    }
+}
+
 /// uasset_toolkit::is_iostore_encrypted's answer: the Encrypted bit of the container flags (byte 80), magic or not.
 pub(crate) fn encrypted(utoc: &Path) -> Result<bool, String> {
     let mut head = [0u8; 81];
@@ -207,6 +225,9 @@ mod tests {
                 Some("utoc") => {
                     utocs += 1;
                     let tool = crate::utoc_utils::try_read_utoc(f).map(|v| v.into_iter().map(|e| e.file_path).collect::<Vec<_>>());
+                    if let Some(raw) = super::direct_raw(f) {
+                        assert_eq!(Ok(raw), crate::utoc_utils::list_raw(f), "{name} as written");
+                    }
                     if let Some(direct) = super::direct_utoc(f) {
                         utoc_direct += 1;
                         assert_eq!(Ok(direct.into_iter().map(|e| e.file_path).collect::<Vec<_>>()), tool, "{name}");
@@ -215,6 +236,8 @@ mod tests {
                     }
                     let tool = uasset_toolkit::is_iostore_encrypted(&f.to_string_lossy()).unwrap_or(false);
                     assert_eq!(super::encrypted(f).unwrap(), tool, "{name} encrypted");
+                    let here = crate::xtra_iostore_read::Container::open(f, &crate::xtra_iostore_read::aes_key()).ok().and_then(|c| c.compressed());
+                    assert_eq!(here, uasset_toolkit::is_iostore_compressed(&f.to_string_lossy()).ok(), "{name} compressed");
                 }
                 Some("pak" | "bak_repak" | "pak_disabled") => {
                     paks += 1;

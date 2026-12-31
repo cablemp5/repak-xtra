@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Eye } from 'lucide-react'
 import { resumeScan } from './brokenMods'
-import { holdScan, modLabel, progressLine, scanLeft, stageEnd, useScanRun } from './scanProgress'
+import { holdScan, modLabel, progressLine, scanLeft, useScanRun } from './scanProgress'
 import { leftText } from './eta'
 import { GlideFill } from './GlideFill'
 import { APP_NAME } from './edition'
@@ -28,6 +28,7 @@ export default function ScanStatus() {
   const waits = !r.running && r.held === null && r.game
   const status = stopping ? `${r.held === 'cancelled' ? 'Cancelling' : 'Pausing'} the mod being scanned`
     : r.running ? (r.last?.step === 'classes' ? `Reading game classes: ${modLabel(r.last.path)} (${r.last.at} of ${r.last.total})`
+      : r.last?.step === 'mods' ? `Reading ${modLabel(r.last.path)} (${r.last.at} of ${r.last.total})`
       : r.last?.path && r.mods ? progressLine(r.last.path, pct, r.mods) : "Reading the game's files")
     : r.held === 'paused' ? 'Paused by you, with mods left to scan'
     : waits ? 'The game is running. The scan goes on once it closes.'
@@ -48,9 +49,7 @@ export default function ScanStatus() {
             <b>{r.running ? 'Scanning mods for this game version' : waits ? 'Mod scan waiting' : 'Mod scan paused'}</b>
             <span>{status}</span>
             {r.running && !stopping && <span>{left !== undefined ? leftText(left) : 'Working out the time left…'}</span>}
-            {/* the whole run: the stages done and this one's share, never stepping back; a stage with no count yet creeps
-                toward its end (GlideFill) */}
-            {r.running && <div className="su-bar" aria-hidden="true"><GlideFill pct={pct} next={r.last?.total ? undefined : stageEnd(r.stage, r.weights)} secs={20} /></div>}
+            {r.running && <div className="su-bar" aria-hidden="true"><GlideFill pct={pct} /></div>}
           </div>
           {r.running
             ? <>

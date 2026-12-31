@@ -307,6 +307,36 @@ if (import.meta.env.DEV) {
   console.assert(off.IsZero === true && off.Value[0].IsZero === true, 'nonzero to zero: flagged zero')
 }
 
+/** xtra_native_mod.rs Paint: a parameter's name, and its red, green, and blue */
+export type Paint = [string, (number | null)[]]
+/** Up to five colors a mod paints with, most used first, one a hue: its color parameters only, since other vectors are masks and offsets. */
+export function paintColors(edits: Iterable<{ params: ModParam[]; colors: ColorProp[] }>, native: Paint[] = []): string[] {
+  const seen = new Map<number, { n: number; css: string }>()
+  const add = (c?: Json) => {
+    const raw = (x: unknown) => Math.max(0, num(x) || 0), top = Math.max(raw(c?.R), raw(c?.G), raw(c?.B))
+    if (top < 0.02 || top === Infinity) return
+    const shown = (x: unknown) => (raw(x) / Math.max(1, top)) ** (1 / 2.2), r = shown(c?.R), g = shown(c?.G), b = shown(c?.B), hi = Math.max(r, g, b), d = hi - Math.min(r, g, b) // brighter than 1 is glow, the hue is what shows
+    const hue = d < 0.12 ? -1 : Math.floor(((hi === r ? (g - b) / d + 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4) % 6) * 2)
+    const had = seen.get(hue)
+    if (had) had.n++
+    else seen.set(hue, { n: 1, css: `rgb(${[r, g, b].map(x => Math.round(x * 255)).join(' ')})` })
+  }
+  const paints = (name: string) => /colou?r|tint|emissive|glow/i.test(name)
+  for (const e of edits) {
+    e.params.filter(p => p.list === 'VectorParameterValues' && paints(p.id.name)).forEach(p => add(valueField(p.entry)?.Value?.[0]?.Value))
+    e.colors.forEach(c => add(c.rgba))
+  }
+  for (const [name, [R, G, B]] of native) if (paints(name)) add({ R, G, B })
+  return [...seen.values()].sort((a, b) => b.n - a.n).slice(0, 5).map(x => x.css)
+}
+
+if (import.meta.env.DEV) {
+  const vec = (name: string, R: number, G: number, B: number) => ({ list: 'VectorParameterValues', id: { name }, entry: { Value: [{ Name: 'ParameterValue', Value: [{ Value: { R, G, B, A: 1 } }] }] } }) as unknown as ModParam
+  const got = paintColors([{ params: [vec('Glow_Color', 0, 0, 8), vec('Rim_Tint', 1, 0, 0), vec('Tint2', 0.9, 0, 0), vec('UV_Offset', 0, 1, 0), vec('Color_Off', 0, 0, 0)], colors: [] }])
+  console.assert(got.join() === 'rgb(255 0 0),rgb(0 0 255)', 'a mod\'s colors: most used first, glow kept in range, masks and black left out', got)
+  console.assert(paintColors([], [['Glow_Color', [0, 0, 8]], ['Rim_Tint', [1, 0, 0]], ['Tint2', [0.9, 0, 0]], ['UV_Offset', [0, 1, 0]], ['Color_Off', [0, 0, 0]]]).join() === got.join(), 'the native reader gives the same colors')
+}
+
 /** packages the mod's copy names that the game's lacks, so the mod's copy stays. shortcut: only new references count, changed numbers are not seen */
 export function uncarriedPackages(modPackages: Set<string>, game: Json, params: ModParam[]): string[] {
   const have = packageImports(game)

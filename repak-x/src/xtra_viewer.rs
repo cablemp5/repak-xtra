@@ -156,27 +156,85 @@ fn physics_current(export: &Path) -> bool {
     std::fs::read(export.join("physics.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).is_some_and(|p| p["v"].as_u64().unwrap_or(0) >= 3)
 }
 
-/// the mod files an export was made from, so a renamed, edited, or changed loadout reads as stale
+/// Whether its lobby lamps are in candelas. An export from before that reads some hundreds of times too bright.
+fn lamps_current(export: &Path) -> bool {
+    let rig = crate::xtra_previews::read_json(&export.join("rig.json"));
+    rig.as_array().is_none_or(|lights| lights.iter().all(|l| l["kind"] != "spot" || l["unit"] == "cd"))
+}
+
+/// A file's length and its time in ns.
+fn look(p: &Path) -> (Option<u64>, Option<u64>) {
+    let m = std::fs::metadata(p).ok();
+    let t = m.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos() as u64);
+    (m.map(|m| m.len()), t)
+}
+
+/// the mod files an export was made from, each with its .utoc and .ucas, so a renamed, edited, or changed loadout reads as stale
 fn stamp_of(paths: &[String]) -> serde_json::Value {
     let mut rows: Vec<serde_json::Value> = paths.iter().map(|p| {
-        let m = std::fs::metadata(p).ok();
-        let t = m.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos() as u64);
         let k = crate::xtra_bundle::base(Path::new(p)).to_string_lossy().to_lowercase().replace('/', "\\");
-        serde_json::json!([k, m.map(|m| m.len()), t])
+        let [pak, utoc, ucas] = [PathBuf::from(p), crate::xtra_bundle::companion(Path::new(p), "utoc"), crate::xtra_bundle::companion(Path::new(p), "ucas")].map(|p| look(&p));
+        serde_json::json!([k, pak.0, pak.1, utoc.0, utoc.1, ucas.0, ucas.1])
     }).collect();
     rows.sort_by_key(|r| r[0].as_str().unwrap_or_default().to_string());
     serde_json::Value::Array(rows)
+}
+
+/// Whether the answer stamped at `stamp` is of these files as they are now. An older stamp has no .utoc and .ucas in it: it counts when neither is newer than it, and is written again with them.
+fn made_from(stamp: &Path, paths: &[String]) -> bool {
+    let Some(was) = std::fs::read(stamp).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { return false };
+    let now = stamp_of(paths);
+    if was == now {
+        return true;
+    }
+    let (rows, at) = (now.as_array().map_or(&[][..], Vec::as_slice), look(stamp).1);
+    let before = serde_json::Value::Array(rows.iter().map(|r| serde_json::json!([r[0], r[1], r[2]])).collect());
+    let same = was == before && rows.iter().all(|r| [&r[4], &r[6]].iter().all(|t| t.is_null() || t.as_u64() <= at));
+    if same {
+        let _ = std::fs::write(stamp, now.to_string());
+    }
+    same
 }
 
 /// ready (made from exactly these paths as they are now. With no paths, any export), stale (they changed since), or missing
 /// overridden (the game's own mesh wins: the kit's index.json or a loadout's <key>.json), none (no character: a VFX, UI, sound or animation mod)
 #[tauri::command(async)]
 pub fn viewer_state(key: String, paths: Vec<String>) -> &'static str {
-    if !valid_key(&key) {
+    state_in(&previews_dir(), &Indexes::default(), &key, &paths)
+}
+
+/// One mod or loadout to ask about. fits: its types alone allow a model, so only "none" rules it out
+#[derive(serde::Deserialize)]
+pub struct Asked {
+    key: String,
+    paths: Vec<String>,
+    fits: bool,
+}
+
+/// whether any of these has a model to turn, in one request: the renderers' indexes are read once, and it stops at the first yes
+#[tauri::command(async)]
+pub fn viewer_any(asked: Vec<Asked>) -> bool {
+    any_in(&previews_dir(), &asked)
+}
+
+fn any_in(dir: &Path, asked: &[Asked]) -> bool {
+    let indexes = Indexes::default();
+    asked.iter().any(|a| match state_in(dir, &indexes, &a.key, &a.paths) {
+        "ready" | "stale" | "character" => true,
+        "none" => false,
+        _ => a.fits,
+    })
+}
+
+const RENDERERS: [&str; 3] = ["three", "", "blender"];
+/// Each renderer's index.json, read when first needed and kept for one request.
+type Indexes = [std::cell::OnceCell<serde_json::Value>; RENDERERS.len()];
+
+fn state_in(dir: &Path, indexes: &Indexes, key: &str, paths: &[String]) -> &'static str {
+    if !valid_key(key) {
         return "missing";
     }
-    let dir = previews_dir();
-    let read = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).unwrap_or_default();
+    let read = |p: PathBuf| crate::xtra_previews::read_json(&p);
     let export = dir.join(format!("{key}.3d"));
     if export.join("model.json").is_file() {
         // kit 20: the skin's shared part it reads can be gone (the kit removes bases from an older game build): made again
@@ -188,15 +246,15 @@ pub fn viewer_state(key: String, paths: Vec<String>) -> &'static str {
         // Physics v 2 adds KawaiiPhysics chains, v 3 adds additive pose assets and how far a chain lags a turn.
         let no_physics = model["lobby"] == true && !physics_current(&export);
         let unnamed = || !export.join("slots.json").is_file() && glb_has_unnamed_slot(&export.join("model.glb")); // last: it reads the file
-        return if !base_gone && !old && !no_physics && !hangs(&model) && !unnamed() && (paths.is_empty() || read(export.join("stamp.json")) == stamp_of(&paths)) { "ready" } else { "stale" };
+        return if !base_gone && !old && !no_physics && lamps_current(&export) && !hangs(&model) && !unnamed() && (paths.is_empty() || made_from(&export.join("stamp.json"), paths)) { "ready" } else { "stale" };
     }
     let none = dir.join(format!("{key}.3d-none.json"));
-    if none.is_file() && (paths.is_empty() || read(none) == stamp_of(&paths)) {
+    if none.is_file() && (paths.is_empty() || made_from(&none, paths)) {
         return "none";
     }
     // each renderer keeps its own catalog: the first one that knows this key answers
-    let folders = ["three", "", "blender"].map(|f| dir.join(f));
-    let kind = folders.iter().find_map(|d| read(d.join("index.json"))[&key]["kind"].as_str().map(str::to_string)).unwrap_or_default();
+    let folders = RENDERERS.map(|f| dir.join(f));
+    let kind = folders.iter().zip(indexes).find_map(|(d, index)| index.get_or_init(|| read(d.join("index.json")))[key]["kind"].as_str().map(str::to_string)).unwrap_or_default();
     let record = folders.iter().map(|d| read(d.join(format!("{key}.json")))).find(|r| !r.is_null()).unwrap_or_default();
     if kind == "overridden" || record["overridden"] == true {
         return "overridden";
@@ -233,7 +291,7 @@ fn run_kit(who: &'static str, extra: &str, jobs: &[(String, String)], set: Optio
         crate::xtra_vfx::note_stopped();
         return Err("Mod update in progress".into());
     }
-    let mut cmd = generator_command(paks, false)?;
+    let mut cmd = generator_command(paks.clone(), false)?;
     cmd.arg("--out").arg(previews_dir()).arg(extra);
     let mut dirs: Vec<&String> = jobs.iter().map(|(d, _)| d).collect();
     dirs.sort();
@@ -257,6 +315,8 @@ fn run_kit(who: &'static str, extra: &str, jobs: &[(String, String)], set: Optio
         let _ = tauri::async_runtime::block_on(crate::vfx_updater::commands::vfx_check_usmap_update(false));
     }
     crate::xtra_previews::prepare_reader(&mut cmd).map_err(|e| e.to_string())?;
+    // answers a 3D view until it ends. The texture check asks for what only the kit's reader knows
+    let _reader = if who == "texcheck" { None } else { crate::xtra_preview_read::for_run(&mut cmd, paks) };
 
     let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("The preview reader did not start: {e}"))?;
     let logger = child.stderr.take().map(|err| std::thread::spawn(move || log_generator(err, None)));
@@ -352,6 +412,7 @@ pub async fn generate_mod_viewer(app: AppHandle, paths: Vec<String>, set: Option
     let paks = paks_of(&state);
     tauri::async_runtime::spawn_blocking(move || {
         let mut result = "failed";
+        let stamp = stamp_of(&paths).to_string(); // before the kit reads them: one replaced meanwhile makes the export stale
         let key = set.clone().or_else(|| jobs.first().map(|(_, k)| k.clone())).unwrap_or_default();
         run_kit("viewer", "--viewer", &jobs, set.as_deref(), &[], paks, &|| true, |l| {
             if let Some(step) = l.strip_prefix("PREVIEW_STAGE ") {
@@ -368,11 +429,11 @@ pub async fn generate_mod_viewer(app: AppHandle, paths: Vec<String>, set: Option
         })?;
         let none = previews_dir().join(format!("{key}.3d-none.json"));
         if result == "ready" {
-            let _ = std::fs::write(previews_dir().join(format!("{key}.3d")).join("stamp.json"), stamp_of(&paths).to_string());
+            let _ = std::fs::write(previews_dir().join(format!("{key}.3d")).join("stamp.json"), stamp);
             let _ = std::fs::remove_file(none);
             prune_exports(&key);
         } else if result == "none" {
-            let _ = std::fs::write(none, stamp_of(&paths).to_string());
+            let _ = std::fs::write(none, stamp);
             // a skin table swap draws no mesh of its own, but its preview found the game skin it puts on: that one
             let folders = if blender == Some(true) { ["blender", "", "three"] } else { ["three", "", "blender"] };
             for folder in folders {
@@ -416,7 +477,7 @@ pub async fn generate_default_viewer(app: AppHandle, target: String, state: Stat
     let model: serde_json::Value = std::fs::read(previews_dir().join(format!("{key}.3d")).join("model.json")).ok()
         .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let has_physics = model["lobby"] != true || physics_current(&previews_dir().join(format!("{key}.3d")));
-    if model["v"].as_u64().unwrap_or(0) >= 3 && has_physics && !hangs(&model) {
+    if model["v"].as_u64().unwrap_or(0) >= 3 && has_physics && lamps_current(&previews_dir().join(format!("{key}.3d"))) && !hangs(&model) {
         let _ = std::fs::write(previews_dir().join(format!("{key}.3d")).join("used"), b""); // opened now: prune keeps it
         return Ok(key);
     }
@@ -452,14 +513,18 @@ fn texture_answer(line: &str) -> Option<(&str, bool)> {
 }
 
 // A display name can repeat across folders and priorities, so give the kit a filename-safe key per index.
-fn texture_key(path: &Path) -> String {
+pub(crate) fn texture_key(path: &Path) -> String {
     use sha2::{Digest, Sha256};
     format!("tc-{:x}", Sha256::digest(utoc_of(path).to_string_lossy().as_bytes()))
 }
 
 fn texture_id(path: &Path, game: &str, reader: &str) -> Option<String> {
     let utoc = utoc_of(path);
-    Some(format!("{}|{}|{game}|{reader}", utoc.display(), crate::xtra_vfx::files_id(&utoc)?))
+    Some(id_of(&utoc, &crate::xtra_vfx::files_id(&utoc)?, game, reader))
+}
+
+fn id_of(utoc: &Path, files: &str, game: &str, reader: &str) -> String {
+    format!("{}|{files}|{game}|{reader}", utoc.display())
 }
 
 // Cue4Export checks only packages whose basename starts with T_. Demand both indexes and every name.
@@ -491,10 +556,59 @@ struct TextureCheck {
 }
 
 type TextureChecks = std::collections::HashMap<String, TextureCheck>;
+
+fn seen_store() -> PathBuf {
+    previews_dir().join("texcheck-seen.json")
+}
+
+/// The texture answers, held so that no other writer comes between reading and saving them. For the scan pass, which finds only fine ones.
+pub(crate) struct Fine {
+    _one: std::sync::MutexGuard<'static, ()>,
+    seen: TextureChecks,
+}
+
+impl Fine {
+    pub(crate) fn hold() -> Fine {
+        let _one = TEXTURE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+        Fine { _one, seen: texture_checks(&seen_store()) }
+    }
+    /// `files` (files_id) and `game` (build_key): the mod and the game as they were before it was read.
+    pub(crate) fn fine(&mut self, utoc: &Path, files: &str, game: &str) {
+        let (key, id) = (texture_key(utoc), id_of(utoc, files, game, crate::xtra_vfx::parser_id()));
+        // the kit may have found these very files bad since the mod was picked: its word stands
+        if !self.seen.get(&key).is_some_and(|s| s.bad && s.id == id) {
+            record_texture(&mut self.seen, key, id, false);
+        }
+    }
+    pub(crate) fn text(&self) -> Result<(PathBuf, String), String> {
+        Ok((seen_store(), serde_json::to_string(&self.seen).map_err(|e| e.to_string())?))
+    }
+}
+
+/// The mods (their .utoc) whose textures nobody has checked as they are now, in this game.
+pub(crate) fn textures_unchecked(game: &str) -> impl Fn(&Path) -> bool + Sync {
+    let seen = texture_checks(&seen_store());
+    let game = game.to_string();
+    move |utoc| texture_id(utoc, &game, crate::xtra_vfx::parser_id()).is_some_and(|id| seen.get(&texture_key(utoc)).map(|v| &v.id) != Some(&id))
+}
+
+/// Drops the texture answers of these mods (None: of all) from the app folder `app`.
+pub(crate) fn drop_textures(app: &Path, utocs: Option<&[PathBuf]>) -> std::io::Result<()> {
+    let file = app.join("previews").join("texcheck-seen.json");
+    let bytes = match crate::xtra_datadir::read_store(&file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        bytes => bytes?,
+    };
+    let (Some(utocs), Ok(mut seen)) = (utocs, serde_json::from_slice::<TextureChecks>(&bytes)) else { return crate::xtra_datadir::drop_from_store(&file, None) };
+    if utocs.iter().filter(|u| seen.remove(&texture_key(u)).is_some()).count() == 0 {
+        return Ok(());
+    }
+    crate::xtra_datadir::drop_from_store(&file, Some(&serde_json::to_string(&seen)?))
+}
 static TEXTURE_WRITES: Mutex<()> = Mutex::new(());
 
 fn texture_checks(path: &Path) -> TextureChecks {
-    std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    crate::xtra_datadir::read_store(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
 }
 
 fn record_texture(seen: &mut TextureChecks, key: String, id: String, bad: bool) -> bool {
@@ -518,7 +632,7 @@ pub async fn run_texcheck(app: AppHandle, paths: Vec<String>, state: State<'_, A
     let answer = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || {
         // mods the kit already answered for these files and this game build get no kit start
         let game = paks.as_deref().map(|p| crate::xtra_broken::build_key(&crate::xtra_broken::game_containers(p))).unwrap_or_default();
-        let seen_path = previews_dir().join("texcheck-seen.json");
+        let seen_path = seen_store();
         // a paused check's kit can still be ending beside a resumed one: each adds its own answers to what is there by then
         let seen = { let _one = TEXTURE_WRITES.lock().unwrap_or_else(|e| e.into_inner()); texture_checks(&seen_path) };
         let sig = |p: &Path| texture_id(p, &game, crate::xtra_vfx::parser_id());
@@ -626,7 +740,7 @@ fn kit_key(path: &Path) -> String {
 
 /// Return warnings only while both the kit entry and the scan's inputs still match.
 pub(crate) fn texcheck_reasons(mod_paths: &[String], game: &str) -> Vec<(String, String)> {
-    let seen = texture_checks(&previews_dir().join("texcheck-seen.json"));
+    let seen = texture_checks(&seen_store());
     if !seen.values().any(|v| v.bad) { return Vec::new(); }
     let store = texcheck_store();
     mod_paths.iter().filter_map(|p| {
@@ -648,6 +762,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_whole_loadout_is_asked_with_each_index_read_once() {
+        use crate::xtra_previews::READS;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for f in ["three", "blender"] { std::fs::create_dir(dir.join(f)).unwrap(); }
+        std::fs::write(dir.join("three/index.json"), r#"{"Glow":{"kind":"vfx"},"Skin":{"kind":"character"},"Own":{"kind":"overridden"}}"#).unwrap();
+        std::fs::write(dir.join("blender/index.json"), r#"{"Hud":{"kind":"ui"}}"#).unwrap();
+        std::fs::create_dir(dir.join("Made.3d")).unwrap();
+        std::fs::write(dir.join("Made.3d/model.json"), "{}").unwrap();
+        std::fs::write(dir.join("Gone.3d-none.json"), "[]").unwrap();
+        let ask = |key: &str, fits: bool| Asked { key: key.into(), paths: vec![], fits };
+        let glow = |n: usize| std::iter::repeat_with(|| ask("Glow", true)).take(n);
+        let indexes = |asked: Vec<Asked>| {
+            READS.with_borrow_mut(Vec::clear);
+            let found = any_in(dir, &asked);
+            (found, READS.with_borrow(|r| r.iter().filter(|p| p.ends_with("index.json")).count()))
+        };
+        assert_eq!(indexes(std::iter::once(ask("loadout-a", false)).chain(glow(400)).collect()), (false, 3));
+        assert_eq!(indexes(glow(1).chain([ask("Skin", false)]).chain(glow(50)).collect()), (true, 1), "it stops at the first model");
+        for (key, fits, found) in [("Made", false, true), ("Gone", true, false), ("Hud", true, false), ("New", true, true), ("New", false, false),
+            ("Own", true, true), ("Own", false, false), ("../bad", true, true), ("../bad", false, false)] {
+            assert_eq!(any_in(dir, &[ask(key, fits)]), found, "{key} {fits}");
+        }
+        assert!(!any_in(dir, &[]));
+    }
+
+    #[test]
+    fn a_model_is_made_again_when_any_file_of_its_mod_changed() {
+        let d = tempfile::tempdir().unwrap();
+        let file = |ext: &str| d.path().join("Skin_9999999_P").with_extension(ext);
+        for ext in ["pak", "utoc", "ucas"] { std::fs::write(file(ext), ext).unwrap(); }
+        let paths = [file("pak").to_string_lossy().into_owned()];
+        let stamp = d.path().join("stamp.json");
+        let touch = |ext: &str, secs: u64| std::fs::File::options().write(true).open(file(ext)).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+        assert!(!made_from(&stamp, &paths), "no stamp");
+        for ext in ["utoc", "ucas"] {
+            std::fs::write(&stamp, stamp_of(&paths).to_string()).unwrap();
+            assert!(made_from(&stamp, &paths));
+            touch(ext, 1_000);
+            assert!(!made_from(&stamp, &paths), "another .{ext} beside the same .pak");
+        }
+        // a stamp from before those two were in it: kept, and written again with them
+        let old = || { let r = stamp_of(&paths); serde_json::json!([[r[0][0], r[0][1], r[0][2]]]).to_string() };
+        std::fs::write(&stamp, old()).unwrap();
+        assert!(made_from(&stamp, &paths));
+        assert_eq!(std::fs::read_to_string(&stamp).unwrap(), stamp_of(&paths).to_string());
+        touch("ucas", 2_000);
+        assert!(!made_from(&stamp, &paths), "from now on an older date is seen too");
+        std::fs::write(&stamp, old()).unwrap();
+        touch("ucas", 4_000_000_000);
+        assert!(!made_from(&stamp, &paths), "newer than its old stamp");
+    }
+
+    #[test]
     fn a_texture_can_be_in_either_half_of_a_mod() {
         let mut names = vec!["Game/FX/A.uasset".to_string(), "chunknames.txt".to_string()];
         assert!(no_texture_names(&names, Some(1), false));
@@ -660,6 +828,18 @@ mod tests {
             assert!(!no_texture_names(&names, Some(1), false));
             names.swap(0, 1);
         }
+    }
+
+    #[test]
+    fn fine_is_never_said_over_the_kits_bad_of_the_same_files() {
+        let (utoc, parser) = (Path::new("C:/M/A_P.utoc"), crate::xtra_vfx::parser_id());
+        let told = |bad_of: &str| {
+            let seen = TextureChecks::from([(texture_key(utoc), TextureCheck { id: id_of(utoc, bad_of, "g", parser), bad: true })]);
+            let mut fine = Fine { _one: TEXTURE_WRITES.lock().unwrap_or_else(|e| e.into_inner()), seen };
+            fine.fine(utoc, "now", "g");
+            fine.seen[&texture_key(utoc)].bad
+        };
+        assert_eq!((told("now"), told("before")), (true, false));
     }
 
     #[test]
@@ -722,12 +902,13 @@ mod tests {
     fn a_click_starts_the_moment_the_warm_up_lets_go() {
         let _one = crate::xtra_previews::OWNER_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let warm = reserve_waiting("prepare").expect("free");
-        let freed = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(20)); drop(warm) });
-        let start = std::time::Instant::now();
+        let freed = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(20)); let at = std::time::Instant::now(); drop(warm); at });
         let click = reserve_waiting("previews").expect("the click gets the kit");
-        assert!(start.elapsed() < std::time::Duration::from_millis(150), "waited {:?}, a 200 ms poll", start.elapsed());
+        let got = std::time::Instant::now();
+        // from the release, not from the test's start: a busy PC starts the other thread late
+        let gap = got.saturating_duration_since(freed.join().unwrap());
+        assert!(gap < std::time::Duration::from_millis(150), "waited {gap:?} after the release, a 200 ms poll");
         drop(click);
-        freed.join().unwrap();
     }
 
     #[test]
@@ -794,6 +975,15 @@ mod tests {
         assert!(glb(r#"{"materials":[{"name":"MI_A"},{"name":"None"}]}"#));
         assert!(!glb(r#"{"materials":[{"name":"MI_A"},{"name":"Bangs301"}]}"#));
         assert!(!glb("not json") && !glb_has_unnamed_slot(Path::new("missing.glb")));
+    }
+
+    #[test]
+    fn an_export_with_lamps_in_no_unit_is_made_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = |json: &str| { std::fs::write(dir.path().join("rig.json"), json).unwrap(); lamps_current(dir.path()) };
+        assert!(lamps_current(dir.path()), "no lights of its own");
+        assert!(rig(r#"[{"kind":"directional"},{"kind":"spot","unit":"cd"}]"#) && rig(r#"[{"kind":"directional"}]"#));
+        assert!(!rig(r#"[{"kind":"directional"},{"kind":"spot","intensity":636.6}]"#));
     }
 
     #[test]

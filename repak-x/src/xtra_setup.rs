@@ -438,8 +438,8 @@ async fn latest_release(app: Option<&AppHandle>) -> Result<Release, String> {
     // Cached per tag: checking again or installing after a check downloads nothing new
     let cache = setup_dir().join(format!("galacta-{}.zip", tag.replace(|c: char| !c.is_ascii_alphanumeric() && c != '.', "_")));
     // a cached file that is not a whole zip (the app closed mid-write), or not the release's file, is downloaded again
-    let zip = match fs::read(&cache).ok().filter(|b| zip_files(b).is_ok() && digest_matches(digest, b)) {
-        Some(b) => b,
+    let files = match fs::read(&cache).ok().and_then(|b| cached_files(digest, &b)) {
+        Some(files) => files,
         None => {
             let mut resp = client.get(&url).header("User-Agent", "repakxtra").send().await
                 .and_then(|r| r.error_for_status()).map_err(|e| format!("Download failed: {e}"))?;
@@ -455,17 +455,22 @@ async fn latest_release(app: Option<&AppHandle>) -> Result<Release, String> {
                     tell(app, "download", done, total);
                 }
             }
-            zip_files(&b)?;
+            let files = zip_files(&b)?;
             if !digest_matches(digest, &b) {
                 return Err(format!("The Project Galacta {tag} download does not match the checksum GitHub lists for it, so nothing was installed. Try again."));
             }
             let _ = fs::create_dir_all(setup_dir());
             let _ = fs::write(&cache, &b);
-            b
+            files
         }
     };
     Ok((tag, json["published_at"].as_str().unwrap_or("").to_string(), json["body"].as_str().unwrap_or("").to_string(),
-        json["html_url"].as_str().unwrap_or("").to_string(), zip))
+        json["html_url"].as_str().unwrap_or("").to_string(), files))
+}
+
+/// A cached release zip's files, or None when it is not the release's file or not a whole zip. The digest goes first: it unpacks nothing.
+fn cached_files(digest: Option<&str>, zip: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
+    if digest_matches(digest, zip) { zip_files(zip).ok() } else { None }
 }
 
 /// Its folder and main file, on or under any off name. None when only the .utoc is left: the game mounts a mod by its main file.
@@ -475,10 +480,10 @@ fn galacta_local(mods: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((dir, main))
 }
 
-/// (tag, published, notes, page, zip)
-type Release = (String, String, String, String, Vec<u8>);
+/// (tag, published, notes, page, the files `zip_files` took from its zip)
+type Release = (String, String, String, String, Vec<(String, Vec<u8>)>);
 
-fn galacta_status(mods: &Path, release: Option<Release>) -> Result<GalactaStatus, String> {
+fn galacta_status(mods: &Path, release: Option<&Release>) -> Result<GalactaStatus, String> {
     let (dir, file) = galacta_local(mods).unzip();
     let mut s = GalactaStatus {
         installed: dir.as_ref().map(|d| d.display().to_string()),
@@ -487,10 +492,9 @@ fn galacta_status(mods: &Path, release: Option<Release>) -> Result<GalactaStatus
         latest: None, published: None, notes: None, url: None, up_to_date: None,
         other_loader: find_enabled_loader(mods, OTHER_LOADER).map(|_| "Another mod loader".to_string()),
     };
-    if let Some((tag, published, notes, url, zip)) = release {
-        let files = zip_files(&zip)?;
-        s.up_to_date = dir.as_ref().map(|d| matches(d, &files));
-        (s.latest, s.published, s.notes, s.url) = (Some(tag), Some(published), Some(notes), Some(url));
+    if let Some((tag, published, notes, url, files)) = release {
+        s.up_to_date = dir.as_ref().map(|d| matches(d, files));
+        (s.latest, s.published, s.notes, s.url) = (Some(tag.clone()), Some(published.clone()), Some(notes.clone()), Some(url.clone()));
     }
     Ok(s)
 }
@@ -500,7 +504,7 @@ fn galacta_status(mods: &Path, release: Option<Release>) -> Result<GalactaStatus
 pub async fn setup_galacta_status(online: bool, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<GalactaStatus, String> {
     let mods = state.lock().unwrap().game_path.clone();
     let release = if online { Some(latest_release(None).await?) } else { None };
-    galacta_status(&mods, release)
+    galacta_status(&mods, release.as_ref())
 }
 
 /// Installs the latest release into `folder` (a ~mods subfolder; empty = ~mods itself, or where it already is).
@@ -516,7 +520,6 @@ pub async fn setup_galacta_install(app: AppHandle, folder: Option<String>, state
         return Err("Set the game mods path in Settings first".into());
     }
     let release = latest_release(Some(&app)).await?;
-    let files = zip_files(&release.4)?;
     tell(Some(&app), "install", 0, 0);
     if crate::xtra_lock::game_open() { // the download took a while
         return Err("Marvel Rivals is running. Close it first.".into());
@@ -527,8 +530,8 @@ pub async fn setup_galacta_install(app: AppHandle, folder: Option<String>, state
         Some(f) => return Err(format!("\"{f}\" is not a folder inside the mods folder")),
         None => find_galacta(&mods).unwrap_or_else(|| mods.clone()),
     };
-    install_galacta(&mods, &target, &files, &setup_dir().join("backup"))?;
-    galacta_status(&mods, Some(release)) // not asked for again: a dropped connection would call a finished install failed
+    install_galacta(&mods, &target, &release.4, &setup_dir().join("backup"))?;
+    galacta_status(&mods, Some(&release)) // not asked for again: a dropped connection would call a finished install failed
 }
 
 #[cfg(test)]
@@ -679,6 +682,18 @@ mod tests {
     }
 
     #[test]
+    fn a_cached_release_is_used_only_when_whole_and_the_releases_own() {
+        let zip = release_zip(b"v2");
+        let sum = |b: &[u8]| format!("sha256:{}", sha256(b));
+        assert_eq!(cached_files(Some(&sum(&zip)), &zip), Some(zip_files(&zip).unwrap()));
+        assert_eq!(cached_files(None, &zip), Some(zip_files(&zip).unwrap()), "no digest listed");
+        assert_eq!(cached_files(Some(&sum(b"another")), &zip), None);
+        let cut = &zip[..zip.len() / 2];
+        assert_eq!(cached_files(Some(&sum(cut)), cut), None, "damaged, even with a digest that fits");
+        assert_eq!(cached_files(None, cut), None);
+    }
+
+    #[test]
     fn loaders_cannot_be_installed_together() {
         let root = tempfile::tempdir().unwrap();
         let other = "!ProjectSigeon_9999999_P";
@@ -793,7 +808,7 @@ mod tests {
         assert_eq!(find_galacta(&mods), Some(mods.clone()), "moved to the folder asked for");
         assert!(!sub.join(format!("{GALACTA_STEM}.bak_repak")).exists(), "the old copy left its folder");
         assert!(matches(&mods, &files));
-        let s = galacta_status(&mods, Some(("v2".into(), String::new(), String::new(), String::new(), release_zip(b"v2")))).unwrap();
+        let s = galacta_status(&mods, Some(&("v2".into(), String::new(), String::new(), String::new(), files.clone()))).unwrap();
         assert_eq!((s.disabled, s.up_to_date, s.latest.as_deref()), (false, Some(true), Some("v2")));
         assert!(install_galacta(&mods, &std::env::temp_dir(), &files, &mods.join("backups")).is_err(), "never outside the mods folder");
         assert!(zip_files(b"not a zip").is_err());

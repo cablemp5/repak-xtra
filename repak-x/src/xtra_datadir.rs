@@ -17,7 +17,7 @@ const NEEDED: [&str; 4] = ["repakxtra-state.json", "webview-storage.json", "inst
 const WHOLE: [&str; 1] = ["preview-kit"];
 /// The install history (xtra_dupes.rs), a map the two folders' lists merge into.
 const SOURCES: &str = "installed_sources.json";
-const ERROR_NOT_SAME_DEVICE: i32 = 17;
+pub(crate) const ERROR_NOT_SAME_DEVICE: i32 = 17;
 const FILE_CLOCK_MARGIN: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -243,6 +243,11 @@ fn next_tick(mut read: impl FnMut() -> io::Result<SystemTime>) -> io::Result<Sys
 }
 
 fn base() -> PathBuf {
+    // Windows known folders can ignore an APPDATA override in a windowless test.
+    #[cfg(test)]
+    if let Some(root) = std::env::var_os("REPAKXTRA_BOX").filter(|p| !p.is_empty()) {
+        return PathBuf::from(root).join("Roaming");
+    }
     dirs::config_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
@@ -669,7 +674,7 @@ fn move_seen(from: &Path, to: &Path, since: Option<&Marker>, top: bool, meta: fs
 }
 
 #[cfg(windows)]
-fn remove_source(file: &fs::File) -> io::Result<()> {
+pub(crate) fn remove_held(file: &fs::File) -> io::Result<()> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle};
     let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
@@ -682,22 +687,35 @@ fn remove_source(file: &fs::File) -> io::Result<()> {
 /// Keep the file we checked until its name changes. An older app may replace the path at any time.
 #[cfg(windows)]
 fn move_checked(from: &Path, to: &Path, since: Option<&Marker>, top: bool) -> io::Result<()> {
-    use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle};
-    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
-        FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle};
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ};
     let file = fs::File::options().access_mode(DELETE | FILE_READ_ATTRIBUTES).share_mode(FILE_SHARE_READ)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(from)?;
     let meta = file.metadata()?;
     if !meta.is_file() || late(from, &meta, since) { return Ok(()); }
-    let remove = || remove_source(&file);
+    let remove = || remove_held(&file);
     let mut dest = to.to_owned();
     if fs::symlink_metadata(to).is_ok() {
         if same_content(from, to) { return remove(); }
         dest = beside(to);
         if !top || fs::symlink_metadata(&dest).is_ok() { return Ok(()); }
     }
-    let target = dest.parent().ok_or_else(|| io::Error::other("Missing destination folder"))?.canonicalize()?
-        .join(dest.file_name().ok_or_else(|| io::Error::other("Missing destination name"))?);
+    let Err(error) = rename_held(&file, &dest) else { return Ok(()) };
+    if error.raw_os_error() != Some(ERROR_NOT_SAME_DEVICE) { return Err(error); }
+    copy_over(from, &dest, since)?;
+    if same_content(from, &dest) { remove() } else { Err(error) }
+}
+
+/// Rename the exact open file without replacing anything that claimed the destination.
+#[cfg(windows)]
+pub(crate) fn rename_held(file: &fs::File, dest: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    crate::xtra_bundle::RACE.with(|r| if let Some(f) = &*r.borrow() { f(dest) });
+    use std::os::windows::{ffi::OsStrExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle};
+    let parent = dest.parent().ok_or_else(|| io::Error::other("Missing destination folder"))?;
+    let folder = parent.canonicalize().or_else(|e| if parent.is_absolute() { Ok(parent.to_owned()) } else { Err(e) })?;
+    let target = folder.join(dest.file_name().ok_or_else(|| io::Error::other("Missing destination name"))?);
     let name: Vec<u16> = target.as_os_str().encode_wide().collect();
     let bytes = size_of_val(name.as_slice());
     let total = u32::try_from(size_of::<FILE_RENAME_INFO>() + bytes).map_err(io::Error::other)?;
@@ -709,11 +727,7 @@ fn move_checked(from: &Path, to: &Path, since: Option<&Marker>, top: bool) -> io
         std::ptr::copy_nonoverlapping(name.as_ptr(), std::ptr::addr_of_mut!((*info).FileName).cast::<u16>(), name.len());
         SetFileInformationByHandle(file.as_raw_handle(), FileRenameInfo, info.cast(), total)
     };
-    if ok != 0 { return Ok(()); }
-    let error = io::Error::last_os_error();
-    if error.raw_os_error() != Some(ERROR_NOT_SAME_DEVICE) { return Err(error); }
-    copy_over(from, &dest, since)?;
-    if same_content(from, &dest) { remove() } else { Err(error) }
+    if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
 /// copies under a temporary name and checks the size, so a cut-off copy never leaves a short file that a retry would skip; files the target already has are skipped
@@ -855,8 +869,22 @@ fn replace_ci(text: &str, pat: &str, rep: &str) -> String {
     out
 }
 
+/// A file of the app's own folder that keeps answers between starts. None in a test, which never writes there, but for a timed run that has a folder of its own.
+pub(crate) fn saved(name: &str) -> Option<std::path::PathBuf> {
+    (!cfg!(test) || std::env::var_os("RX_OWN_FOLDER").is_some()).then(|| crate::app_dir().join(name))
+}
+
 /// Written to a temporary file beside `path`, then renamed over it: a reader sees the old text or the new, never half.
 pub(crate) fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
+    write_atomic_bytes(path, text.as_bytes())
+}
+
+pub(crate) fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace_with(path, |f| io::Write::write_all(f, bytes).and_then(|()| f.sync_all()))
+}
+
+/// Without the wait for the disk: for what is read again when a power cut leaves it damaged.
+pub(crate) fn write_unsynced(path: &Path, text: &str) -> io::Result<()> {
     replace_with(path, |f| io::Write::write_all(f, text.as_bytes()))
 }
 
@@ -866,15 +894,74 @@ pub(crate) fn replace_with(path: &Path, fill: impl FnOnce(&mut fs::File) -> io::
     // a unique name per call: two writers at the same moment never share one temporary file, and a drop removes it
     let mut tmp = tempfile::Builder::new().prefix(&format!("{name}.")).suffix(".tmp").tempfile_in(dir)?;
     fill(tmp.as_file_mut())?;
-    tmp.as_file().sync_all()?;
     // std's rename replaces a file a reader holds with delete sharing, tempfile's persist does not
     fs::rename(tmp.into_temp_path(), path)
+}
+
+/// What another program kept a file from becoming: the bytes it still holds, and what it was to hold (None: it was to go).
+type Meant = (Vec<u8>, Option<Vec<u8>>);
+static MEANT: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Meant>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn meant() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<PathBuf, Meant>> {
+    MEANT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Takes records out of a store: it is to hold `text`, None removes it. While another program keeps it as it is, `read_store` answers as if it had changed.
+pub(crate) fn drop_from_store(path: &Path, text: Option<&str>) -> io::Result<()> {
+    let done = match text {
+        Some(text) => write_atomic(path, text),
+        None => fs::remove_file(path),
+    };
+    match (&done, fs::read(path)) {
+        (Err(e), Ok(holds)) if e.kind() != io::ErrorKind::NotFound => meant().insert(path.into(), (holds, text.map(|t| t.as_bytes().to_vec()))),
+        _ => meant().remove(path),
+    };
+    done
+}
+
+/// What a store holds, without the records `drop_from_store` could not take out of it.
+pub(crate) fn read_store(path: &Path) -> io::Result<Vec<u8>> {
+    let bytes = fs::read(path)?;
+    match meant().get(path) {
+        Some((held, to)) if *held == bytes => to.clone().ok_or_else(|| io::ErrorKind::NotFound.into()),
+        _ => Ok(bytes),
+    }
+}
+
+/// What the file holds counts again: just saved, or found to say what was to be saved.
+pub(crate) fn store_stands(path: &Path) {
+    meant().remove(path);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_store_another_program_holds_is_read_without_what_was_dropped_from_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("store.json");
+        let says = || read_store(&store).ok().map(|b| String::from_utf8(b).unwrap());
+        put(&store, "all");
+        // it can be read, and neither replaced nor removed
+        let held = fs::File::options().read(true).share_mode(1).open(&store).unwrap();
+        assert!(drop_from_store(&store, Some("some")).is_err());
+        assert_eq!((says().as_deref(), read(&store).as_str()), (Some("some"), "all"));
+        assert!(drop_from_store(&store, None).is_err());
+        assert_eq!(says(), None);
+        drop(held);
+        assert_eq!(says(), None, "let go of, it still says what was dropped");
+        put(&store, "new");
+        assert_eq!(says().as_deref(), Some("new"), "written since");
+        put(&store, "all");
+        store_stands(&store);
+        assert_eq!(says().as_deref(), Some("all"));
+        drop_from_store(&store, None).unwrap();
+        assert!(!store.exists());
+    }
 
     fn put(p: &Path, text: &str) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();

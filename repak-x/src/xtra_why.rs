@@ -33,7 +33,7 @@ impl Finding {
     }
 }
 
-/// load order rank: a leading ! marks Special, then the run of nines, since more nines load later and win
+/// load order rank: a leading ! marks Special, then the priority, since a higher one loads later and wins
 /// Only two mods with the same ! state, both numbered, have an order the app sets (xtra_conflicts::ordered)
 fn rank(path: &Path) -> crate::xtra_conflicts::Rank {
     crate::xtra_conflicts::rank_of(path)
@@ -67,7 +67,8 @@ fn own_checks(path: &Path, mods_dir: &Path) -> Vec<Finding> {
 }
 
 /// enabled mods that win, tie, or sit in an order the app does not set on a shared file, each with a Load on top fix
-/// Load on top is one priority above the highest mod that wins or ties, and it never adds or removes a ! (Special)
+/// Load on top goes above the highest mod that wins or ties, and it never adds or removes a ! (Special)
+/// Only a number that beats every winner is offered, older mods whose numbers wrap included. With none left, the other mod has to come down
 fn overrides(path: &Path, mine: &HashSet<String>, others: &[(PathBuf, HashSet<String>)]) -> Vec<Finding> {
     use std::cmp::Ordering::*;
     let a = rank(path);
@@ -80,24 +81,27 @@ fn overrides(path: &Path, mine: &HashSet<String>, others: &[(PathBuf, HashSet<St
         }
         let what = format!("{shared} of its {} files", mine.len());
         let b = rank(other);
+        let highest = above(crate::xtra_conflicts::mount(b.1)).is_none();
         let (la, lb) = (crate::xtra_conflicts::rank_label(a), crate::xtra_conflicts::rank_label(b));
         match crate::xtra_conflicts::ordered(b, a) {
             Some(Greater) => out.push(f("problem", format!("{} wins over it", name(other)),
-                format!("{} replaces {what} at a higher priority ({lb} against {la}), so the game shows that mod's versions. Turn one off or give this one a higher priority.", name(other)))),
+                format!("{} replaces {what} at a higher priority ({lb} against {la}), so the game shows that mod's versions. Turn one off or {}.", name(other),
+                    if highest { "give that one a lower priority" } else { "give this one a higher priority" }))),
             Some(Equal) => out.push(f("problem", format!("It clashes with {}", name(other)),
-                format!("Both replace {what} at the same priority, so only one of them shows. Turn one off or give the one you want a higher priority."))),
+                format!("Both replace {what} at the same priority, so only one of them shows. Turn one off or give {}.",
+                    if highest { "the other one a lower priority" } else { "the one you want a higher priority" }))),
             Some(Less) => {} // this one wins
             None => out.push(f("info", format!("It shares files with {}", name(other)),
                 format!("Both replace {what}. A Special (!) or unranked mod loads in an order the app does not set, so the one you want may lose. Turn one off to be sure."))),
         }
         if matches!(crate::xtra_conflicts::ordered(b, a), Some(Greater | Equal)) {
-            top = top.max(Some(b.1));
+            top = top.max(Some(crate::xtra_conflicts::mount(b.1)));
         }
     }
-    if let Some(top) = top {
+    if let Some(priority) = top.and_then(above) {
         for x in out.iter_mut().filter(|x| x.level == "problem") {
             x.action = Some("load_on_top");
-            x.priority = Some(top + 1);
+            x.priority = Some(priority);
         }
     }
     out
@@ -151,7 +155,14 @@ fn enabled(mods_dir: &Path) -> Vec<(PathBuf, Arc<Vec<String>>)> {
 
 fn files_of(pak: &Path) -> Option<Arc<Vec<String>>> {
     let utoc = pak.with_extension("utoc");
-    crate::xtra_conflicts::files_cached(pak, utoc.exists().then_some(utoc.as_path()), || Ok(crate::xtra_crash::mod_files(pak))).ok()
+    let iostore = utoc.exists();
+    let files = crate::xtra_conflicts::files_cached(pak, iostore.then_some(utoc.as_path()), || Ok(crate::xtra_crash::mod_files(pak))).ok()?;
+    Some(if iostore { Arc::new(crate::xtra_conflicts::with_loose(files.to_vec(), &pak_list(pak)?)) } else { files })
+}
+
+/// The .pak's own list, a container beside it or not.
+fn pak_list(pak: &Path) -> Option<Arc<Vec<String>>> {
+    crate::xtra_conflicts::files_cached(pak, None, || crate::xtra_details_direct::pak_names(pak)).ok()
 }
 
 fn keys(files: &[String]) -> HashSet<String> {
@@ -227,16 +238,34 @@ pub async fn xtra_why_overrides(mod_path: String, state: State<'_, Arc<Mutex<cra
 #[derive(Serialize)]
 pub struct LoadOrder {
     hidden: Vec<Hidden>,
+    #[serde(rename = "winAt")]
+    win_at: HashMap<String, usize>,
     /// two enabled mods that share files at the same priority: a higher number orders them
     tied: Vec<(String, String)>,
     /// two enabled mods sharing a file in an order the app cannot know: a ! mod against a plain one, an unranked one, or one of the app's own files
-    /// Also a file only a hybrid mod's .pak holds
+    /// Also a cooked asset only a hybrid mod's .pak holds
     unsure: Vec<(String, String)>,
     /// what could not be read whole (a mod, or a folder): it may share anything
     unread: Vec<String>,
 }
 
-/// A mod's files: its container's, and the ones only its .pak holds beside the container (a hybrid).
+fn above(limit: u32) -> Option<usize> {
+    (1..=7).find(|&n| crate::xtra_conflicts::mount(n) > limit)
+}
+
+fn winning_priorities(hidden: &[Hidden], tied: &[(String, String)]) -> HashMap<String, usize> {
+    let mut limits = HashMap::new();
+    let mut check = |path: &String, other: &String| {
+        let limit = crate::xtra_conflicts::mount(rank(Path::new(other)).1);
+        let top = limits.entry(path.clone()).or_insert(0);
+        *top = limit.max(*top);
+    };
+    for h in hidden { check(&h.hidden, &h.winner); }
+    for (a, b) in tied { check(a, b); check(b, a); }
+    limits.into_iter().filter_map(|(p, limit)| Some((p, above(limit)?))).collect()
+}
+
+/// A mod's files, and apart from them the cooked assets only its .pak holds beside the container (a hybrid): loose files are in `files`.
 struct Held {
     path: PathBuf,
     files: HashSet<String>,
@@ -291,9 +320,6 @@ pub async fn xtra_load_order(state: State<'_, Arc<Mutex<crate::AppState>>>) -> R
     let mods_dir = state.lock().unwrap().game_path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let hidden = hidden_pairs(&enabled(&mods_dir));
-        let pak_list = |p: &Path| crate::xtra_conflicts::files_cached(p, None, || {
-            uasset_toolkit::list_pak_files(p.to_str().unwrap_or_default(), Some(crate::install_mod::AES_KEY_HEX)).map_err(|e| e.to_string())
-        }).ok();
         let (mut mods, mut unread) = (Vec::new(), Vec::new());
         // the app's own files and the loader too, which `enabled` leaves out: they can share a file as any mod can
         for e in WalkDir::new(&mods_dir).into_iter().filter_entry(crate::xtra_bundle::library_walk) {
@@ -310,7 +336,8 @@ pub async fn xtra_load_order(state: State<'_, Arc<Mutex<crate::AppState>>>) -> R
             }
         }
         let (tied, unsure) = overlaps(&mods, |p| crate::xtra_builtins::is_own(p) || crate::xtra_setup::is_managed_loader(p));
-        LoadOrder { hidden, tied, unsure, unread }
+        let win_at = winning_priorities(&hidden, &tied);
+        LoadOrder { hidden, win_at, tied, unsure, unread }
     }).await.map_err(|e| e.to_string())
 }
 
@@ -342,25 +369,43 @@ mod tests {
     }
 
     #[test]
+    fn conflict_actions_beat_all_winners_or_offer_no_number() {
+        let a = "A_9999999_P.pak".to_string();
+        let tied = [(a.clone(), "B_9999999_P.pak".to_string())];
+        let higher = |winner: &str| Hidden { hidden: a.clone(), winner: winner.into(), files: vec![] };
+        assert_eq!(winning_priorities(&[], &tied)[&a], 2);
+        assert_eq!(winning_priorities(&[higher("Old_99999999_P.pak")], &tied)[&a], 3);
+        assert!(!winning_priorities(&[higher("Top_18999999_P.pak")], &tied).contains_key(&a));
+    }
+
+    #[test]
     fn higher_priority_wins() {
+        let clash = |other: &str| overrides(Path::new("Me_9999999_P.pak"), &set(&["a"]), &[(PathBuf::from(other), set(&["a"]))])[0].priority;
+        assert_eq!(clash("Old_99999999_P.pak"), Some(3));
+        assert_eq!(clash("Max_18999999_P.pak"), None);
         let mine = set(&["a", "b"]);
         let others = vec![
-            (PathBuf::from("High_99999999_P.pak"), set(&["a"])),
+            (PathBuf::from("High_10299999_P.pak"), set(&["a"])),
             (PathBuf::from("Low_P.pak"), set(&["b"])),
             (PathBuf::from("Same_9999999_P.pak"), set(&["b"])),
-            (PathBuf::from("Apart_99999999_P.pak"), set(&["z"])),
+            (PathBuf::from("Apart_10299999_P.pak"), set(&["z"])),
             (PathBuf::from("!Bang_999999999_P.pak"), set(&["a"])),
         ];
         let got: Vec<_> = overrides(Path::new("Me_9999999_P.pak"), &mine, &others).into_iter().map(|x| (x.level, x.title, x.priority)).collect();
         assert_eq!(got, [
-            ("problem", "High_99999999_P wins over it".to_string(), Some(3)),
+            ("problem", "High_10299999_P wins over it".to_string(), Some(3)),
             ("info", "It shares files with Low_P".to_string(), None),
             ("problem", "It clashes with Same_9999999_P".to_string(), Some(3)),
             ("info", "It shares files with !Bang_999999999_P".to_string(), None),
         ], "Load on top goes one above the highest mod that wins, a ! or unranked one has no set order");
-        let bangs = [(PathBuf::from("!Top_99999999_P.pak"), set(&["a"]))];
+        let bangs = [(PathBuf::from("!Top_10299999_P.pak"), set(&["a"]))];
         let got: Vec<_> = overrides(Path::new("!Me_9999999_P.pak"), &mine, &bangs).into_iter().map(|x| (x.title, x.priority)).collect();
-        assert_eq!(got, [("!Top_99999999_P wins over it".to_string(), Some(3))], "two ! mods order by number");
+        assert_eq!(got, [("!Top_10299999_P wins over it".to_string(), Some(3))], "two ! mods order by number");
+        let highest = [(PathBuf::from("Last_18999999_P.pak"), set(&["a"]))];
+        for me in ["Me_9999999_P.pak", "Me_18999999_P.pak"] {
+            let got = overrides(Path::new(me), &mine, &highest);
+            assert!(got.len() == 1 && got[0].action.is_none() && got[0].priority.is_none() && got[0].detail.contains("a lower priority"), "{me}: nothing loads above 7 ({got:?})");
+        }
     }
 
     #[test]

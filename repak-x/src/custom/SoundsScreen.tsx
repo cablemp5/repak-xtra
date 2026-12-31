@@ -72,6 +72,19 @@ export async function revertSounds(slots: Slot[], newest: Record<string, number>
   return { removed, failed }
 }
 
+/** Saves a sound into its slot. An upload it takes the place of is read first, for Undo. */
+export async function storeSound(slot: Slot, name: string, wav: Uint8Array, edit: Edit | undefined, keepOld: boolean) {
+  const saved = keepOld ? await invoke<[string, Edit | null] | null>('sounds_saved', { slot: slot.id }) : null
+  const old: Reverted | null = saved && !isBuiltIn(saved[0]) ? { slot, name: saved[0], edit: saved[1] ?? undefined, now: name, wav: new Blob([await invoke<ArrayBuffer>('sounds_source', { slot: slot.id })]) } : null
+  const seconds = await invoke<number | null>('sounds_set', wav, { headers: { slot: slot.id, name: encodeURIComponent(name), edit: edit ? encodeURIComponent(JSON.stringify(edit)) : '' } })
+  return { old, seconds }
+}
+/** The state with one slot's sound just saved: the same as reading it again. */
+export function withSound(st: State, slot: string, name: string, edit: Edit | undefined, seconds: number | null): State {
+  const set = <T,>(all: Record<string, T>, v: T | null | undefined) => { const { [slot]: _, ...rest } = all; return v == null ? rest : { ...rest, [slot]: v } }
+  return { ...st, names: set(st.names, name), edits: set(st.edits, edit), seconds: set(st.seconds, seconds) }
+}
+
 /** A newer choice can arrive before a restore starts or while the save is queued. */
 export async function restoreSounds(removed: Reverted[], eligible: (slot: Slot) => boolean, save: (item: Reverted) => Promise<boolean>) {
   const retry: Reverted[] = []
@@ -119,9 +132,9 @@ if (import.meta.env?.DEV) {
   console.assert(Boolean(id('Jeff the Landshark')) && id('Jeff the Landshark') === id('Jeff The Land Shark') && id('Punisher') === id('The Punisher'), 'and an old name finds its hero')
 }
 
-/** Audio as a 16-bit WAV at its own rate (48 kHz here), at most two channels. */
-function encodeWav(out: AudioBuffer): Uint8Array {
-  const ch = Math.min(2, out.numberOfChannels), frames = out.length, rate = out.sampleRate
+/** Audio as a 16-bit WAV at its own rate (48 kHz here), at most two channels. `frames` past its end are silent. */
+export function encodeWav(out: Pick<AudioBuffer, 'numberOfChannels' | 'length' | 'sampleRate' | 'getChannelData'>, frames = out.length): Uint8Array {
+  const ch = Math.min(2, out.numberOfChannels), rate = out.sampleRate
   const planes = Array.from({ length: ch }, (_, c) => out.getChannelData(c))
   const wav = new DataView(new ArrayBuffer(44 + frames * ch * 2))
   const text = (o: number, s: string) => [...s].forEach((c, i) => wav.setUint8(o + i, c.charCodeAt(0)))
@@ -129,7 +142,7 @@ function encodeWav(out: AudioBuffer): Uint8Array {
   wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, ch, true); wav.setUint32(24, rate, true)
   wav.setUint32(28, rate * ch * 2, true); wav.setUint16(32, ch * 2, true); wav.setUint16(34, 16, true)
   text(36, 'data'); wav.setUint32(40, frames * ch * 2, true)
-  for (let i = 0, o = 44; i < frames; i++) for (let c = 0; c < ch; c++, o += 2) wav.setInt16(o, Math.max(-1, Math.min(1, planes[c][i])) * 32767, true)
+  for (let i = 0, o = 44, end = Math.min(frames, out.length); i < end; i++) for (let c = 0; c < ch; c++, o += 2) wav.setInt16(o, Math.max(-1, Math.min(1, planes[c][i])) * 32767, true)
   return new Uint8Array(wav.buffer)
 }
 
@@ -140,6 +153,7 @@ async function toWav(bytes: ArrayBuffer): Promise<{ wav: Uint8Array; cut: boolea
   const ch = Math.min(2, buf.numberOfChannels)
   const cut = buf.duration > MAX_SECONDS
   const frames = Math.max(1, Math.ceil(Math.min(buf.duration, MAX_SECONDS) * 48000))
+  if (buf.numberOfChannels <= 2 && buf.sampleRate === 48000) return { wav: encodeWav(buf, frames), cut } // a render would give these same samples back
   const off = new OfflineAudioContext(ch, frames, 48000)
   const src = off.createBufferSource()
   src.buffer = buf
@@ -324,8 +338,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
   playingNow.current = playing
   const [making, setMaking] = useState<string | null>(null)
   const audio = useRef<{ el: HTMLAudioElement; url: string } | null>(null)
-  const progress = useRef<HTMLSpanElement>(null)
-  const playhead = useRef<HTMLSpanElement>(null) // the same in the open waveform
+  const playhead = useRef<HTMLSpanElement>(null) // how far the sound is, in the open waveform
   const [trim, setTrim] = useState<{ open?: string; closing?: string }>({}) // the slot whose trim and volume are open, and the one folding shut
   const [saves, setSaves] = useState<Record<string, number>>({}) // slot -> how often its sound was replaced, so an open waveform is read again
   const newest = useRef<Record<string, number>>({}) // per slot, the latest drop or pick that reached it: an earlier one never lands over it
@@ -341,10 +354,12 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
 
   const asked = useRef(0) // only the newest state read lands: a slower, older one never overwrites it
   const lastRead = useRef<Promise<void>>(Promise.resolve())
+  const settled = useRef(false) // the newest read landed: a save adds its slot to it, while one under way could miss that save
   // repakxtra: a failed read says so once (slots would look empty, as if nothing was saved)
   const readSounds = (recover: boolean) => {
     const n = ++asked.current
-    return lastRead.current = invoke<State>('sounds_state', { recover }).then(v => { if (n === asked.current) setSt(v) }).catch(e => {
+    settled.current = false
+    return lastRead.current = invoke<State>('sounds_state', { recover }).then(v => { if (n === asked.current) { settled.current = true; setSt(v) } }).catch(e => {
       if (n !== asked.current) return
       const damaged = String(e) === 'The saved trims and volumes in edits.json are damaged.'
       if (damaged) {
@@ -430,6 +445,8 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
     if (document.activeElement === document.body) b.focus({ preventScroll: true })
   }, [reading])
   const put = async (slot: Slot, name: string, load: () => Promise<{ wav: Uint8Array; cut: boolean }>, seq: number, { restoring = false, edit, replaced }: { restoring?: boolean; edit?: Edit; replaced?: Reverted[] } = {}): Promise<boolean> => {
+    const several = restoring || !!replaced // one of many: whoever saves them reads the state again once, after the last
+    let onScreen = false
     name = [...name].slice(0, 200).join('') // all sounds_set keeps, Undo compares the two
     const lost: Reverted[] = replaced ?? [] // an upload this one takes the place of, for Undo
     const cancelled = () => restoring ? committed.current[slot.id] !== seq : seq < lastClearAll.current || seq < (newest.current[slot.id] ?? 0)
@@ -443,12 +460,10 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
       // a newer file was put on this slot while this one was read, or waited for another's save
       const saved = await inOrder(async () => {
         if (cancelled()) return false
-        const { names, edits } = await invoke<State>('sounds_state')
-        const was = names[slot.id]
-        const old = !restoring && was && !isBuiltIn(was) ? { slot, name: was, edit: edits[slot.id], now: name, wav: new Blob([await invoke<ArrayBuffer>('sounds_source', { slot: slot.id })]) } : null
-        await invoke('sounds_set', wav, { headers: { slot: slot.id, name: encodeURIComponent(name), edit: edit ? encodeURIComponent(JSON.stringify(edit)) : '' } })
+        const { old, seconds } = await storeSound(slot, name, wav, edit, !restoring)
         committed.current[slot.id] = seq
         if (old) lost.push(old)
+        if (several && settled.current) { onScreen = true; setSt(v => v && withSound(v, slot.id, name, edit, seconds)) }
         return true
       })
       if (!saved) return false
@@ -459,7 +474,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
       cue('warning'); alert.warning(slot.name, e instanceof Error ? e.message : String(e))
       return false
     } finally {
-      try { await refresh() } finally {
+      try { if (!onScreen) await refresh() } finally {
         setSaves(v => ({ ...v, [slot.id]: (v[slot.id] ?? 0) + 1 }))
         setReading(r => { const { [slot.id]: was, ...rest } = r; return was && was.n > 1 ? { ...r, [slot.id]: { ...was, n: was.n - 1 } } : rest })
       }
@@ -493,6 +508,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
     let added = 0
     const replaced: Reverted[] = []
     for (const [s, f] of pairs) if (await assign(s, f, seq, replaced)) added++
+    await refresh()
     const left = files.length - pairs.length
     if (added) { cue('success'); alert.success(`${added} ${added === 1 ? 'sound' : 'sounds'} added`, left ? `${left} ${left === 1 ? 'file was' : 'files were'} not used: no slot matched, or another file filled it.` : undefined) }
     offerUndo(replaced, seq)
@@ -545,6 +561,7 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
       const { retry, kept } = await restoreSounds(removed,
         slot => names[slot.id] === removed.find(r => r.slot.id === slot.id)?.now && committed.current[slot.id] === cut,
         ({ slot, name, wav, edit }) => put(slot, name, async () => ({ wav: new Uint8Array(await wav.arrayBuffer()), cut: false }), cut, { restoring: true, edit }))
+      await refresh()
       if (kept) alert.info(kept === 1 ? 'Kept a newer sound choice' : `Kept ${kept} newer sound choices`)
       if (retry.length) offerUndo(retry, cut, true)
     } catch (e) { offerUndo(removed, cut, true, String(e)) }
@@ -683,7 +700,6 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
       setPlaying(p => (playingNow.current = nextPlay(p, { t: 'started', key })))
       const tick = () => {
         if (audio.current?.el !== el || el.ended) return
-        if (progress.current && el.duration) progress.current.style.transform = `scaleX(${el.currentTime / el.duration})`
         if (playhead.current && el.duration) playhead.current.style.left = `${el.currentTime / el.duration * 100}%`
         if (document.documentElement.dataset.motion === 'off') el.ontimeupdate = tick
         else {
@@ -850,7 +866,6 @@ export default function SoundsScreen({ alert, blocked, mods, folder, onInstall, 
                       head={phase === 'stop' ? playhead : undefined} held={held || clearing} onSave={edit => void saveEdit(s, edit)} onPlay={() => void play(s, 'yours')} />}
                   </div>
                 </div>}
-                {(phase === 'stop' || gamePhase === 'stop') && <span ref={progress} className="snd-progress" aria-hidden />}
               </li>
             )
           })}

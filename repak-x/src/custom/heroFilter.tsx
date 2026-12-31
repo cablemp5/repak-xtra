@@ -1,13 +1,12 @@
 // repakxtra: the hero filter with portraits, found by name in the live character data, so new heroes get theirs too
 import { useEffect, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
 import { Users } from 'lucide-react'
 import CustomDropdown from '../components/CustomDropdown'
+import { type CharacterRow as Row, characterRows } from './characterRows'
 import bundled from '../data/character_data.json'
 import { heroName, oldNames } from './heroAliases'
 import { FALLBACK_HERO_ID, getHeroImageById, initHeroImages, useHeroImages } from '../utils/heroImages'
 
-type Row = { id: string; name: string }
 // spaces and punctuation left out too, so Nexus's "Jeff the Land Shark" finds "Jeff the Landshark"
 const norm = (name: string) => heroName(name).replace(/\s*\(.*\)\s*$/, '').toLowerCase().replace(/[^a-z0-9]/g, '')
 const idsOf = (rows: Row[]) => new Map(rows.filter(r => /^10\d\d$/.test(r.id)).map(r => [norm(r.name), r.id]))
@@ -43,7 +42,7 @@ export function useHeroPortrait() {
     void initHeroImages() // once per window: the VFX Updater's own window has no portraits loaded otherwise
     if (live) return
     let on = true
-    pending ??= invoke<Row[]>('get_character_data')
+    pending ??= characterRows()
       .then(rows => (live = new Map([...idsOf(bundled as Row[]), ...idsOf(rows ?? [])])))
       .catch(() => { pending = null; return idsOf(bundled as Row[]) }) // tried again by the next one to ask
     void pending.then(m => { if (on) setIds(m) })
@@ -55,7 +54,7 @@ export function useHeroPortrait() {
 /** Every playable hero's name, A to Z (the bundled list, plus heroes the live character data adds). */
 export function useHeroNames() {
   const [rows, setRows] = useState(bundled as Row[])
-  useEffect(() => { invoke<Row[]>('get_character_data').then(r => { if (r?.length) setRows([...(bundled as Row[]), ...r]) }, () => undefined) }, [])
+  useEffect(() => { characterRows().then(r => { if (r?.length) setRows([...(bundled as Row[]), ...r]) }, () => undefined) }, [])
   return [...new Set(rows.filter(r => /^10\d\d$/.test(r.id) && !r.name.includes('*')).map(r => heroOfName(r.name)))].sort()
 }
 

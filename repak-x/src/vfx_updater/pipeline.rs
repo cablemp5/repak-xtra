@@ -51,10 +51,11 @@ pub async fn step_extract_mod_assets(
     game_paks: &str,
     mod_path: &str,
     output_dir: &str,
+    only: Option<Vec<String>>,
     progress: &dyn VfxProgressSink,
 ) -> Result<Vec<String>, String> {
     vfx_info("=== Step 1: Extract Mod Assets ===");
-    extract_mod_assets(tool_path, game_paks, mod_path, output_dir, progress).await
+    extract_mod_assets(tool_path, game_paks, mod_path, output_dir, only, progress).await
 }
 
 /// Step 2: Convert mod UAssets to JSON

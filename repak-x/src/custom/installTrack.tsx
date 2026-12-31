@@ -14,7 +14,6 @@ const amountOf = (done: number, total: number) => (total ? `${MB(done).replace('
 export function InstallTrack({ steps = [], at = 0, text, amount, share, done }: {
   steps?: string[]; at?: number; text: string; amount?: string; share: number | null; done?: string
 }) {
-  // one bar for the whole install: each step is an equal part, and a step with no size to count glides to the end of its part
   const parts = Math.max(steps.length, 1), part = Math.min(at, parts - 1)
   const pct = ((part + (share === null ? 0 : Math.min(1, Math.max(0, share)))) / parts) * 100
   return (
@@ -25,7 +24,7 @@ export function InstallTrack({ steps = [], at = 0, text, amount, share, done }: 
         <span className="su-track-text">{done ? <SwapText text={done} /> : <span className="t-shimmer"><SwapText text={text} /></span>}</span>
         {!done && amount && <span className="su-track-amount">{amount}</span>}
       </div>
-      {!done && <div className="su-bar" aria-hidden="true"><GlideFill pct={pct} next={share === null ? ((part + 1) / parts) * 100 : undefined} /></div>}
+      {!done && <div className="su-bar" aria-hidden="true"><GlideFill pct={pct} /></div>}
     </div>
   )
 }

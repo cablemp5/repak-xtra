@@ -33,24 +33,6 @@
     min-height: 0;
 }
 
-/* Custom Scrollbar for the list */
-.hero-filter-list::-webkit-scrollbar {
-    width: 6px;
-}
-
-.hero-filter-list::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-.hero-filter-list::-webkit-scrollbar-thumb {
-    background: var(--tag-border);
-    border-radius: 3px;
-}
-
-.hero-filter-list::-webkit-scrollbar-thumb:hover {
-    background: var(--tag-hover-bg);
-}
-
 .hero-filter-item {
     display: flex;
     flex-direction: column;

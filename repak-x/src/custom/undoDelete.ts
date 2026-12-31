@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import type { useAlert } from '../components/AlertHandler'
 import { isModLoader, nameKey as displayName } from './loadoutStore'
 import { gameClosed, runOp } from './opDialogs'
+import { markOwn } from './ownChanges'
 import { RECENTLY_DELETED, showInLibrary } from './showInLibrary'
 
 export type TrashedMod = { id: string; path: string }
@@ -29,7 +30,10 @@ export function offerUndoDelete(alert: ReturnType<typeof useAlert>, entries: Tra
         try {
           // a mod of that name installed since: Keep both or Replace (the shared dialog, xtra_trash.rs restore_from)
           let answer: string | undefined
-          if (await runOp('put it back', mode => { answer = mode; return invoke('restore_trashed_mods', { ids: entries.map(e => e.id), mode }) })) restored(alert, what, answer === 'keep_both' ? [] : entries.map(e => e.path).filter(Boolean))
+          if (await runOp('put it back', mode => { answer = mode; return invoke('restore_trashed_mods', { ids: entries.map(e => e.id), mode }) })) {
+            if (answer !== 'keep_both') markOwn(entries.map(e => e.path))
+            restored(alert, what, answer === 'keep_both' ? [] : entries.map(e => e.path).filter(Boolean))
+          }
         } catch (e) {
           alert.error('Undo incomplete', String(e))
         }

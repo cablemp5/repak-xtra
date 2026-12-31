@@ -12,14 +12,15 @@ pub async fn merge_mods_for_hybrid(
 ) -> Result<Vec<crate::InstallableModInfo>, String> {
     let _ = window.emit("install_log", "[Merge] Starting hybrid merge process...");
     let w = window.clone();
+    let paks = crate::xtra_ko::paks(&state).ok();
     // repakxtra: copying and unpacking run off the async runtime
-    let persisted_temp_path = crate::blocking(move || stage(path1, path2, &w)).await?;
+    let persisted_temp_path = crate::blocking(move || stage(path1, path2, paks, &w)).await?;
 
     let _ = window.emit("install_log", "[Merge] Merge complete, parsing new folder...");
 
     let parse_result = crate::parse_dropped_files(
         vec![persisted_temp_path.to_string_lossy().to_string()],
-        state,
+        None,
         window
     ).await?;
 
@@ -27,7 +28,7 @@ pub async fn merge_mods_for_hybrid(
 }
 
 /// Both inputs merged into one new folder, returned for parse_dropped_files.
-fn stage(path1: String, path2: String, window: &Window) -> Result<PathBuf, String> {
+fn stage(path1: String, path2: String, paks: Option<PathBuf>, window: &Window) -> Result<PathBuf, String> {
     // repakxtra: temp/repak-x/hybrid/<pid>-*, removed after the install and at the next start if it never ran
     let persisted_temp_path = crate::xtra_vfx::run_work_dir("hybrid").map_err(|e| format!("Failed to create temp directory: {}", e))?;
 
@@ -68,6 +69,7 @@ fn stage(path1: String, path2: String, window: &Window) -> Result<PathBuf, Strin
                         &utoc.to_string_lossy(),
                         &persisted_temp_path.to_string_lossy(),
                         Some(crate::install_mod::AES_KEY_HEX),
+                        paks.as_deref(),
                     ).map_err(|e| format!("Failed to extract IoStore: {}", e))?;
                     let _ = window.emit("install_log", format!("[Merge] Extracted {} files from IoStore.", count));
                 }

@@ -4,6 +4,21 @@ import { rowName } from './loadoutIdentity'
 /** Lowercase, no accents, punctuation as spaces, one space between words. Pure. */
 export const normText = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 
+/** A mod keeps the same spelling and word boundaries across keystrokes. Build the extra parts only for a typo search. */
+type Spelling = { text: string; words?: string[]; parts?: string[] }
+let known = new Map<string, Spelling>()
+const KNOWN = 20_000 // names and queries, then it starts over
+const norm = (s: string) => {
+  let t = known.get(s)
+  if (t === undefined) {
+    if (known.size >= KNOWN) known = new Map()
+    known.set(s, (t = { text: normText(s) }))
+  }
+  return t
+}
+const wordsOf = (s: Spelling) => s.words ??= s.text.split(' ')
+const matchesWord = (name: Spelling, t: string) => name.text.includes(t) || joinedFrom(wordsOf(name), t)
+
 /** Exact match's own spelling: case and spaces only, the phrase's punctuation counts. Pure. */
 const exactText = (s: string) => s.toLowerCase().replace(/[\s_]+/g, ' ').trim() // each _ in a file name is a space
 
@@ -11,14 +26,14 @@ const exactText = (s: string) => s.toLowerCase().replace(/[\s_]+/g, ' ').trim() 
 export function directMatch(name: string, query: string, exact = false): boolean {
   if (!query.trim()) return true
   if (exact) { const e = exactText(query); return e ? exactText(name).includes(e) : name.toLowerCase().includes(query.trim().toLowerCase()) } // only _ typed: matched as typed
-  const q = normText(query)
-  if (!q) return name.toLowerCase().includes(query.trim().toLowerCase())
-  const h = normText(name)
-  return q.split(' ').every(t => h.includes(t) || joinedFrom(h.split(' '), t))
+  const q = norm(query)
+  if (!q.text) return name.toLowerCase().includes(query.trim().toLowerCase())
+  const h = norm(name)
+  return wordsOf(q).every(t => matchesWord(h, t))
 }
 
 /** whether `t` reads as `words` written together from one word's start ("blackpanther"), never from mid-word ("thor" in "midnight horror") */
-const joinedFrom = (words: string[], t: string) => words.some((_, i) => words.slice(i).join('').startsWith(t))
+const joinedFrom = (words: string[], t: string) => words.some((w, i) => (t.startsWith(w) || w.startsWith(t)) && words.slice(i).join('').startsWith(t))
 
 /** at most one edit apart (a letter changed, added, dropped, or two neighbors swapped), linear since the fallback checks every word of every name */
 function withinOne(a: string, b: string): boolean {
@@ -31,28 +46,32 @@ function withinOne(a: string, b: string): boolean {
 }
 
 /** The words of `name`, then the CamelCase parts of those written together ("VFXPanther" is vfx and panther too). Pure. */
-const wordsAndParts = (name: string) => {
+const wordsAndParts = (name: string, h: Spelling) => {
   const parts = normText(name.normalize('NFKD').replace(/\p{M}/gu, '').replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2').replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2'))
-  return new Set([...normText(name).split(' '), ...parts.split(' ')])
+  return [...new Set([...wordsOf(h), ...parts.split(' ')])]
 }
 
 /** The shortest word that may be one letter off. */
 const MIN_FUZZY = 5
+const queryWords = (query: string) => {
+  const q = normText(query)
+  // Letters, not code units (Korean decomposes). Never guess a number alone, such as a priority suffix.
+  return q ? q.split(' ').map(t => ({ t, guess: [...t.normalize('NFC')].length >= MIN_FUZZY && /\p{L}/u.test(t) })) : []
+}
 
 /** 1 when one query word needed a one-letter fix to match `name`, null when it is not a close match */
 export function closeMatch(name: string, query: string): number | null {
-  return closeNorm(name, normText(query))
+  return closeNorm(name, queryWords(query))
 }
 
 /** closeMatch for a query normalized once (closeMatches runs it for every name). */
-function closeNorm(name: string, q: string): number | null {
-  if (!q) return null
-  const h = normText(name), words = h.split(' ')
-  let fixes = 0, near: Set<string> | undefined
-  for (const t of q.split(' ')) {
-    if (h.includes(t) || joinedFrom(words, t)) continue
-    // letters, not code units (Korean decomposes), and never a number alone (every mod ends in _9999999_P)
-    if ([...t.normalize('NFC')].length < MIN_FUZZY || !/\p{L}/u.test(t) || ![...(near ??= wordsAndParts(name))].some(w => withinOne(t, w))) return null
+function closeNorm(name: string, q: ReturnType<typeof queryWords>): number | null {
+  if (!q.length) return null
+  const h = norm(name)
+  let fixes = 0
+  for (const { t, guess } of q) {
+    if (matchesWord(h, t)) continue
+    if (!guess || !(h.parts ??= wordsAndParts(name, h)).some(w => withinOne(t, w))) return null
     if (++fixes > 1) return null // one guess at most: the other words must match as typed
   }
   return fixes || null
@@ -60,13 +79,18 @@ function closeNorm(name: string, q: string): number | null {
 
 /** items matched by their first name (a loadout's own) come before those matched by a later one (a mod inside it) */
 export function closeMatches<T>(items: T[], names: (item: T) => string[], query: string, limit = 20): T[] {
-  const q = normText(query)
-  if (!q) return []
+  const q = queryWords(query)
+  if (!q.length) return []
   const scored = items.map(item => { const all = names(item); return { item, name: all[0] ?? '', at: all.findIndex(n => closeNorm(n, q) !== null) } })
   return scored.filter(s => s.at >= 0).sort((a, b) => Math.min(a.at, 1) - Math.min(b.at, 1) || a.name.localeCompare(b.name)).slice(0, limit).map(s => s.item)
 }
 
 if (import.meta.env.DEV) {
+  known.set('kept only here', { text: 'answer' })
+  console.assert(directMatch('kept only here', 'answer') && !directMatch('kept only here', 'kept'), 'a name is read once, not at each search')
+  known.clear()
+  console.assert(closeMatch('BlackPantherTrail', 'panthr') === 1 && closeMatch('blackpanthertrail', 'panthr') === null && closeMatch('BlackPantherTrail', 'panthr') === 1, 'names with the same normalized text keep their own CamelCase parts')
+  console.assert(closeMatch('Spider-Man Blue', 'spidr man bleu') === null && closeMatches(['Spider-Man Blue'], n => [n], 'spidr man blue').length === 1, 'a repeated search still allows only one correction')
   const bp = 'Black Panther \u2014 Purple VFX', spidey = 'Purple Spider-Man'
   console.assert(directMatch(bp, 'purple panther') && !directMatch(spidey, 'purple panther'), 'every word, any order')
   console.assert(directMatch(bp, 'blackpanther purple'), 'words typed together find the name written apart')

@@ -835,18 +835,3 @@
 .imp-selected-hint strong {
   color: var(--text-primary);
 }
-
-/* Scrollbar for folder tree */
-.imp-folder-tree-container::-webkit-scrollbar {
-  width: 6px;
-}
-
-.imp-folder-tree-container::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.imp-folder-tree-container::-webkit-scrollbar-thumb {
-  background: var(--text-secondary);
-  opacity: 0.3;
-  border-radius: 3px;
-}

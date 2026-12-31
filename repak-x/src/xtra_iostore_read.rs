@@ -24,6 +24,8 @@ fn header_version(buf: &[u8], len: u64) -> Option<u8> {
 /// A chunk id as stored: id (8), index (2), padding (1), type (1).
 pub(crate) type ChunkId = [u8; 12];
 
+type Remember<'a> = &'a mut dyn FnMut(usize, &[u8]);
+
 /// The game's AES key (install_mod.rs).
 pub(crate) fn aes_key() -> [u8; 32] {
     key_from_hex(crate::install_mod::AES_KEY_HEX).unwrap_or([0; 32])
@@ -65,7 +67,7 @@ pub(crate) fn game_containers(paks: &Path) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = std::fs::read_dir(paks).into_iter().flatten().flatten().map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("utoc")))
         .collect();
-    all.sort_by_key(|p| {
+    all.sort_by_cached_key(|p| {
         let name = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
         (name.ends_with("_p.utoc"), numbers_padded(&name))
     });
@@ -121,9 +123,121 @@ pub(crate) struct Container {
     stamp: (u64, Option<std::time::SystemTime>),
     /// The same for the .ucas and each further part (_s1, _s2...), checked when a chunk is read from one: a part not there at open is never read.
     ucas_stamps: Vec<(u64, Option<std::time::SystemTime>)>,
+    open: Mutex<Open>,
+    /// From keep_open or hold_tables: the .utoc from the chunk ids to the end of the compression blocks.
+    tables: Option<Vec<u8>>,
+    /// From keep_open: a file is checked only when it is opened, and a chunk is decoded on its caller's thread alone.
+    kept: bool,
+}
+
+/// Files kept open between reads while someone holds the container. Opening one takes longer than reading from it, and threads wait on each other for it.
+#[derive(Default)]
+struct Open {
+    holders: usize,
+    /// by part, None the .utoc
+    idle: HashMap<Option<u64>, Vec<File>>,
+}
+
+/// Keeps an index's files open until dropped.
+pub(crate) struct Held(Arc<Index>);
+
+impl Held {
+    pub(crate) fn new(index: Arc<Index>) -> Held {
+        hold(&index.containers);
+        Held(index)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let_go(&self.0.containers);
+    }
+}
+
+/// The same for containers borrowed.
+pub(crate) struct Borrowed<'a>(&'a [Container]);
+
+impl<'a> Borrowed<'a> {
+    pub(crate) fn new(containers: &'a [Container]) -> Borrowed<'a> {
+        hold(containers);
+        Borrowed(containers)
+    }
+}
+
+impl Drop for Borrowed<'_> {
+    fn drop(&mut self) {
+        let_go(self.0);
+    }
+}
+
+fn hold(containers: &[Container]) {
+    containers.iter().for_each(|c| c.open.lock().unwrap_or_else(|e| e.into_inner()).holders += 1);
+}
+
+fn let_go(containers: &[Container]) {
+    for c in containers {
+        let mut o = c.open.lock().unwrap_or_else(|e| e.into_inner());
+        o.holders -= 1;
+        if o.holders == 0 {
+            o.idle.clear();
+        }
+    }
 }
 
 impl Container {
+    /// The .utoc (None) or a part of the .ucas. Each thread gets a handle of its own, since one handle serves one read at a time.
+    fn file(&self, part: Option<u64>) -> Option<File> {
+        self.idle(part).or_else(|| match part {
+            None => File::open(&self.utoc).ok(),
+            Some(n) => File::open(ucas_parts(&self.utoc).nth(usize::try_from(n).ok()?)?).ok(),
+        })
+    }
+
+    fn idle(&self, part: Option<u64>) -> Option<File> {
+        self.open.lock().unwrap_or_else(|e| e.into_inner()).idle.get_mut(&part)?.pop()
+    }
+
+    fn give_back(&self, part: Option<u64>, f: File) {
+        let mut o = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        if o.holders > 0 {
+            o.idle.entry(part).or_default().push(f);
+        }
+    }
+
+    /// Lets go of what keep_open holds.
+    pub(crate) fn close(&mut self) {
+        (self.open, self.tables, self.kept) = Default::default();
+    }
+
+    /// The same with its tables in memory and its files open for thousands of reads. Drop it soon, and compare `generation` at the end: the tables are not checked again, and a file only when it is opened.
+    pub(crate) fn keep_open(&self) -> Option<Container> {
+        let tables = self.toc_at(self.ids_at as u64, self.tables_len())?.into_owned();
+        Some(Container {
+            utoc: self.utoc.clone(), methods: self.methods.clone(), dir: Vec::new(), ids: OnceLock::new(), ucas_stamps: self.ucas_stamps.clone(),
+            open: Mutex::new(Open { holders: 1, idle: HashMap::new() }), tables: Some(tables), kept: true,
+            entries: self.entries, ids_at: self.ids_at, offlen_at: self.offlen_at, blocks_at: self.blocks_at, block_count: self.block_count, block_size: self.block_size,
+            partition_size: self.partition_size, encrypted: self.encrypted, signed: self.signed, dir_decrypted: self.dir_decrypted, stamp: self.stamp,
+        })
+    }
+
+    fn tables_len(&self) -> usize {
+        self.blocks_at + self.block_count * 12 - self.ids_at
+    }
+
+    /// Reads its tables into memory, for work that asks them thousands of times. Very large ones stay in the file. None when the .utoc changed. Ask `unchanged` at the end: what is in memory is not checked again.
+    pub(crate) fn hold_tables(&mut self) -> Option<()> {
+        const MOST: usize = 64 << 20;
+        if self.tables_len() <= MOST {
+            self.tables = Some(self.toc_at(self.ids_at as u64, self.tables_len())?.into_owned());
+        }
+        Some(())
+    }
+
+    /// Whether the .utoc is still the file that was opened.
+    pub(crate) fn unchanged(&self) -> bool {
+        file_stamp(&self.utoc) == Some(self.stamp)
+    }
+
     pub(crate) fn open(utoc: &Path, key: &[u8; 32]) -> Result<Container, String> {
         // the .ucas parts are stamped first and the .utoc's stamp and bytes come from one handle, so a file swapped meanwhile fails its check
         let ucas_stamps = ucas_parts(utoc).map_while(|p| file_stamp(&p)).collect();
@@ -186,14 +300,18 @@ impl Container {
         }
         Some(Container {
             utoc: utoc.to_path_buf(), entries, ids_at, offlen_at, blocks_at, block_count,
-            block_size, partition_size, encrypted, signed, methods, dir, dir_decrypted, ids: OnceLock::new(), stamp: (len, None), ucas_stamps: Vec::new(),
+            block_size, partition_size, encrypted, signed, methods, dir, dir_decrypted, ids: OnceLock::new(), stamp: (len, None), ucas_stamps: Vec::new(), open: Mutex::default(), tables: None, kept: false,
         })
     }
 
     /// Bytes of the .utoc, None when it changed since it was opened (its offsets would point elsewhere now).
-    fn toc_at(&self, at: u64, len: usize) -> Option<Vec<u8>> {
+    fn toc_at(&self, at: u64, len: usize) -> Option<std::borrow::Cow<'_, [u8]>> {
+        if let Some(tables) = &self.tables {
+            let from = usize::try_from(at).ok()?.checked_sub(self.ids_at)?;
+            return tables.get(from..from.checked_add(len)?).map(std::borrow::Cow::Borrowed);
+        }
         // one handle for the check and the read, so a file swapped between them is not read
-        let mut f = File::open(&self.utoc).ok()?;
+        let mut f = self.file(None)?;
         let m = f.metadata().ok()?;
         if (m.len(), m.modified().ok()) != self.stamp {
             return None;
@@ -201,7 +319,8 @@ impl Container {
         f.seek(SeekFrom::Start(at)).ok()?;
         let mut out = vec![0u8; len];
         f.read_exact(&mut out).ok()?;
-        Some(out)
+        self.give_back(None, f);
+        Some(std::borrow::Cow::Owned(out))
     }
 
     pub(crate) fn utoc(&self) -> &Path {
@@ -211,6 +330,12 @@ impl Container {
     /// The directory index as files() reads it (decrypted when it was), empty when there is none.
     pub(crate) fn directory_index(&self) -> &[u8] {
         &self.dir
+    }
+
+    /// Whether a block is stored compressed, asked as UAssetTool asks it: of the first 100 blocks.
+    pub(crate) fn compressed(&self) -> Option<bool> {
+        let blocks = self.toc_at(self.blocks_at as u64, self.block_count.min(100) * 12)?;
+        Some(blocks.chunks_exact(12).any(|b| b[11] != 0))
     }
 
     /// Whether the directory index was decrypted (stored encrypted), not kept as stored.
@@ -234,7 +359,7 @@ impl Container {
             return None;
         }
         let at = self.ids_at + entry as usize * 12;
-        self.toc_at(at as u64, 12)?.try_into().ok()
+        self.toc_at(at as u64, 12)?.as_ref().try_into().ok()
     }
 
     /// The id table, read on first use. None when it could not be read (not kept, so the next call reads again).
@@ -247,9 +372,19 @@ impl Container {
         Some(self.ids.get_or_init(|| ids))
     }
 
+    /// Whether its chunks or its file list are encrypted.
+    pub(crate) fn is_encrypted(&self) -> bool {
+        self.encrypted || self.dir_decrypted
+    }
+
     /// The number of table entries when no two share a chunk id, None otherwise or when the table could not be read.
     pub(crate) fn unique_entries(&self) -> Option<usize> {
-        (self.ids()?.len() == self.entries).then_some(self.entries)
+        self.checked_entries().flatten()
+    }
+
+    /// A read failure is retryable, a repeated chunk id is a property of the container.
+    pub(crate) fn checked_entries(&self) -> Option<Option<usize>> {
+        Some((self.ids()?.len() == self.entries).then_some(self.entries))
     }
 
     /// The table entry of a chunk id.
@@ -259,13 +394,22 @@ impl Container {
 
     /// The bytes of the chunk at a table entry, decrypted and decompressed.
     pub(crate) fn read_entry(&self, entry: u32, key: &[u8; 32]) -> Option<Vec<u8>> {
+        self.read_entry_with(entry, key, None)
+    }
+
+    /// A pack can keep the compressed bytes that yielded a complete block of this chunk. Valid only on success.
+    pub(crate) fn read_entry_with(&self, entry: u32, key: &[u8; 32], save: Option<(usize, Remember<'_>)>) -> Option<Vec<u8>> {
         if entry as usize >= self.entries {
             return None;
         }
         let r = self.toc_at((self.offlen_at + entry as usize * 10) as u64, 10)?;
-        self.read(be(&r[..5]), be(&r[5..]), key)
+        let offset = be(&r[..5]);
+        let keep = save.filter(|&(size, _)| !self.encrypted && size as u64 == self.block_size && offset % self.block_size == 0);
+        self.read(offset, be(&r[5..]), key, keep.map(|(_, save)| save))
     }
 
+    pub(crate) fn entry_count(&self) -> usize { self.entries } // stamp:skip
+    pub(crate) fn methods(&self) -> &[String] { &self.methods } // stamp:skip
     /// The length of the chunk at a table entry.
     pub(crate) fn entry_len(&self, entry: u32) -> Option<u64> {
         if entry as usize >= self.entries {
@@ -283,18 +427,22 @@ impl Container {
         if start.checked_add(len)? > be(&r[5..]) {
             return None;
         }
-        self.read(be(&r[..5]) + start, len, key)
+        self.read(be(&r[..5]) + start, len, key, None)
     }
 
     pub(crate) fn read_chunk(&self, id: &ChunkId, key: &[u8; 32]) -> Option<Vec<u8>> {
         self.read_entry(self.entry_of(id)?, key)
     }
 
-    #[allow(clippy::cast_possible_truncation)] // the app ships 64-bit only, and block and chunk sizes are capped first
-    fn read(&self, offset: u64, len: u64, key: &[u8; 32]) -> Option<Vec<u8>> {
-        if len == 0 {
-            return None;
-        }
+    /// Whether every block of the chunk at a table entry lies in the .ucas. None of them is read.
+    pub(crate) fn holds(&self, entry: u32) -> bool {
+        let place = || self.toc_at((self.offlen_at + entry as usize * 10) as u64, 10).map(|r| (be(&r[..5]), be(&r[5..])));
+        (entry as usize) < self.entries && place().is_some_and(|(at, len)| len == 0 || self.placed(at, len).map(|(_, files)| files.into_iter().for_each(|(part, (f, ..))| self.give_back(Some(part), f))).is_some())
+    }
+
+    /// The blocks `offset..offset + len` is in and the files they are in.
+    #[allow(clippy::cast_possible_truncation, clippy::type_complexity)] // the app ships 64-bit only, and block and chunk sizes are capped first
+    fn placed(&self, offset: u64, len: u64) -> Option<(Vec<Block>, HashMap<u64, (File, u64, u64)>)> {
         let (first, last) = (offset / self.block_size, (offset + len - 1) / self.block_size);
         // a damaged table entry, before anything is allocated for it
         if last as usize >= self.block_count || len > 512 << 20 || self.block_size > 64 << 20 {
@@ -319,14 +467,21 @@ impl Container {
             let (_, file_len, file_left) = match files.entry(part) {
                 std::collections::hash_map::Entry::Occupied(f) => f.into_mut(),
                 std::collections::hash_map::Entry::Vacant(v) => {
-                    let path = ucas_parts(&self.utoc).nth(usize::try_from(part).ok()?)?;
-                    let f = File::open(path).ok()?;
-                    let m = f.metadata().ok()?;
-                    // the part the tables were opened with, not one written or added since
-                    if self.ucas_stamps.get(usize::try_from(part).ok()?) != Some(&(m.len(), m.modified().ok())) {
-                        return None;
-                    }
-                    v.insert((f, m.len(), m.len()))
+                    let stamp = self.ucas_stamps.get(usize::try_from(part).ok()?)?;
+                    let checked = if self.kept { self.idle(Some(part)) } else { None };
+                    let f = match checked {
+                        Some(f) => f,
+                        None => {
+                            let f = self.file(Some(part))?;
+                            let m = f.metadata().ok()?;
+                            // the part the tables were opened with, not one written or added since
+                            if *stamp != (m.len(), m.modified().ok()) {
+                                return None;
+                            }
+                            f
+                        }
+                    };
+                    v.insert((f, stamp.0, stamp.0))
                 }
             };
             let stored = if self.encrypted { (size + 15) & !15 } else { size };
@@ -341,6 +496,16 @@ impl Container {
             }
             blocks.push(Block { part, local, size, stored, raw, method });
         }
+        Some((blocks, files))
+    }
+
+    #[allow(clippy::cast_possible_truncation)] // placed() has capped them
+    fn read(&self, offset: u64, len: u64, key: &[u8; 32], mut keep: Option<Remember<'_>>) -> Option<Vec<u8>> {
+        if len == 0 {
+            return None;
+        }
+        let (blocks, mut files) = self.placed(offset, len)?;
+        let count = blocks.len();
         // batches of a few MB keep a damaged chunk from growing the output far before it fails
         let mut out = Vec::new();
         let mut i = 0;
@@ -372,8 +537,14 @@ impl Container {
             // each block with its own stored bytes and its own part of the output
             let mut work = Vec::with_capacity(batch.len());
             let (mut ins, mut outs) = (&mut input[..], &mut out[start..]);
-            for b in batch {
+            for (n, b) in batch.iter().enumerate() {
                 let (one_in, rest_in) = std::mem::take(&mut ins).split_at_mut(b.stored);
+                if let Some(remember) = keep.as_deref_mut() {
+                    let end = (i + n) as u64 * self.block_size + b.raw as u64;
+                    if b.method != 0 && b.size < b.raw && end <= len {
+                        remember(i + n, &one_in[..b.size]);
+                    }
+                }
                 let (one_out, rest_out) = std::mem::take(&mut outs).split_at_mut(b.raw);
                 work.push((b, one_in, one_out));
                 (ins, outs) = (rest_in, rest_out);
@@ -390,7 +561,8 @@ impl Container {
                 }
                 Some(())
             };
-            if work.iter().filter(|(b, ..)| b.method != 0).count() >= 4 {
+            // whoever keeps one open reads many chunks at once already, on threads of its own
+            if !self.kept && work.iter().filter(|(b, ..)| b.method != 0).count() >= 4 {
                 use rayon::prelude::*;
                 work.into_par_iter().map(one).collect::<Option<Vec<()>>>()?;
             } else {
@@ -398,7 +570,8 @@ impl Container {
             }
             i = j;
         }
-        let skip = (offset - first * self.block_size) as usize;
+        files.into_iter().for_each(|(part, (f, ..))| self.give_back(Some(part), f));
+        let skip = (offset % self.block_size) as usize;
         if out.len() < skip + len as usize {
             return None;
         }
@@ -428,6 +601,17 @@ fn plain_dir(mut dir: Vec<u8>, encrypted: bool, key: &[u8; 32]) -> Vec<u8> {
         decrypt(key, &mut dir[..whole]);
     }
     dir
+}
+
+/// How long a package says its header is. None past any real one: a damaged length asks for no memory.
+pub(crate) fn header_len(package: &[u8]) -> Option<usize> {
+    u32_at(package, 4).map(|n| n as usize).filter(|n| *n <= 32 << 20)
+}
+
+#[test]
+fn a_header_length_past_any_real_one_is_none() {
+    let of = |n: u32| header_len(&[[0; 4], n.to_le_bytes()].concat());
+    assert_eq!((of(5 << 20), of(33 << 20), of(u32::MAX)), (Some(5 << 20), None, None));
 }
 
 fn file_stamp(path: &Path) -> Option<(u64, Option<std::time::SystemTime>)> {
@@ -505,18 +689,18 @@ fn stamps(utoc: &Path) -> Vec<(u64, u64)> {
 
 /// The generation of every container in `paks`, in game order. An error names a game container without its payload.
 pub(crate) fn game_generation(paks: &Path, stock_only: bool) -> Result<Vec<(PathBuf, Vec<(u64, u64)>)>, String> {
-    game_containers(paks)
-        .into_iter()
+    let of = |p: &PathBuf| {
         // a half-copied mod is not mounted, and its .ucas arriving adds it here, so the generation still moves
-        .filter(|p| p.file_name().is_some_and(|n| crate::xtra_broken::is_game_container(&n.to_string_lossy()))
+        (p.file_name().is_some_and(|n| crate::xtra_broken::is_game_container(&n.to_string_lossy()))
             || (!stock_only && p.with_extension("ucas").is_file()))
-        .map(|p| generation(&p).map(|g| (p, g)))
-        .collect()
+            .then(|| generation(p).map(|g| (p.clone(), g)))
+    };
+    crate::xtra_scan_pass::look(&game_containers(paks), of).into_iter().flatten().collect()
 }
 
 /// Every container's parts as they are, missing ones included: a cache key that moves with any file and never fails.
 pub(crate) fn game_stamps(paks: &Path) -> Vec<(PathBuf, Vec<(u64, u64)>)> {
-    game_containers(paks).into_iter().map(|p| { let s = stamps(&p); (p, s) }).collect()
+    crate::xtra_scan_pass::look(&game_containers(paks), |p| (p.clone(), stamps(p)))
 }
 
 /// game_generation as one number, for a cache folder's name.
@@ -547,7 +731,7 @@ fn fstring<'a>(b: &'a [u8], o: &mut usize) -> Option<std::borrow::Cow<'a, str>> 
 }
 
 /// Walks a directory index, giving each file's raw path and table entry, the path valid only during the call.
-fn walk(b: &[u8], each: &mut dyn FnMut(&str, u32)) -> Option<()> {
+pub(crate) fn walk(b: &[u8], each: &mut dyn FnMut(&str, u32)) -> Option<()> {
     let mut o = 0usize;
     let mount = fstring(b, &mut o)?;
     let read_u32 = |o: &mut usize| { let v = u32_at(b, *o); *o += 4; v };
@@ -626,6 +810,18 @@ fn walk(b: &[u8], each: &mut dyn FnMut(&str, u32)) -> Option<()> {
 
 /// Lowercase, Content as /game or /<plugin>, no extension. Also takes /Game paths and object paths (/Game/A/B.B).
 pub(crate) fn lookup_key(path: &str) -> String {
+    // Only plain ASCII game paths can skip the full package resolver.
+    if let Some(rest) = path.strip_prefix("Marvel/Content/").or_else(|| path.strip_prefix("/Game/")) {
+        let name = rest.strip_suffix(".uasset").or_else(|| rest.strip_suffix(".umap")).unwrap_or(rest);
+        if !name.is_empty() && name.is_ascii() && !name.starts_with('/') && !name.ends_with('/')
+            && !name.contains('.') && !name.contains('\\') && !name.contains("//") {
+            let mut key = String::with_capacity(6 + name.len());
+            key.push_str("/game/");
+            key.push_str(name);
+            key.make_ascii_lowercase();
+            return key;
+        }
+    }
     // the same as path.replace('\\', "/").to_lowercase(), in one pass for the plain ASCII paths containers hold
     let lower = if path.is_ascii() {
         path.bytes().map(|b| if b == b'\\' { '/' } else { b.to_ascii_lowercase() as char }).collect()
@@ -695,9 +891,34 @@ pub(crate) struct Index {
     packages: HashMap<u64, (u32, u32)>,
     /// generation_hash of the files the game index was opened from, 0 for one opened from a list
     generation: u64,
+    /// the numbered packages' own names read so far: many mods change the same ones
+    names: Mutex<Names>,
 }
 
+/// A package's own name, by its container and table entry.
+pub(crate) type Names = HashMap<(u32, u32), (String, u32)>;
+
 type Kept = Option<(PathBuf, Vec<(PathBuf, Vec<(u64, u64)>)>, [u8; 32], Result<Arc<Index>, String>, std::time::Instant)>;
+/// The kept index, and the turn to open it.
+type Slot = (Mutex<Kept>, Mutex<()>);
+static GAME: Slot = (Mutex::new(None), Mutex::new(()));
+static STOCK: Slot = (Mutex::new(None), Mutex::new(()));
+
+/// Lets a kept index go that nobody holds (xtra_idle.rs). True when one is still held.
+pub(crate) fn release() -> bool {
+    [&GAME, &STOCK].map(let_go_kept).contains(&true)
+}
+
+fn let_go_kept(slot: &Slot) -> bool {
+    let mut kept = slot.0.lock().unwrap_or_else(|e| e.into_inner());
+    let held = matches!(&*kept, Some((_, _, _, Ok(index), _)) if Arc::strong_count(index) > 1);
+    // freed after the lock is: a caller never waits on it
+    let gone = if held { None } else { kept.take() };
+    drop(kept);
+    drop(gone);
+    held
+}
+
 type Opener<'a> = dyn Fn(&[PathBuf], &[u8; 32]) -> Result<Index, String> + Sync + 'a;
 
 impl Index {
@@ -709,17 +930,20 @@ impl Index {
         // each container read and its packages keyed on its own thread, then put together in the order given
         let read: Vec<Result<(Container, Vec<(u64, u32)>), String>> = utocs.par_iter().map(|utoc| {
             let c = Container::open(utoc, key)?;
-            let mut packages = Vec::new();
+            // all paths in one text: a copy each took longer than the rest of the open
+            let (mut paths, mut packages) = (String::new(), Vec::new());
             if !c.dir.is_empty() {
                 walk(&c.dir, &mut |raw, entry| {
                     if ends_with_ignore_case(raw, ".uasset") || ends_with_ignore_case(raw, ".umap") {
-                        packages.push((raw.to_string(), entry));
+                        let from = paths.len();
+                        paths.push_str(raw);
+                        packages.push((from..paths.len(), entry));
                     }
                 }).ok_or_else(|| format!("{} has a damaged file list", utoc.display()))?;
             }
-            Ok((c, packages.into_par_iter().map(|(raw, entry)| (hashed(&lookup_key(&raw)), entry)).collect()))
+            Ok((c, packages.into_par_iter().map(|(raw, entry)| (hashed(&lookup_key(paths.get(raw).unwrap_or_default())), entry)).collect()))
         }).collect();
-        let mut index = Index { containers: Vec::with_capacity(read.len()), packages: HashMap::new(), generation: 0 };
+        let mut index = Index { containers: Vec::with_capacity(read.len()), packages: HashMap::new(), generation: 0, names: Mutex::default() };
         // the first container in order that cannot be read is the error, as when they were read one by one
         let read = read.into_iter().collect::<Result<Vec<_>, String>>()?;
         index.packages.reserve(read.iter().map(|(_, p)| p.len()).sum());
@@ -732,26 +956,32 @@ impl Index {
         Ok(index)
     }
 
+    /// The same with each container's tables in memory (Container::hold_tables).
+    pub(crate) fn with_tables(mut self) -> Result<Index, String> {
+        for c in &mut self.containers {
+            c.hold_tables().ok_or_else(|| format!("{} changed while it was read", c.utoc.display()))?;
+        }
+        Ok(self)
+    }
+
     /// The shared game index, opened without the lock held: a rayon thread waiting on the open could re-enter here.
     pub(crate) fn game(paks: &Path, key: &[u8; 32]) -> Result<Arc<Index>, String> {
-        static GAME: (Mutex<Kept>, Mutex<()>) = (Mutex::new(None), Mutex::new(()));
-        Self::game_in(&GAME, paks, key, false, &|utocs, key| Index::open(utocs, key))
+        crate::xtra_idle::keep(|| Self::game_in(&GAME, paks, key, false, &|utocs, key| Index::open(utocs, key)))
     }
 
     /// A loose mod in Paks must never supply its own reference name.
     pub(crate) fn stock(paks: &Path, key: &[u8; 32]) -> Result<Arc<Index>, String> {
-        static STOCK: (Mutex<Kept>, Mutex<()>) = (Mutex::new(None), Mutex::new(()));
-        Self::game_in(&STOCK, paks, key, true, &|paths, key| {
+        crate::xtra_idle::keep(|| Self::game_in(&STOCK, paks, key, true, &|paths, key| {
             let index = Index::open(paths, key)?;
             if let Some(c) = index.containers.iter().find(|c| !c.signed) {
                 return Err(format!("Cannot use an unsigned game container as a reference: {}", c.utoc.display()));
             }
             Ok(index)
-        })
+        }))
     }
 
     /// Kept per game_generation: an index whose files changed while it was opened is neither kept nor handed out.
-    fn game_in((slot, opening): &(Mutex<Kept>, Mutex<()>), paks: &Path, key: &[u8; 32], stock_only: bool, open: &Opener<'_>) -> Result<Arc<Index>, String> {
+    fn game_in((slot, opening): &Slot, paks: &Path, key: &[u8; 32], stock_only: bool, open: &Opener<'_>) -> Result<Arc<Index>, String> {
         // a failure from a moment's lock on a file is tried again after this
         const RETRY: std::time::Duration = std::time::Duration::from_secs(60);
         let now = game_generation(paks, stock_only)?;
@@ -804,6 +1034,7 @@ impl Index {
         self.packages.contains_key(&hashed(&lookup_key(path)))
     }
 
+    pub(crate) fn place(&self, path: &str) -> Option<(usize, u32)> { self.packages.get(&hashed(&lookup_key(path))).map(|&(c, e)| (c as usize, e)) } // stamp:skip
     /// The container that holds a package (the last one that does), None when it is not there.
     pub(crate) fn container_of(&self, path: &str) -> Option<&Container> {
         let &(at, _) = self.packages.get(&hashed(&lookup_key(path)))?;
@@ -816,14 +1047,48 @@ impl Index {
         self.containers.get(at as usize)?.read_entry(entry, key)
     }
 
+    /// A package's chunk id and its header, without the data after it.
+    pub(crate) fn header(&self, path: &str, key: &[u8; 32]) -> Option<(ChunkId, Vec<u8>)> {
+        let &(at, entry) = self.packages.get(&hashed(&lookup_key(path)))?;
+        Self::header_at(self.containers.get(at as usize)?, entry, key)
+    }
+
+    /// The same by its chunk id: None when no container has it, Some(None) when the last one's cannot be read.
+    pub(crate) fn header_of(&self, id: &ChunkId, key: &[u8; 32]) -> Option<Option<(ChunkId, Vec<u8>)>> {
+        let (c, entry) = self.containers.iter().rev().find_map(|c| c.entry_of(id).map(|e| (c, e)))?;
+        Some(Self::header_at(c, entry, key))
+    }
+
+    /// A package's id and its header alone.
+    pub(crate) fn header_at(c: &Container, entry: u32, key: &[u8; 32]) -> Option<(ChunkId, Vec<u8>)> {
+        Some((c.chunk_id(entry)?, Self::checked_header(c, entry, key)??))
+    }
+
+    /// None on a failed read, Some(None) if the bytes describe an unsupported header.
+    pub(crate) fn checked_header(c: &Container, entry: u32, key: &[u8; 32]) -> Option<Option<Vec<u8>>> {
+        let size = c.entry_len(entry)?;
+        let mut b = c.read_entry_range(entry, 0, size.min(65536), key)?;
+        let Some(len) = header_len(&b).filter(|&n| n as u64 <= size) else { return Some(None) };
+        if len > b.len() { b = c.read_entry_range(entry, 0, len as u64, key)? }
+        b.truncate(len);
+        Some(Some(b))
+    }
+
     /// Compare the cooked FNames, including the number hidden by the displayed suffix.
     pub(crate) fn wrong_package_name(&self, toc: &Path, key: &[u8; 32]) -> Result<bool, String> {
-        let packed = Container::open(toc, key)?;
+        self.wrong_among(toc, key, &Names::new())
+    }
+
+    /// The same with the names of the mod (as container 0) that were read from these very files before.
+    pub(crate) fn wrong_among(&self, toc: &Path, key: &[u8; 32], known: &Names) -> Result<bool, String> {
+        let mut packed = Container::open(toc, key)?;
         let files = packed.files().ok_or("Could not read the package list")?;
-        for file in files {
+        packed.hold_tables().ok_or("Could not read the package tables")?;
+        let _open = (Borrowed::new(&self.containers), Borrowed::new(std::slice::from_ref(&packed)));
+        let wrong = |file: &ContainerFile| -> Result<bool, String> {
             let path = &file.raw;
-            if !numbered_package(path) { continue; }
-            let Some(&(at, entry)) = self.packages.get(&hashed(&lookup_key(path))) else { continue };
+            if !numbered_package(path) { return Ok(false); }
+            let Some(&(at, entry)) = self.packages.get(&hashed(&lookup_key(path))) else { return Ok(false) };
             let game = &self.containers[at as usize];
             let bad = || format!("Could not check the package name of {path}");
             if game.chunk_id(entry).ok_or_else(bad)? != packed.chunk_id(file.entry).ok_or_else(bad)? {
@@ -831,15 +1096,21 @@ impl Index {
             }
             let name = |c: &Container, e| {
                 let prefix = c.read_entry_range(e, 0, c.entry_len(e)?.min(65536), key)?;
-                let len = u32_at(&prefix, 4)? as u64;
+                let len = header_len(&prefix)? as u64;
                 if len <= prefix.len() as u64 { package_name(&prefix) }
                 else { package_name(&c.read_entry_range(e, 0, len, key)?) }
             };
-            if name(&packed, file.entry).ok_or_else(bad)? != name(game, entry).ok_or_else(bad)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+            let own = known.get(&(0, file.entry)).cloned().or_else(|| name(&packed, file.entry)).ok_or_else(bad)?;
+            let names = || self.names.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(stock) = names().get(&(at, entry)) { return Ok(own != *stock); }
+            let stock = name(game, entry).ok_or_else(bad)?;
+            Ok(own != *names().entry((at, entry)).or_insert(stock))
+        };
+        use rayon::prelude::*;
+        // the first in the list that is wrong or unread answers, whichever thread was done first
+        let answer = files.par_iter().map(wrong).find_first(|r| !matches!(r, Ok(false))).unwrap_or(Ok(false));
+        if !packed.unchanged() { return Err("The container changed while checking package names".into()); }
+        answer
     }
 
     /// A chunk by id, from the last container that holds it.
@@ -873,7 +1144,7 @@ pub(crate) fn numbered_package(path: &str) -> bool {
         && stem.rsplit_once('_').is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())))
 }
 
-fn package_name(pkg: &[u8]) -> Option<(String, u32)> {
+pub(crate) fn package_name(pkg: &[u8]) -> Option<(String, u32)> {
     let names = package_names(pkg)?;
     // A non-local map kind sets the high bits, so it cannot resolve in this map.
     Some((names.get(u32_at(pkg, 8)? as usize)?.to_ascii_lowercase(), u32_at(pkg, 12)?))
@@ -945,6 +1216,11 @@ fn name_batch(b: &[u8], o: &mut usize) -> Option<Vec<String>> {
 
 /// Width, height, and RGBA of an inline first mip, checked by the sizes repeated after it, so another layout gives None.
 pub(crate) fn texture(pkg: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
+    streamed_texture(pkg, |_| None)
+}
+
+/// texture() of a first mip that may lie outside the package, which `bulk` then gives by its place in the bulk data map.
+pub(crate) fn streamed_texture(pkg: &[u8], bulk: impl Fn(usize) -> Option<Vec<u8>>) -> Option<(usize, usize, Vec<u8>)> {
     // a package of more than one texture: which one is the picture is not proved here
     if pkg.windows(4).filter(|w| *w == b"\0PF_").count() > 1 {
         return None;
@@ -968,12 +1244,12 @@ pub(crate) fn texture(pkg: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
         }
         let size = if block == 0 { w * h * 4 } else { w.div_ceil(4) * h.div_ceil(4) * block };
         let data = q + 12; // past the mip's bulk data index
-        let after = data + size;
-        if u32_at(pkg, after)? as usize != w || u32_at(pkg, after + 4)? as usize != h || u32_at(pkg, after + 8)? != 1 {
-            return None;
+        let sizes = |at: usize| u32_at(pkg, at).is_some_and(|v| v as usize == w) && u32_at(pkg, at + 4).is_some_and(|v| v as usize == h) && u32_at(pkg, at + 8) == Some(1);
+        if sizes(data + size) {
+            return Some((w, h, decode(name, block, &pkg[data..data + size], w, h)?));
         }
-        let src = &pkg[data..after];
-        return Some((w, h, decode(name, block, src, w, h)?));
+        let src = sizes(data).then(|| bulk(u32_at(pkg, q + 8)? as usize)).flatten().filter(|b| b.len() == size)?;
+        return Some((w, h, decode(name, block, &src, w, h)?));
     }
     None
 }
@@ -1007,7 +1283,10 @@ fn decode(format: &str, block: usize, src: &[u8], w: usize, h: usize) -> Option<
 
 /// texture() as a PNG.
 pub(crate) fn texture_png(pkg: &[u8]) -> Option<Vec<u8>> {
-    let (w, h, rgba) = texture(pkg)?;
+    png_of(texture(pkg)?)
+}
+
+pub(crate) fn png_of((w, h, rgba): (usize, usize, Vec<u8>)) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut enc = png::Encoder::new(&mut out, u32::try_from(w).ok()?, u32::try_from(h).ok()?);
     enc.set_color(png::ColorType::Rgba);
@@ -1026,12 +1305,15 @@ const OODLE_DLL: &str = "oo2core_9_win64.dll";
 
 type Decompress = unsafe extern "system" fn(*const u8, usize, *mut u8, usize, u32, u32, u32, u64, usize, u64, u64, *mut u8, usize, u32) -> isize;
 
+/// The per-user copy, where this app and UAssetTool each leave one they fetched.
+pub(crate) fn oodle_home() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|local| Path::new(&local).join("UAssetTool").join(OODLE_DLL))
+}
+
 /// Where UAssetTool keeps its Oodle: beside this app, its per-user folder, and its own unpacked copy.
 fn oodle_files() -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(OODLE_DLL))).into_iter().collect();
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        out.push(Path::new(&local).join("UAssetTool").join(OODLE_DLL));
-    }
+    out.extend(oodle_home());
     let unpacked = std::env::temp_dir().join(".net").join("UAssetTool");
     out.extend(std::fs::read_dir(unpacked).into_iter().flatten().flatten().map(|e| e.path().join(OODLE_DLL)));
     out
@@ -1042,14 +1324,50 @@ pub(crate) fn verified_oodle() -> Option<PathBuf> {
 }
 
 fn known_oodle(path: &Path) -> bool {
+    std::fs::read(path).is_ok_and(|bytes| pinned_oodle(&bytes))
+}
+
+pub(crate) fn pinned_oodle(bytes: &[u8]) -> bool {
     use sha2::{Digest, Sha256};
-    let Ok(bytes) = std::fs::read(path) else { return false };
-    let hash: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    let hash: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
     OODLE_SHA256.contains(&hash.as_str())
 }
 
-#[cfg(windows)]
 fn load_oodle() -> Option<Decompress> {
+    // SAFETY: the export's signature as UAssetTool calls it
+    oodle_export(c"OodleLZ_Decompress").map(|f| unsafe { std::mem::transmute::<*mut std::ffi::c_void, Decompress>(f) })
+}
+
+type Compress = unsafe extern "system" fn(i32, *const u8, isize, *mut u8, i32, usize, usize, usize, usize, isize) -> isize;
+
+/// One block packed as the updater's containers are: Kraken at Normal. None when no pinned Oodle is found or it fails.
+pub(crate) fn oodle_compress(raw: &[u8]) -> Option<Vec<u8>> {
+    if raw.is_empty() || raw.len() > 0x20000 {
+        return None;
+    }
+    static OODLE: OnceLock<Compress> = OnceLock::new();
+    let f = match OODLE.get() {
+        Some(f) => *f,
+        None => {
+            let f = oodle_export(c"OodleLZ_Compress")?;
+            // SAFETY: the export's signature as UAssetTool declares it
+            *OODLE.get_or_init(|| unsafe { std::mem::transmute::<*mut std::ffi::c_void, Compress>(f) })
+        }
+    };
+    // a block is at most 128 KB, and Kraken never grows one by 64 KB
+    let mut out = vec![0u8; raw.len() + 65536];
+    // SAFETY: both buffers are live for the call, the output larger than Oodle writes for this input
+    let n = unsafe { f(8, raw.as_ptr(), raw.len() as isize, out.as_mut_ptr(), 4, 0, 0, 0, 0, 0) };
+    // a copy: callers keep every block of a pack at once, and each would hold on to its whole buffer
+    out.get(..usize::try_from(n).ok().filter(|n| *n > 0)?).map(<[u8]>::to_vec)
+}
+
+fn oodle_export(name: &std::ffi::CStr) -> Option<*mut std::ffi::c_void> {
+    loaded_export(name).or_else(|| crate::xtra_oodle::late().then(|| loaded_export(name)).flatten())
+}
+
+#[cfg(windows)]
+fn loaded_export(name: &std::ffi::CStr) -> Option<*mut std::ffi::c_void> {
     use std::ffi::c_void;
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     #[link(name = "kernel32")]
@@ -1060,10 +1378,10 @@ fn load_oodle() -> Option<Decompress> {
         fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
     }
     let wide = |p: &std::ffi::OsStr| p.encode_wide().chain([0]).collect::<Vec<u16>>();
-    // SAFETY: GetProcAddress on a module whose file has a pinned hash, cast to the signature UAssetTool calls it by
+    // SAFETY: GetProcAddress on a module whose file has a pinned hash
     let export = |lib: *mut c_void| unsafe {
-        let f = GetProcAddress(lib, c"OodleLZ_Decompress".as_ptr().cast());
-        (!f.is_null()).then(|| std::mem::transmute::<*mut c_void, Decompress>(f))
+        let f = GetProcAddress(lib, name.as_ptr().cast());
+        (!f.is_null()).then_some(f)
     };
     // SAFETY: a C wide string and a buffer of the size passed
     unsafe {
@@ -1095,12 +1413,12 @@ fn load_oodle() -> Option<Decompress> {
 }
 
 #[cfg(not(windows))]
-fn load_oodle() -> Option<Decompress> {
+fn loaded_export(_: &std::ffi::CStr) -> Option<*mut std::ffi::c_void> {
     None
 }
 
-fn oodle(input: &[u8], output: &mut [u8]) -> Option<usize> {
-    // only a found library is kept: UAssetTool unpacks its copy on first run, and the next read finds it
+pub(crate) fn oodle(input: &[u8], output: &mut [u8]) -> Option<usize> {
+    // only a found library is kept: UAssetTool can unpack its copy later, and the next read finds it
     static OODLE: OnceLock<Decompress> = OnceLock::new();
     let f = match OODLE.get() {
         Some(f) => *f,
@@ -1129,6 +1447,46 @@ pub(crate) mod tests {
         b.extend(std::iter::repeat_n(0u8, w.div_ceil(4) * h.div_ceil(4) * 16));
         b.extend([trailer_w, h as u32, 1].iter().flat_map(|v| v.to_le_bytes()));
         b
+    }
+
+    #[test]
+    fn a_first_mip_outside_its_package_is_asked_for() {
+        let whole = bc7_package(8, 4, 8);
+        let (data, size) = (whole.len() - 12 - 32, 32);
+        let mut b = whole.clone();
+        b.drain(data..data + size);
+        b[data - 4] = 3;
+        let asked = std::cell::Cell::new(0);
+        let give = |n: usize| { asked.set(n); Some(whole[data..data + size].to_vec()) };
+        assert_eq!(streamed_texture(&b, give), texture(&whole));
+        assert_eq!(asked.get(), 3);
+        assert!(texture(&b).is_none() && streamed_texture(&b, |_| Some(vec![0; 16])).is_none());
+    }
+
+    #[test]
+    fn a_container_kept_open_reads_the_same_and_a_replaced_one_is_told() {
+        use crate::xtra_container_write::{chunk_id, write, Chunk, PACKAGE_DATA};
+        let (tmp, key) = (tempfile::tempdir().unwrap(), [0; 32]);
+        let toc = tmp.path().join("m_P.utoc");
+        let data = |i: u64| (0..100_000 * (i % 3) + 50).map(|n| (n * (i + 3) % 251) as u8).collect::<Vec<u8>>();
+        let put = |all: std::ops::Range<u64>| write(&toc, &all.map(|i| Chunk { id: chunk_id(i, PACKAGE_DATA), path: Some(format!("Marvel/Content/F{i}.uasset")), data: data(i), store: None }).collect::<Vec<_>>(), &|_| None).unwrap();
+        put(0..40);
+        let c = Container::open(&toc, &key).unwrap();
+        let (was, open) = (generation(&toc).unwrap(), c.keep_open().unwrap());
+        std::thread::scope(|s| {
+            for _ in 0..11 {
+                s.spawn(|| for e in 0..40 {
+                    let whole = c.read_entry(e, &key).unwrap();
+                    assert_eq!((open.read_entry(e, &key).as_ref(), open.entry_len(e), open.chunk_id(e)), (Some(&whole), c.entry_len(e), c.chunk_id(e)));
+                    assert_eq!(open.read_entry_range(e, 7, 40, &key).unwrap(), whole[7..47]);
+                });
+            }
+        });
+        assert!(open.read_entry(40, &key).is_none() && open.read_entry_range(0, 40, 11, &key).is_none(), "past the end");
+        // its handles do not keep another from taking its place
+        drop(open);
+        put(0..41);
+        assert!(c.keep_open().is_none() && generation(&toc).unwrap() != was);
     }
 
     #[test]
@@ -1335,6 +1693,91 @@ pub(crate) mod tests {
         assert_eq!(index.package("/Game/a", &[0; 32]).unwrap(), data);
         assert_eq!(index.chunk(&[1; 12], &[0; 32]).unwrap(), data);
         assert!(index.chunk(&[2; 12], &[0; 32]).is_none());
+    }
+
+    #[test]
+    fn tables_in_memory_give_the_same_chunks_without_the_file_and_a_replaced_one_is_told() {
+        let data: Vec<u8> = (0..5000u32).map(|n| (n * 7 % 251) as u8).collect();
+        for key in [None, Some([7u8; 32])] {
+            let tmp = tempfile::tempdir().unwrap();
+            let utoc = write(tmp.path(), &made_with(&data, 64, key.as_ref(), 3));
+            let key = key.unwrap_or_default();
+            let (plain, mut held) = (Container::open(&utoc, &key).unwrap(), Container::open(&utoc, &key).unwrap());
+            held.hold_tables().unwrap();
+            let id = held.toc_at(held.ids_at as u64, 12).unwrap();
+            assert!(matches!(id, std::borrow::Cow::Borrowed(_)));
+            assert_eq!(id.as_ref(), plain.toc_at(plain.ids_at as u64, 12).unwrap().as_ref());
+            assert!(held.toc_at(held.ids_at as u64, usize::MAX).is_none());
+            let _open = (Borrowed::new(std::slice::from_ref(&plain)), Borrowed::new(std::slice::from_ref(&held)));
+            let all = |c: &Container| {
+                let n = u32::try_from(c.unique_entries().unwrap()).unwrap();
+                (0..=n).map(|e| (c.chunk_id(e), c.entry_len(e), c.holds(e), c.read_entry(e, &key), c.read_entry_range(e, 3, 40, &key))).collect::<Vec<_>>()
+            };
+            let was = all(&plain);
+            assert!(was[0].3.is_some() && all(&held) == was);
+            let toc_opened = |c: &Container| c.open.lock().unwrap().idle.contains_key(&None);
+            assert_eq!((toc_opened(&plain), toc_opened(&held)), (true, false), "the tables come from memory");
+            assert!(held.unchanged());
+            rewrite(&utoc, &std::fs::read(&utoc).unwrap(), 5);
+            assert!(!held.unchanged() && plain.read_entry(0, &key).is_none());
+            // the .ucas is still checked at each read
+            rewrite(&utoc.with_extension("ucas"), &std::fs::read(utoc.with_extension("ucas")).unwrap(), 5);
+            assert!(held.read_entry(0, &key).is_none());
+        }
+    }
+
+    #[test]
+    fn files_stay_open_only_while_held_and_a_changed_one_is_still_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data: Vec<u8> = (0..150u8).collect();
+        let m = made(&data, 64);
+        let utoc = write(tmp.path(), &m);
+        let index = Arc::new(Index::open([&utoc], &[0; 32]).unwrap());
+        let read = || index.package("/Game/a", &[0; 32]);
+        let idle = || index.containers[0].open.lock().unwrap().idle.values().map(Vec::len).sum::<usize>();
+        assert_eq!(read().unwrap(), data);
+        assert_eq!(idle(), 0, "nobody holds it");
+        let (first, second) = (Held::new(index.clone()), Held::new(index.clone()));
+        assert_eq!(read().unwrap(), data);
+        let kept = idle();
+        assert!(kept > 0);
+        assert_eq!(read().unwrap(), data);
+        assert_eq!(idle(), kept, "the same handles serve the next read");
+        drop(first);
+        assert_eq!(idle(), kept, "one holder is left");
+        rewrite(&tmp.path().join("t.ucas"), &m.ucas, 5);
+        assert!(read().is_none(), "a part rewritten under an open handle");
+        drop(second);
+        assert_eq!(idle(), 0);
+    }
+
+    #[test]
+    fn a_held_container_can_be_replaced_moved_and_deleted_and_the_new_one_is_another_generation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (old, new): (Vec<u8>, Vec<u8>) = ((0..150u8).collect(), (0..150u8).rev().collect());
+        let utoc = write(tmp.path(), &made(&old, 64));
+        let index = Arc::new(Index::open([&utoc], &[0; 32]).unwrap());
+        let _held = Held::new(index.clone());
+        let read = |i: &Index| i.package("/Game/a", &[0; 32]);
+        assert_eq!(read(&index).unwrap(), old);
+        assert!(index.containers[0].open.lock().unwrap().idle.len() > 1, "both files are open");
+        let was = generation(&utoc).unwrap();
+        let other = tmp.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        let next = write(&other, &made(&new, 64));
+        // the same lengths, so only the time tells them apart
+        for x in ["ucas", "utoc"] {
+            rewrite(&next.with_extension(x), &std::fs::read(next.with_extension(x)).unwrap(), 5);
+            std::fs::rename(next.with_extension(x), utoc.with_extension(x)).unwrap();
+        }
+        assert_ne!(generation(&utoc).unwrap(), was, "what is read ahead is asked for by the generation");
+        assert_eq!(read(&Index::open([&utoc], &[0; 32]).unwrap()).unwrap(), new);
+        let third = Arc::new(Index::open([&utoc], &[0; 32]).unwrap());
+        let _third = Held::new(third.clone());
+        assert_eq!(read(&third).unwrap(), new);
+        std::fs::rename(&utoc, tmp.path().join("moved.utoc")).unwrap();
+        std::fs::remove_file(utoc.with_extension("ucas")).unwrap();
+        assert!(!utoc.exists() && !utoc.with_extension("ucas").exists());
     }
 
     #[test]
@@ -1606,6 +2049,9 @@ pub(crate) mod tests {
             let n = 1 + next(&mut seed) as usize % 12;
             let path: String = (0..n).map(|_| tokens[next(&mut seed) as usize % tokens.len()]).collect();
             assert_eq!(lookup_key(&path), lookup_key_reference(&path), "{path:?}");
+            for raw in [format!("Marvel/Content/{path}.uasset"), format!("/Game/{path}"), format!("Marvel/Content/{path}.umap")] {
+                assert_eq!(lookup_key(&raw), lookup_key_reference(&raw), "{raw:?}");
+            }
         }
         for path in ["", "/", "..", "Marvel/Content", "/Game/A/B.B", "Engine/Content/E.uasset", "a\\b\\Content\\c.umap"] {
             assert_eq!(lookup_key(path), lookup_key_reference(path), "{path:?}");

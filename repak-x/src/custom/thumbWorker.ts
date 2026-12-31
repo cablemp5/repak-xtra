@@ -114,13 +114,23 @@ if (typeof document === 'undefined') { // in the worker
 type Slot = {
   worker: Worker | null | undefined
   waiting: Map<number, { ask: Ask; done: (copy: Blob | null) => void; fail: (e: unknown) => void }>
+  idle?: number
 }
 const stillSlot: Slot = { worker: undefined, waiting: new Map() }
 const clipSlot: Slot = { worker: undefined, waiting: new Map() }
 let asked = 0
 
+const IDLE_MS = 30_000
+/** An unused worker gives its memory back: the next copy starts another. One that is gone or still busy stays as it is. */
+function rest(slot: Slot) {
+  if (!slot.worker || slot.waiting.size) return
+  slot.worker.terminate()
+  slot.worker = undefined
+}
+
 function away(job: Omit<Ask, 'id'>): Promise<Blob | null> {
   const slot = job.clip ? clipSlot : stillSlot
+  clearTimeout(slot.idle)
   if (slot.worker === undefined) {
     try {
       slot.worker = new Worker(new URL('./thumbWorker.ts', import.meta.url), { type: 'module' })
@@ -128,6 +138,9 @@ function away(job: Omit<Ask, 'id'>): Promise<Blob | null> {
         const w = slot.waiting.get(e.data.id)
         if (!w) return
         slot.waiting.delete(e.data.id)
+        clearTimeout(slot.idle)
+        // oxlint-disable-next-line no-restricted-properties -- a real delay: idle time has no event
+        slot.idle = window.setTimeout(rest, IDLE_MS, slot)
         if (e.data.failed) w.fail(new Error('no copy'))
         else w.done(e.data.copy ?? null)
       }
@@ -146,3 +159,17 @@ function away(job: Omit<Ask, 'id'>): Promise<Blob | null> {
 export const smallCopyAway = (blob: Blob, width: number, animated: boolean, boost = '') => away({ blob, width, animated, boost })
 /** smallClip off the page's thread, the same way. */
 export const smallClipAway = (blob: Blob, width: number, boost = '', effects = false) => away({ blob, width, animated: true, boost, clip: true, effects })
+
+if (import.meta.env.DEV && typeof document !== 'undefined') {
+  let ended = 0
+  const worker = { terminate: () => { ended++ } } as unknown as Worker
+  const slot: Slot = { worker, waiting: new Map([[1, { ask: { id: 1, blob: new Blob(), width: 1, animated: false, boost: '' }, done: () => undefined, fail: () => undefined }]]) }
+  rest(slot)
+  console.assert(ended === 0 && slot.worker === worker, 'thumbWorker: a worker with a copy to make is never ended')
+  slot.waiting.clear()
+  rest(slot)
+  console.assert(ended === 1 && slot.worker === undefined, 'thumbWorker: an idle worker ends, and the next copy starts another')
+  slot.worker = null
+  rest(slot)
+  console.assert(ended === 1 && slot.worker === null, 'thumbWorker: one that could not start is not tried again')
+}

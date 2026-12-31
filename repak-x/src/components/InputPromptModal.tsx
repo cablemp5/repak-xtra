@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { VscClose, VscNewFolder } from 'react-icons/vsc';
 import { useDialogFocus } from '../custom/dialogFocus';
+import { NameWarning, nameProblem } from '../custom/typedName';
 import './InputPromptModal.css';
 
 type InputPromptModalProps = {
@@ -14,6 +15,8 @@ type InputPromptModalProps = {
     onConfirm: (value: string) => void;
     onCancel: () => void;
     initialValue?: string;
+    /** The value names a folder, so what Windows refuses is said here */
+    isFolderName?: boolean;
     accentColor?: string;
     mode?: 'input' | 'confirm' | 'choice';
     description?: string;
@@ -48,6 +51,7 @@ const InputPromptModal = ({
     onConfirm,
     onCancel,
     initialValue = '',
+    isFolderName = false,
     accentColor = '',
     mode = 'input',
     children,
@@ -71,11 +75,12 @@ const InputPromptModal = ({
         }
     }, [isOpen, initialValue]);
 
+    const problem = mode === 'input' && isFolderName ? nameProblem(value) : null;
     const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         if (mode === 'confirm') {
             onConfirm('');
-        } else if (value.trim()) {
+        } else if (value.trim() && !problem) {
             onConfirm(value.trim());
         }
     };
@@ -141,15 +146,19 @@ const InputPromptModal = ({
                             ) : mode === 'confirm' ? (
                                 <p className="prompt-description">{description}</p>
                             ) : (
-                                <input
-                                    ref={inputRef}
-                                    type="text"
-                                    value={value}
-                                    onChange={(e) => setValue(e.target.value)}
-                                    placeholder={placeholder}
-                                    className="prompt-input"
-                                    autoFocus
-                                />
+                                <>
+                                    <input
+                                        ref={inputRef}
+                                        type="text"
+                                        value={value}
+                                        onChange={(e) => setValue(e.target.value)}
+                                        placeholder={placeholder}
+                                        aria-invalid={Boolean(problem)}
+                                        className="prompt-input"
+                                        autoFocus
+                                    />
+                                    {problem && <NameWarning>{problem}</NameWarning>}
+                                </>
                             )}
 
                             {/* Actions */}
@@ -166,7 +175,7 @@ const InputPromptModal = ({
                                     <button
                                         type="submit"
                                         className="prompt-btn prompt-btn-confirm"
-                                        disabled={mode === 'input' && !value.trim()}
+                                        disabled={mode === 'input' && (!value.trim() || Boolean(problem))}
                                         title={mode === 'input' && !value.trim() ? 'Type a name first' : undefined}
                                     >
                                         {confirmText}

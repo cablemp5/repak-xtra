@@ -47,6 +47,17 @@ fn check(entries: impl IntoIterator<Item = String>, archive: &str, out: Option<&
     Ok(())
 }
 
+/// A listed container path as it is unpacked: some mods carry the mount's way up a second time.
+pub(crate) fn unmounted(raw: &str) -> &str {
+    raw.strip_prefix("Marvel/../../../").unwrap_or(raw)
+}
+
+/// Refuses a container whose file list would leave any output folder. A list that cannot be read is left to whoever reads the mod.
+pub(crate) fn check_iostore(utoc: &Path) -> Result<(), String> {
+    let files = crate::xtra_iostore_read::Container::open(utoc, &crate::xtra_iostore_read::aes_key()).ok().and_then(|c| c.files()).unwrap_or_default();
+    check(files.iter().map(|f| unmounted(&f.raw).to_string()), &utoc.to_string_lossy(), None)
+}
+
 /// a folder on the way to the entry must not be a junction or symlink, which could point anywhere
 pub(crate) fn through_link(out: &Path, entry: &str) -> Result<(), String> {
     let mut at = out.to_path_buf();
@@ -61,7 +72,7 @@ pub(crate) fn through_link(out: &Path, entry: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn is_link(m: &std::fs::Metadata) -> bool {
+pub(crate) fn is_link(m: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -73,21 +84,98 @@ fn is_link(m: &std::fs::Metadata) -> bool {
     }
 }
 
+/// Whether `aes_key` is the game's and the native readers go first.
+fn here(aes_key: Option<&str>) -> bool {
+    aes_key == Some(crate::install_mod::AES_KEY_HEX) && crate::xtra_native_route::enabled()
+}
+
+fn listed(file_path: &str, aes_key: Option<&str>) -> Result<Vec<String>, String> {
+    if here(aes_key) {
+        return crate::xtra_details_direct::pak_list(Path::new(file_path)).map(|l| l.files.into_iter().map(|e| e.path).collect());
+    }
+    uasset_toolkit::list_pak_files(file_path, aes_key).map_err(|e| e.to_string())
+}
+
 /// Refuses a PAK whose file list would leave any output folder (for conversions that unpack inside the tool).
 pub fn check_pak(file_path: &str, aes_key: Option<&str>) -> Result<(), String> {
-    let files = uasset_toolkit::list_pak_files(file_path, aes_key).map_err(|e| format!("Could not read {file_path}: {e}"))?;
+    let files = listed(file_path, aes_key).map_err(|e| format!("Could not read {file_path}: {e}"))?;
     check(files, file_path, None)
+}
+
+/// Lets `write` fill a folder of its own, and moves its files into `out` once all are there. An error leaves `out` as it was.
+fn whole<T>(out: &Path, write: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
+    let failed = |e: &dyn std::fmt::Display| format!("{} could not be filled: {e}", out.display());
+    std::fs::create_dir_all(out).map_err(|e| failed(&e))?;
+    let own = tempfile::Builder::new().prefix(".unpack-").tempdir_in(out).map_err(|e| failed(&e))?;
+    let done = write(own.path())?;
+    let old = tempfile::Builder::new().prefix(".before-").tempdir_in(out).map_err(|e| failed(&e))?;
+    // each file and folder that came in, and where the file it took the place of is
+    let mut placed: Vec<(std::path::PathBuf, Option<std::path::PathBuf>)> = Vec::new();
+    let moved = walkdir::WalkDir::new(own.path()).min_depth(1).into_iter().try_for_each(|e| {
+        let e = e.map_err(|e| failed(&e))?;
+        let to = out.join(e.path().strip_prefix(own.path()).map_err(|e| failed(&e))?);
+        if e.file_type().is_dir() {
+            if !to.is_dir() {
+                std::fs::create_dir(&to).map_err(|e| failed(&e))?;
+                placed.push((to, None));
+            }
+            return Ok(());
+        }
+        if to.is_dir() {
+            return Err(failed(&format!("{} is a folder", to.display())));
+        }
+        let mut was = None;
+        if to.exists() {
+            let kept = old.path().join(placed.len().to_string());
+            std::fs::rename(&to, &kept).map_err(|e| failed(&e))?;
+            was = Some(kept);
+        }
+        placed.push((to.clone(), was));
+        // a scanner can hold a file that was just written
+        std::fs::rename(e.path(), &to).or_else(|_| std::fs::copy(e.path(), &to).map(drop)).map_err(|e| failed(&e))
+    });
+    let Err(why) = moved else { return Ok(done) };
+    let mut lost = false;
+    for (to, was) in placed.into_iter().rev() {
+        let _ = if to.is_dir() { std::fs::remove_dir(&to) } else { std::fs::remove_file(&to) };
+        lost |= was.is_some_and(|was| std::fs::rename(was, &to).is_err());
+    }
+    // the only copy of a file that could not go back
+    Err(if lost { format!("{why}. Files that were there before are in {}", old.into_path().display()) } else { why })
+}
+
+fn unpack_here(pak: &Path, out: &Path) -> Result<usize, String> {
+    whole(out, |to| crate::xtra_pak_index::unpack(pak, &crate::xtra_iostore_read::aes_key(), to).ok_or_else(|| "the .pak could not be unpacked".into()))
 }
 
 /// uasset_toolkit::extract_pak_all after checking every path the PAK lists.
 pub fn extract_pak_all(file_path: &str, output_path: &str, aes_key: Option<&str>) -> Result<usize, String> {
-    let files = uasset_toolkit::list_pak_files(file_path, aes_key).map_err(|e| e.to_string())?;
-    check(files, file_path, Some(Path::new(output_path)))?;
+    check(listed(file_path, aes_key)?, file_path, Some(Path::new(output_path)))?;
+    if here(aes_key) {
+        match unpack_here(Path::new(file_path), Path::new(output_path)) {
+            Ok(n) => return Ok(n),
+            Err(e) => log::info!("{file_path} is not unpacked here: {e}"),
+        }
+    }
+    crate::xtra_switches::tool_may()?;
     uasset_toolkit::extract_pak_all(file_path, output_path, aes_key).map_err(|e| e.to_string())
 }
 
-/// uasset_toolkit::extract_iostore after checking every package path the .utoc lists.
-pub fn extract_iostore(file_path: &str, output_path: &str, aes_key: Option<&str>) -> Result<usize, String> {
+/// uasset_toolkit::extract_iostore after checking every package path the .utoc lists. `paks` is the game's folder, for the objects a mod only points at.
+pub fn extract_iostore(file_path: &str, output_path: &str, aes_key: Option<&str>, paks: Option<&Path>) -> Result<usize, String> {
+    if crate::xtra_native_route::enabled() {
+        let (file, out) = (Path::new(file_path), Path::new(output_path));
+        let paks = crate::xtra_broken::paks_dir(file).or_else(|| paks.map(Path::to_path_buf));
+        let plan = paks.ok_or("Set the game folder in Setup first".to_string()).and_then(|p| crate::xtra_unpack::Plan::of(file, &p));
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        if let Some(plan) = crate::xtra_native_route::or_tool(&name, plan)? {
+            check(plan.paths(), file_path, Some(out))?;
+            if let Some(n) = crate::xtra_native_route::or_tool(&name, whole(out, |to| plan.write(to)))? {
+                return Ok(n);
+            }
+        }
+    }
+    check_iostore(Path::new(file_path))?;
     // IoStore paths are virtual ("/Game/..."): one leading "/" is theirs, a second still fails the check
     let files = crate::utoc_utils::read_utoc(Path::new(file_path))
         .into_iter()
@@ -108,6 +196,39 @@ mod tests {
         for bad in ["../outside.txt", "Marvel/../../x", "..\\x", "C:/x", "a/C:x", "a/b.txt:stream", "a/CON.txt", "a/nul", "a/b./c", "a/b /c", "a//b", "", "/", "a/./b", "/x/y", "//h/s/x", "\\x\\y", "\\x", "/Game/Marvel/X.uasset", "/a\\b"] {
             assert!(!safe_entry(bad), "accepted {bad:?}");
         }
+    }
+
+    #[test]
+    fn an_unpack_that_fails_leaves_the_folder_as_it_was() {
+        let d = tempfile::tempdir().unwrap();
+        let (pak, out) = (d.path().join("m.pak"), d.path().join("out"));
+        let save = |files: &[(&str, &[u8])]| crate::xtra_pak_write::save(&pak, "../../../", 0, files.iter().map(|(p, b)| Ok((p.to_string(), std::borrow::Cow::Borrowed(*b))))).unwrap();
+        let files = || {
+            let mut all: Vec<String> = walkdir::WalkDir::new(&out).into_iter().flatten().filter(|e| e.file_type().is_file()).map(|e| e.path().strip_prefix(&out).unwrap().to_string_lossy().replace('\\', "/")).collect();
+            all.sort();
+            all
+        };
+        save(&[("M/a.bin", b"new"), ("M/b.bin", b"b")]);
+        std::fs::create_dir_all(out.join("M")).unwrap();
+        std::fs::write(out.join("M/a.bin"), b"old").unwrap();
+        assert_eq!(unpack_here(&pak, &out), Ok(2));
+        assert_eq!((files(), std::fs::read(out.join("M/a.bin")).unwrap()), (vec!["M/a.bin".to_string(), "M/b.bin".into()], b"new".to_vec()), "written over what was there");
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1, "its own folder is gone");
+        // one of the two cannot be written, whichever comes first
+        save(&[("M/c", b"c"), ("M/c/d.bin", b"d")]);
+        assert!(unpack_here(&pak, &out).is_err());
+        assert_eq!(files(), ["M/a.bin", "M/b.bin"]);
+        // all is read, and the second cannot be put in place
+        save(&[("N/a.bin", b"a"), ("N/b.bin", b"b")]);
+        std::fs::create_dir_all(out.join("N/b.bin")).unwrap();
+        assert!(unpack_here(&pak, &out).is_err());
+        assert_eq!(files(), ["M/a.bin", "M/b.bin"]);
+        // the first takes the place of an older file, a new folder comes in, and the last cannot be put in place
+        save(&[("M/a.bin", b"newer"), ("M/new/x.bin", b"x"), ("N/b.bin", b"b")]);
+        assert!(unpack_here(&pak, &out).is_err());
+        assert_eq!((files(), std::fs::read(out.join("M/a.bin")).unwrap()), (vec!["M/a.bin".to_string(), "M/b.bin".into()], b"new".to_vec()), "what was there is back");
+        assert!(!out.join("M/new").exists());
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2, "no folder of its own stays");
     }
 
     #[test]
@@ -132,6 +253,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[test]
+    fn a_container_listing_a_file_outside_is_refused_before_the_tool_is_asked() {
+        let d = tempfile::tempdir().unwrap();
+        let mut made = crate::xtra_iostore_read::tests::made(b"x", 16);
+        let at = made.utoc.windows(15).position(|w| w == b"Marvel/Content/").unwrap();
+        made.utoc[at..at + 15].copy_from_slice(b"Marvel/../../x/");
+        let utoc = d.path().join("Out_P.utoc");
+        std::fs::write(&utoc, &made.utoc).unwrap();
+        std::fs::write(utoc.with_extension("ucas"), &made.ucas).unwrap();
+        let said = extract_iostore(&utoc.to_string_lossy(), &d.path().join("out").to_string_lossy(), None, None).unwrap_err();
+        assert!(said.starts_with("Out_P.utoc lists a file outside its own folders"), "{said}");
+    }
+
     /// lists every mod in REPAKXTRA_MODS and never unpacks; needs UAssetTool.dll beside the test exe
     #[test]
     #[ignore]
@@ -144,7 +278,7 @@ mod tests {
             let r = if lower.ends_with(".utoc") {
                 utocs += 1;
                 let files = crate::utoc_utils::read_utoc(e.path()).into_iter().map(|x| x.file_path);
-                check(files, &p, None)
+                check(files, &p, None).and_then(|()| check_iostore(e.path()))
             } else if lower.ends_with(".pak") || lower.ends_with(".bak_repak") {
                 paks += 1;
                 check_pak(&p, Some(crate::install_mod::AES_KEY_HEX))

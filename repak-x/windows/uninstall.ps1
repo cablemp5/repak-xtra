@@ -142,6 +142,7 @@ function Remove-EmptyFolder([string]$Path) {
 }
 
 $gameReceipt = Join-Path $store 'managed-game-path.txt'
+$records = Join-Path $store 'repakxtra-builtins.json'
 
 function Get-SavedGamePaths {
     $state = Join-Path $store 'repakxtra-state.json'
@@ -155,6 +156,15 @@ function Get-SavedGamePaths {
         if ($current -is [string] -and $current -and $current -notmatch '[\r\n]') {
             $paths += $current.Replace('/', '\')
         }
+    }
+    # Every mods folder a built-in went into, also from an install the app was switched away from.
+    Assert-PlainPath $records
+    if ([IO.File]::Exists($records)) {
+        try {
+            foreach ($one in ([IO.File]::ReadAllText($records) | ConvertFrom-Json).PSObject.Properties) {
+                if ($one.Value.folders) { $paths += @($one.Value.folders.PSObject.Properties | ForEach-Object { $_.Name }) }
+            }
+        } catch { if ($Game) { throw } }
     }
     foreach ($entry in ($paths | Sort-Object -Unique)) {
         # An invalid old receipt must not block cleanup at the other locations.
@@ -173,9 +183,8 @@ function Remove-GameFiles([string]$path) {
     if ($path -match '^(?<mods>.+\\~mods)(?:\\|$)') { $mods = $Matches.mods }
     $folder = Join-Path $mods '.repakxtra-builtin'
     Assert-PlainPath $folder
-    $records = Join-Path $store 'repakxtra-builtins.json'
     $ids = @()
-    if ($Mode -eq 'last') { $ids += 'skip-intro-movies', 'attack-or-defend', 'full-color-mvps' }
+    if ($Mode -eq 'last') { $ids += 'skip-intro-movies', 'attack-or-defend', 'full-color-mvps', 'stretched-hud', 'stretched-view' }
 
     Assert-PlainPath $records
     if ([IO.File]::Exists($records)) {
@@ -214,15 +223,18 @@ function Remove-SavedData {
         'repakxtra-details-cache.json','repakxtra-game-containers.json','repakxtra-anim-checked.json','repakxtra-layout-checked.json',
         'repakxtra-mesh-checked-v2.json','repakxtra-mesh-unjudged.json','ko-heroes.json','repakxtra-vfx-check-scan-v2.json','repakxtra-vfx-checked.json','repakxtra-vfx-layout-v2.json',
         'repakxtra-vfx-outcomes.json','repakxtra-vfx-unjudged.json','repakxtra-safe-off.json','repakxtra-clear-at-start.json',
-        'repakxtra-deep-found.json','repakxtra-made-for.json','repakxtra-galacta.json','zip-move.json',
+        'repakxtra-scan-native.json','repakxtra-scan-pass.json','repakxtra-vfx-checked.native.json','repakxtra-layout-moves.json',
+        'repakxtra-moved-objects.json','repakxtra-reading-mod.txt','repakxtra-deep-found.json','repakxtra-made-for.json','repakxtra-mod-families.json','repakxtra-galacta.json','zip-move.json',
         'preview-rim.json','preview-kit-latest.json','blender.json','hero_cache.json','character_data.json','character_data_last_check.txt',
         'vfx_settings.json','repak_vfx.log','repak_vfx.log.old','install_debug.log','extract_pak_debug.log') {
         Remove-OwnedFile (Join-Path $store $name)
     }
+    if ([IO.Directory]::Exists($store)) { foreach ($kept in [IO.Directory]::GetFiles($store, 'sound-merges.json.damaged*')) { if ([IO.Path]::GetFileName($kept) -match '^sound-merges\.json\.damaged(?:-\d+)?$') { Remove-OwnedFile $kept } } }
     # A later game cleanup still needs the built-in receipts if game files were kept.
     if ($Game -and $result -eq 'ok') {
         Remove-OwnedFile (Join-Path $store 'repakxtra-builtins.json')
         Remove-OwnedFile (Join-Path $store 'repakxtra-builtins.json.tmp')
+        if ([IO.Directory]::Exists($store)) { foreach ($kept in [IO.Directory]::GetFiles($store, 'repakxtra-builtins.json.damaged*')) { if ([IO.Path]::GetFileName($kept) -match '^repakxtra-builtins\.json\.damaged(?:-\d+)?$') { Remove-OwnedFile $kept } } }
     }
     # Keep the carry-over marker so a reinstall cannot import the legacy profile again.
     Remove-EmptyFolder $web
@@ -237,7 +249,12 @@ try {
     $lock = [Threading.Mutex]::new($true, "$profileId-sim", [ref]$created)
     if (!$created -or [Diagnostics.Process]::GetProcessesByName('Marvel-Win64-Shipping').Length) { throw 'In use' }
     $result = 'ok'
-    if ($Game) { foreach ($path in (Get-SavedGamePaths)) { Remove-GameFiles $path } }
+    if ($Game) {
+        $failed = $null
+        # One folder that cannot be cleaned does not keep the others from it, and all records stay.
+        foreach ($path in (Get-SavedGamePaths)) { try { Remove-GameFiles $path } catch { $failed = $_ } }
+        if ($failed) { throw $failed }
+    }
     if ($Game -and $Mode -eq 'last' -and $result -eq 'ok') { Remove-OwnedFile $gameReceipt }
     if ($Data) { Remove-SavedData }
     Remove-EmptyFolder $store

@@ -19,8 +19,10 @@ pub struct Merged {
     carried: usize,
     /// rows or keys only the mod has, added
     added: usize,
-    /// properties left as the game's (an object reference by import)
+    /// object references by import left as the game's
     kept: usize,
+    /// values left out where the game's row has none
+    left_out: usize,
     error: Option<String>,
 }
 
@@ -31,6 +33,41 @@ fn table(j: &mut Value) -> Option<&mut Value> {
 /// A property holding an object reference by import index (soft references are names, and move fine).
 fn is_import_ref(v: &Value) -> bool {
     v.to_string().replace("SoftObjectPropertyData", "").contains("ObjectPropertyData, UAssetAPI")
+}
+
+/// An object property that names no object, as one the game's row leaves out does.
+fn is_no_object(p: &Value) -> bool {
+    is_import_ref(p) && matches!(p.get("Value"), Some(v) if v.is_null() || v == 0)
+}
+
+/// An object's whole path by its number in `j`, which another file can give another object.
+fn object(j: &Value, number: i64) -> Option<Value> {
+    let (mut at, mut path) = (number, Vec::new());
+    for _ in 0..64 {
+        if at == 0 { return Some(Value::Array(path)); }
+        let list = if at < 0 { "Imports" } else { "Exports" };
+        let o = j.get(list)?.get(usize::try_from(at.unsigned_abs()).ok()? - 1)?;
+        path.push(Value::String(o.get("ObjectName")?.as_str().filter(|s| !s.is_empty())?.to_lowercase()));
+        at = o.get("OuterIndex")?.as_i64()?;
+    }
+    None
+}
+
+/// A value of `j` with each object it holds as what it names.
+fn meaning(j: &Value, v: &Value) -> Option<Value> {
+    match v {
+        Value::Array(all) => all.iter().map(|v| meaning(j, v)).collect::<Option<Vec<_>>>().map(Value::Array),
+        Value::Object(o) => {
+            let reference = o.get("$type").and_then(Value::as_str).is_some_and(|t| t.contains("ObjectPropertyData, UAssetAPI") && !t.contains("SoftObject"));
+            let mut out = serde_json::Map::new();
+            for (k, v) in o {
+                let value = if reference && k == "Value" && !v.is_null() { object(j, v.as_i64()?)? } else { meaning(j, v)? };
+                out.insert(k.clone(), value);
+            }
+            Some(Value::Object(out))
+        }
+        _ => Some(v.clone()),
+    }
 }
 
 /// The mod's table values onto the game's table (both decoded with today's USMAP). The game's JSON, merged, and counts.
@@ -65,12 +102,15 @@ fn merge(game: &Value, ours: &Value) -> Result<(Value, Merged), String> {
                     let mut changed = false;
                     if let (Some(gp), Some(mp)) = (gr.get_mut("Value").and_then(Value::as_array_mut), mr.get("Value").and_then(Value::as_array)) {
                         for p in mp {
-                            let Some(slot) = gp.iter_mut().find(|g| g.get("Name") == p.get("Name")) else { continue };
-                            if slot == p {
+                            let Some(slot) = gp.iter_mut().find(|g| g.get("Name") == p.get("Name")) else {
+                                m.left_out += usize::from(!is_no_object(p));
+                                continue;
+                            };
+                            if is_import_ref(p) {
+                                m.kept += usize::from(!matches!((meaning(game, slot), meaning(ours, p)), (Some(a), Some(b)) if a == b));
                                 continue;
                             }
-                            if is_import_ref(p) {
-                                m.kept += 1;
+                            if slot == p {
                                 continue;
                             }
                             *slot = p.clone();
@@ -184,6 +224,44 @@ mod tests {
     }
     fn prop(name: &str, ty: &str, v: Value) -> Value {
         json!({ "$type": format!("UAssetAPI.PropertyTypes.Objects.{ty}PropertyData, UAssetAPI"), "Name": name, "Value": v })
+    }
+
+    #[test]
+    fn a_value_the_games_row_leaves_out_is_told() {
+        let (game, ours) = [json!([]), json!([prop("Speed", "Float", json!(2.5))])].map(|p| dt(vec![row("Mood_1", p)], &["Mood_1"])).into();
+        let (out, m) = merge(&game, &ours).unwrap();
+        assert_eq!((m.carried, m.added, m.kept, m.left_out), (0, 0, 0, 1), "told, and nothing Strict refuses");
+        assert_eq!(out, game);
+        for (object, told) in [(json!(0), 0), (Value::Null, 0), (json!(-9), 1)] {
+            let ours = dt(vec![row("Mood_1", json!([prop("Icon", "Object", object)]))], &["Mood_1"]);
+            let (out, m) = merge(&game, &ours).unwrap();
+            assert_eq!((m.kept, m.left_out, out), (0, told, game.clone()));
+        }
+    }
+
+    #[test]
+    fn an_object_is_the_same_by_what_it_names_not_by_its_number() {
+        let with = |imports: &[(&str, i64)], value: Value| {
+            let mut j = dt(vec![row("Mood_1", json!([value]))], &["Mood_1"]);
+            j["Imports"] = imports.iter().map(|(n, outer)| json!({ "ObjectName": n, "OuterIndex": outer })).collect();
+            j
+        };
+        let icon = |i: i64| prop("Icon", "Object", json!(i));
+        let list = |i: i64| prop("Icons", "Array", json!([icon(i)]));
+        let stock = [("/Game/Stock", 0), ("Icon", -1)];
+        for of in [&icon as &dyn Fn(i64) -> Value, &list] {
+            let game = with(&stock, of(-2));
+            let kept = |ours: Value| merge(&game, &ours).unwrap().1.kept;
+            assert_eq!(kept(with(&[("/Game/Mine", 0), ("Icon", -1)], of(-2))), 1, "the same number, in another package");
+            assert_eq!(kept(with(&[("Row", 0), ("/Game/Stock", 0), ("Icon", -2)], of(-3))), 0, "another number for the same object");
+            assert_eq!(kept(with(&stock, of(-2))), 0);
+        }
+    }
+
+    #[test]
+    fn an_object_of_the_same_package_with_no_clear_path_is_counted() {
+        let unknown = dt(vec![row("Mood_1", json!([prop("Icon", "Object", json!(-2))]))], &["Mood_1"]);
+        assert_eq!(merge(&unknown, &unknown).unwrap().1.kept, 1);
     }
 
     #[test]

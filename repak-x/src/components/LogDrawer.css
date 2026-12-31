@@ -374,24 +374,6 @@
   gap: 2px;
 }
 
-.log-drawer-scroll::-webkit-scrollbar {
-  width: 8px;
-}
-
-.log-drawer-scroll::-webkit-scrollbar-track {
-  background: var(--bg-dark);
-  border-radius: 4px;
-}
-
-.log-drawer-scroll::-webkit-scrollbar-thumb {
-  background: var(--bg-lighter);
-  border-radius: 4px;
-}
-
-.log-drawer-scroll::-webkit-scrollbar-thumb:hover {
-  background: var(--text-secondary);
-}
-
 .log-drawer-line {
   display: flex;
   align-items: flex-start;

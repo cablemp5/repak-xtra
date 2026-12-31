@@ -84,30 +84,19 @@ if ($Release) {
 # so the submodule stays upstream's and this script's clean-main check still passes
 . .\uassettool-patches\apply.ps1
 if ($SkipTools) {
-    foreach ($tool in @('target\uassettool\UAssetTool.dll', 'target\uassettool-cli\UAssetTool.exe')) {
-        if (-not (Test-Path -LiteralPath $tool)) { throw "Cannot reuse missing tool: $tool. Build once without -SkipTools." }
-    }
-    # Both editions build into the same folders from different patch sets: reuse only tools built from this one
-    foreach ($dir in 'uassettool', 'uassettool-cli') { # both: a restore stopped by a held tool can leave a mixed pair
-        $stamp = Get-Content -Raw -LiteralPath "target\$dir\UAssetTool.source" -ErrorAction SilentlyContinue
-        if ((("$stamp".Trim()) -split "`r?`n")[0] -ne (Get-UatSourceId)) { throw 'The built tools come from another source (the other edition, or older patches). Build once without -SkipTools.' }
-    }
+    if (-not (Test-Path -LiteralPath target\uassettool\UAssetTool.dll)) { throw 'Cannot reuse missing tool: target\uassettool\UAssetTool.dll. Build once without -SkipTools.' }
+    # Both editions build into the same folder from different patch sets: reuse only a tool built from this one
+    $stamp = Get-Content -Raw -LiteralPath target\uassettool\UAssetTool.source -ErrorAction SilentlyContinue
+    if ((("$stamp".Trim()) -split "`r?`n")[0] -ne (Get-UatSourceId)) { throw 'The built tool comes from another source (the other edition, or older patches). Build once without -SkipTools.' }
 } elseif (-not $Release -and (Restore-UatCache $PSScriptRoot)) {
-    Write-Host 'UAssetTool: reused both tools built from this source (target\uassettool-<source id>-<publish>).'
+    Write-Host 'UAssetTool: reused the tool built from this source (target\uassettool-<source id>-<publish>).'
 } else {
 # A fresh folder each time, so no file of another edition's or an older build is copied into this one
-Remove-Item target\uassettool, target\uassettool-cli -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item target\uassettool -Recurse -Force -ErrorAction SilentlyContinue
+# The library holds both of .NET's collectors: the app keeps the small one, the command line asks for the server one (cli.rs)
 Use-UatPatches {
     Remove-Item UAssetToolRivals\src\UAssetTool\obj, UAssetToolRivals\src\UAssetTool\bin -Recurse -Force -ErrorAction SilentlyContinue
-    Run { dotnet publish UAssetToolRivals/src/UAssetTool/UAssetToolNative.csproj -c Release -r win-x64 -p:DebugType=none -p:DebugSymbols=false -o target/uassettool }
-    # UAssetTool's command line from the same source, native (no .NET install needed): the app runs it for IoStore extracts,
-    # which it does in parallel where the library's JSON request goes one package at a time (xtra_uat_cli.rs, 2.8x faster).
-    # The native link step looks for vswhere, which lives in the Visual Studio Installer folder
-    $vsInstaller = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
-    if ((Test-Path $vsInstaller) -and ($env:PATH -notlike "*$vsInstaller*")) { $env:PATH = "$vsInstaller;$env:PATH" }
-    # TrimMode=partial, as the library's project sets it: a full trim strips the field metadata UAssetAPI copies by
-    # reflection (Export.ConvertToChildExport), and packing (create_mod_iostore) then failed on every asset
-    Run { dotnet publish UAssetToolRivals/src/UAssetTool/UAssetTool.csproj -c Release -r win-x64 -p:PublishAot=true -p:TrimMode=partial -p:PublishSingleFile=false -p:IlcOptimizationPreference=Speed -p:DebugType=none -p:DebugSymbols=false -o target/uassettool-cli }
+    Run { dotnet publish UAssetToolRivals/src/UAssetTool/UAssetToolNative.csproj -c Release -r win-x64 -p:FullRuntimeName=Runtime.ServerGC -p:DebugType=none -p:DebugSymbols=false -o target/uassettool }
 }
 Write-UatSource
 if ($Test) { Save-UatCache $PSScriptRoot } # never a release's step: a cache error must not stop one
@@ -147,7 +136,9 @@ Copy-Item target\x86_64-pc-windows-msvc\$cargoProfile\REPAK-X.exe "$out\$exeName
 Remove-Item "$out\UAssetTool.source" -ErrorAction SilentlyContinue # never an older build's stamp beside these tools
 Copy-Item target\uassettool\* $out -Recurse -Force
 Remove-Item "$out\*.pdb", "$out\UAssetTool.exe", "$out\REPAK-X.exe" -ErrorAction SilentlyContinue
-Copy-Item target\uassettool-cli\UAssetTool.exe "$out\uassettool-cli.exe" -Force
+# Its command line is a small program that runs the UAssetTool.dll beside it in a process of its own (uasset_toolkit\uasset_app\src\cli.rs)
+Copy-Item target\x86_64-pc-windows-msvc\$cargoProfile\uassettool-cli.exe $out -Force
+Copy-Item target\x86_64-pc-windows-msvc\$cargoProfile\uassettool-cli.exe target\uassettool -Force # the workspace's own (xtra_uat_cli.rs)
 Copy-Item repak-x\src\data\character_data.json "$out\data" -Force
 & "$PSScriptRoot\repak-x\scripts\stage-preview-reader.ps1" -DataDir "$out\data"
 Copy-Item repak-x\src\xtra_wem.NOTICE.md "$out\data\THIRD-PARTY-NOTICES.md" -Force # the Sounds tab's notices for its Vorbis encoder ship in the zip (data\ is packed)

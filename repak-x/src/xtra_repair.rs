@@ -53,8 +53,19 @@ fn asset_url(release: &serde_json::Value, name: &str) -> Option<String> {
     release["assets"].as_array()?.iter().find(|x| x["name"].as_str() == Some(name))?["browser_download_url"].as_str().map(str::to_string)
 }
 
-/// the SHA-256 the last Check app files verified against the signed checksum; Repair applies only a zip that still has it
-static VERIFIED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// the SHA-256 the last Check app files verified against the signed checksum, and the hashes of that zip's files; Repair applies only a zip that still has it
+static VERIFIED: std::sync::Mutex<Option<(String, BTreeMap<String, String>)>> = std::sync::Mutex::new(None);
+
+/// Whether this app checked its files: Repair may still use the download, however old.
+pub(crate) fn has_checked() -> bool {
+    VERIFIED.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+/// The file hashes of the zip last verified, only while `zip` is still that one byte for byte.
+fn still_verified(zip: &Path, verified: &Option<(String, BTreeMap<String, String>)>) -> Result<(String, BTreeMap<String, String>), String> {
+    let now = crate::xtra_update::sha256_file(zip)?;
+    verified.clone().filter(|(sum, _)| *sum == now).ok_or_else(|| "Run Check app files first.".into())
+}
 
 fn app_dir() -> Result<(PathBuf, PathBuf), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -81,19 +92,37 @@ fn zip_hashes(path: &Path) -> Result<BTreeMap<String, String>, String> {
     Ok(out)
 }
 
-fn compare(zip: &Path, app: &Path) -> Result<(Diff, usize), String> {
-    let files = zip_hashes(zip)?;
+fn compare(files: &BTreeMap<String, String>, app: &Path) -> Diff {
     let installed = files.keys()
         .filter_map(|rel| crate::xtra_update::sha256_file(&app.join(rel)).ok().map(|h| (rel.clone(), h)))
         .collect();
-    Ok((diff_files(&files, &installed), files.len()))
+    diff_files(files, &installed)
+}
+
+/// Writes a download to `part` as it arrives, so a release never sits whole in memory. A failed one leaves no file.
+async fn save_body(mut res: reqwest::Response, part: &Path) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+    let written = async {
+        let mut file = tokio::io::BufWriter::with_capacity(256 * 1024, tokio::fs::File::create(part).await.map_err(|e| e.to_string())?);
+        while let Some(chunk) = res.chunk().await.map_err(offline)? {
+            file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+        }
+        file.flush().await.map_err(|e| e.to_string())
+    }.await;
+    if written.is_err() {
+        let _ = tokio::fs::remove_file(part).await;
+    }
+    written
+}
+
+fn offline(e: reqwest::Error) -> String {
+    format!("Could not reach GitHub ({e}). Check your connection and try again.")
 }
 
 /// Downloads this version's release zip (`asset`) to `zip`, checked against its published checksum. Returns its SHA-256.
 async fn download(asset: &str, zip: &Path) -> Result<String, String> {
     let client = crate::xtra_update::download_client();
     let tag = format!("{}{}", crate::xtra_edition::TAG_PREFIX, crate::xtra_update::version());
-    let offline = |e: reqwest::Error| format!("Could not reach GitHub ({e}). Check your connection and try again.");
     let res = client.get(format!("https://api.github.com/repos/cablemp5/repak-xtra/releases/tags/{tag}"))
         .header("User-Agent", "repakxtra").send().await.map_err(offline)?;
     if !res.status().is_success() {
@@ -105,13 +134,12 @@ async fn download(asset: &str, zip: &Path) -> Result<String, String> {
     if !res.status().is_success() {
         return Err(format!("The download failed: GitHub returned {}", res.status()));
     }
-    let bytes = res.bytes().await.map_err(offline)?;
     // beside any update download waiting there, never in its place
     tokio::fs::create_dir_all(crate::xtra_updater::update_dir()).await.map_err(|e| e.to_string())?;
     // Repair reads `zip`, so only checked bytes ever reach that name: each check writes its own side file and renames it
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let part = zip.with_extension(format!("{}-{}.part", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    tokio::fs::write(&part, &bytes).await.map_err(|e| e.to_string())?;
+    save_body(res, &part).await?;
     let checked = match crate::xtra_update::verify_checksum(&client, &url, &part).await {
         Ok(hash) => tokio::fs::rename(&part, zip).await.map(|_| hash).map_err(|e| e.to_string()),
         Err(e) => Err(e),
@@ -129,10 +157,14 @@ pub async fn xtra_check_app_files() -> Result<Report, String> {
     let (asset, zip) = installed_zip()?;
     crate::ui_log::info("Repair", format!("Checking the app files against release v{}", crate::xtra_update::version()));
     let hash = download(&asset, &zip).await?;
-    *VERIFIED.lock().unwrap_or_else(|e| e.into_inner()) = Some(hash);
     let (_, app) = app_dir()?;
     let kept = zip.clone();
-    let (diff, total) = tokio::task::spawn_blocking(move || compare(&zip, &app)).await.map_err(|e| e.to_string())??;
+    let (diff, files) = tokio::task::spawn_blocking(move || {
+        let files = zip_hashes(&zip)?;
+        Ok::<_, String>((compare(&files, &app), files))
+    }).await.map_err(|e| e.to_string())??;
+    let total = files.len();
+    *VERIFIED.lock().unwrap_or_else(|e| e.into_inner()) = Some((hash, files));
     let off = diff.missing.len() + diff.different.len();
     if off == 0 {
         let _ = tokio::fs::remove_file(&kept).await; // Repair only needs it when something differs
@@ -152,15 +184,14 @@ pub async fn xtra_repair_app_files(app: tauri::AppHandle) -> Result<(), String> 
     }
     let (exe, dir) = app_dir()?;
     let (zip2, dir2) = (zip.clone(), dir.clone());
-    let (diff, _) = tokio::task::spawn_blocking(move || compare(&zip2, &dir2)).await.map_err(|e| e.to_string())??;
+    let verified = VERIFIED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (diff, now) = tokio::task::spawn_blocking(move || {
+        let (now, files) = still_verified(&zip2, &verified)?;
+        Ok::<_, String>((compare(&files, &dir2), now))
+    }).await.map_err(|e| e.to_string())??;
     let files: Vec<String> = diff.missing.into_iter().chain(diff.different).collect();
     if files.is_empty() {
         return Err("All app files match. Nothing to repair.".into());
-    }
-    let zip3 = zip.clone();
-    let now = tokio::task::spawn_blocking(move || crate::xtra_update::sha256_file(&zip3)).await.map_err(|e| e.to_string())??;
-    if VERIFIED.lock().unwrap_or_else(|e| e.into_inner()).as_deref() != Some(now.as_str()) {
-        return Err("Run Check app files first.".into());
     }
     crate::ui_log::info("Repair", format!("Repairing {} app files and restarting", files.len()));
     crate::xtra_updater::launch_zip(&zip, &now, &dir, &exe, &files)?;
@@ -181,6 +212,46 @@ mod tests {
         let release = serde_json::json!({ "assets": [{ "name": asset, "browser_download_url": "https://x/a.zip" }] });
         assert_eq!(asset_url(&release, &asset).as_deref(), Some("https://x/a.zip"));
         assert_eq!(asset_url(&release, local.file_name().unwrap().to_str().unwrap()), None, "no release publishes the local name");
+    }
+
+    #[test]
+    fn repair_takes_only_the_zip_the_check_verified() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("repair.zip");
+        std::fs::write(&zip, b"release").unwrap();
+        let sum = crate::xtra_update::sha256_file(&zip).unwrap();
+        let verified = Some((sum.clone(), map([("repakxtra.exe", "aa")])));
+        assert_eq!(still_verified(&zip, &verified), Ok((sum, map([("repakxtra.exe", "aa")]))));
+        assert!(still_verified(&zip, &None).is_err(), "nothing checked this run");
+        std::fs::write(&zip, b"swapped").unwrap();
+        assert!(still_verified(&zip, &verified).is_err());
+        assert!(still_verified(&dir.path().join("gone.zip"), &verified).is_err());
+    }
+
+    #[test]
+    fn a_download_is_saved_as_it_arrives_and_a_cut_off_one_leaves_no_file() {
+        use std::io::{Read, Write};
+        let body: Vec<u8> = (0..700_000u32).map(|i| (i % 251) as u8).collect();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = server.local_addr().unwrap();
+        let sent = body.clone();
+        std::thread::spawn(move || for (s, part) in server.incoming().zip([sent.len(), sent.len() / 2]) {
+            let mut s = s.unwrap();
+            let _ = s.read(&mut [0; 2048]).unwrap();
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", sent.len());
+            let _ = s.write_all(&sent[..part]);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("a.part");
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let get = || async { client.get(format!("http://{at}/a.zip")).send().await.unwrap() };
+            save_body(get().await, &part).await.unwrap();
+            assert!(std::fs::read(&part).unwrap() == body, "byte for byte");
+            std::fs::remove_file(&part).unwrap();
+            assert!(save_body(get().await, &part).await.is_err());
+            assert!(!part.exists());
+        });
     }
 
     fn map<const N: usize>(pairs: [(&str, &str); N]) -> BTreeMap<String, String> {
@@ -217,8 +288,9 @@ mod tests {
             z.start_file("../outside.txt", zip::write::SimpleFileOptions::default()).unwrap(); // skipped: outside the app folder
             z.write_all(b"x").unwrap();
             z.finish().unwrap();
-            let (diff, total) = compare(&path, &app).unwrap();
-            assert_eq!(total, 3);
+            let files = zip_hashes(&path).unwrap();
+            let diff = compare(&files, &app);
+            assert_eq!(files.len(), 3);
             assert_eq!(diff.missing, ["UAssetTool.dll"], "{name}");
             assert_eq!(diff.different, ["data/x.json"], "{name}");
         }

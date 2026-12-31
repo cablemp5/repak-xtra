@@ -71,7 +71,7 @@ for (const outcome of ['ready', 'failed', 'replaced']) {
 }
 
 {
-  const catalogCode = ts.transpileModule(source.slice(source.indexOf('let catalog:'), source.indexOf('onPreviewChoice(syncPreviewList)')).replaceAll('export ', ''), {
+  const catalogCode = ts.transpileModule(source.slice(source.indexOf('let catalog:'), source.indexOf('void started.then(() => {')).replaceAll('export ', ''), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText
   const replies = []
@@ -81,27 +81,50 @@ for (const outcome of ['ready', 'failed', 'replaced']) {
       return new Promise(resolve => replies.push({ blender, resolve }))
     },
     blenderPreviews: () => saved.blender, blender: true, revs: new Map(), lastRev: 0,
-    notify() {}, dropCached() {}, setPreviewSounds() {}, listed: false, nextRedraw() {},
+    notify() {}, dropCached() {}, setPreviewSounds() {}, listed: false, nextRedraw() {}, filesVersion: 0,
   })
   vm.runInContext(catalogCode, saved)
-  const refresh = () => vm.runInContext('syncPreviewList()', saved)
+  const refresh = (moved = false) => vm.runInContext(`syncPreviewList(${moved})`, saved)
   const first = refresh()
   saved.blender = false
-  const second = refresh()
+  const second = refresh(true)
+  assert.deepEqual(replies.map(r => r.blender), [true])
+  replies[0].resolve({ files: { gone: ['blender/gone.png', 1, null, 'blender'] } })
+  await first
+  assert.ok(!saved.revs.has('gone'), 'a read from before a rename, delete, or renderer switch is not shown')
+  await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(replies.map(r => r.blender), [true, false])
   replies[1].resolve({ files: { skin: ['three/skin.png', 1, null, 'three'], other: ['blender/other.png', 1, null, 'blender'] } })
   await second
-  replies[0].resolve({ files: {} })
-  await first
+  {
+    // 50 previews landing during one read share the read after it, and each waits for that one
+    const asked = replies.length, files = { skin: ['three/skin.png', 1, null, 'three'], other: ['blender/other.png', 1, null, 'blender'] }
+    const busy = refresh()
+    let done = 0
+    const burst = Array.from({ length: 50 }, () => refresh().then(() => { done++ }))
+    replies.at(-1).resolve({ files: { ...files, early: ['three/early.png', 1, null, 'three'] } })
+    await busy
+    assert.ok(saved.revs.has('early'), 'the first still shows without waiting for the second read')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual([replies.length - asked, done], [2, 0])
+    replies.at(-1).resolve({ files })
+    await Promise.all(burst)
+    assert.equal(done, 50)
+  }
   assert.equal(vm.runInContext("previewEngine('skin')", saved), 'three')
   assert.equal(vm.runInContext("previewEngine('other')", saved), 'blender')
   const oldRev = saved.revs.get('skin')
   saved.blender = true
-  const switched = refresh()
-  replies[2].resolve({ files: { skin: ['blender/skin.png', 1, null, 'blender'] } })
+  const switched = refresh(true)
+  replies.at(-1).resolve({ files: { skin: ['blender/skin.png', 1, null, 'blender'] } })
   await switched
   assert.ok(saved.revs.get('skin') > oldRev, 'equal timestamps across engines must still invalidate thumbnails')
   assert.ok(!saved.revs.has('other'))
+  const version = saved.filesVersion
+  const again = refresh()
+  replies.at(-1).resolve({ files: { skin: ['blender/skin.png', 1, null, 'blender'] } })
+  await again
+  assert.equal(saved.filesVersion, version, 'a read that found nothing new renders no card')
   assert.equal(vm.runInContext("previewEngine('skin')", saved), 'blender')
   for (const slot of ['dance', 'dance2']) {
     const revision = saved.revs.get('skin@2')
@@ -116,12 +139,12 @@ for (const outcome of ['ready', 'failed', 'replaced']) {
 const names = new Set(`queue active generatingWithBlender batchDone run runPaths version listeners notify subscribe current leftArmed leftSaved leftPending LEFT_KEY
 readLeft unfinished saveLeft armLeft running generatePreviews refuse start startNext finish stopVersion stop usePreviewFailureToast
 resuming retryAt tries RETRY_MS TRIES retryLater launched asking earlyDone gaveUp batchStart settle
-REDRAW_AFTER_MS REDRAW_RETRY_MS redrawWanted redrawTried redrawArmed redrawAt redrawTimer redrawIfOlderLook nextRedraw redrawRefused`.split(/\s+/))
+runsEnded viewerRev filesVersion places placeOf stateOf leftSeen REDRAW_AFTER_MS REDRAW_RETRY_MS redrawWanted redrawTried redrawArmed redrawAt redrawTimer redrawIfOlderLook nextRedraw redrawRefused`.split(/\s+/))
 const declarations = ast.statements.filter(n => names.has(n.name?.text) || n.declarationList?.declarations.some(d => names.has(d.name.text)))
 assert.equal(declarations.length, names.size, 'Every queue declaration must be exercised')
 const code = ts.transpileModule(declarations.map(n => n.getText(ast).replace(/^export /, '')).join('\n'), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-}).outputText
+}).outputText.replaceAll("import('./viewer3d/draw')", 'renderer()')
 // A late update on a neighboring card must not cancel this card's sound while it decodes.
 const sound = readFileSync(new URL('../src/custom/emoteSound.ts', import.meta.url), 'utf8')
 const audio = ts.transpileModule(sound.slice(sound.indexOf('let playing:'), sound.indexOf('if (import.meta.env.DEV)')).replaceAll('export ', ''), {
@@ -147,7 +170,8 @@ const clock = { now: 0 }
 function session(available = true, early = false) {
   const calls = [], toasts = [], cleanups = [], sounds = []
   const context = vm.createContext({
-    window: { setTimeout: () => 1 }, performance: { now: () => clock.now }, olderLook: new Set(), isKoPreview: () => false, took: true, answers: [], onAsk: null,
+    prepared: 0, renderer: async () => ({ preparePosterRenderer() { context.prepared++ }, disposePosterRenderer() {} }),
+    window: { setTimeout: () => 1 }, performance: { now: () => clock.now }, olderLook: new Set(), none: new Set(), noneKey: k => k, isKoPreview: () => false, took: true, answers: [], onAsk: null,
     blenderPreviews: () => storage.get('repakxtra.show.blender-previews') === '1',
     revs: new Map(), lastRev: 1, dropCached() {}, previewFiles: {}, reread: new Map(),
     console, Date, setTimeout: () => 0, pending: new Set(), outcome: new Map(), failureListeners: new Set(), warnListeners: new Set(), koKeys: new Set(),
@@ -310,9 +334,14 @@ assert.equal(saved(), null)
   await s.flush()
   assert.equal(kit().length, 3, 'a failed redraw is not tried again this session')
   s.context.olderLook.add('C:/zz/busy.pak')
+  s.context.olderLook.add('C:/zz/next.pak')
   s.context.took = false
-  ask('busy')
   await new Promise(resolve => setImmediate(resolve))
+  const prepared = s.context.prepared
+  ask('busy')
+  ask('next')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual([prepared, s.context.prepared], [3, 3], 'a run the backend refused, as beside the game, never builds the renderer')
   assert.deepEqual([kit().length, s.run('active'), s.context.outcome.size], [4, false, 0], 'a busy reader refuses quietly')
   s.context.took = true
   s.run('nextRedraw()')
@@ -320,7 +349,10 @@ assert.equal(saved(), null)
   assert.equal(kit().length, 4, 'and the redraw waits a while')
   s.run('redrawAt = 0; nextRedraw()')
   await s.flush()
-  assert.equal(kit().length, 5)
+  assert.deepEqual([kit().length, kit()[4].args.jobs[0][1]], [5, 'next.pak'], 'one that keeps being refused never holds up the others')
+  s.run('pending.clear(); finish(true); nextRedraw()')
+  await s.flush()
+  assert.deepEqual([kit().length, kit()[5].args.jobs[0][1]], [6, 'busy.pak'], 'and goes again after them')
   assert.equal(saved(), null, 'redraws never enter the saved queue')
 }
 // A Generate clicked while a redraw's start is still being asked never waits on it
@@ -348,5 +380,62 @@ assert.equal(saved(), null)
   s.run('finish(false)')
   await tick()
   assert.deepEqual([kit().at(-1).args.jobs[0][1], kit().at(-1).args.background], ['second.pak', false], 'then the click runs')
+}
+storage.delete(KEY)
+// Generate all asks for its whole batch at once: one save for it, one per finished job, none for a step, and only cards that changed render
+{
+  const s = session()
+  s.mount()
+  let saves = 0, entries = 0, full = false
+  s.context.localStorage.setItem = (k, v) => {
+    if (full) throw new Error('storage full')
+    storage.set(k, v)
+    if (k === KEY) { saves++; entries += JSON.parse(v).jobs.length }
+  }
+  const all = Array.from({ length: 400 }, (_, i) => ({ ...job('s' + i), set: 'loadout-' + i }))
+  s.context.all = all
+  await s.run('generatePreviews(...all)')
+  await s.flush()
+  assert.deepEqual([saves, entries], [1, 400], 'one save for the batch')
+  assert.deepEqual(saved().jobs.map(j => j.set), all.map(j => j.set), 'in the order asked for')
+  const cards = () => all.map(j => s.run(`stateOf('${j.set}')`))
+  assert.deepEqual(cards().slice(0, 3), ['running', 1, 2])
+  const before = cards(), files = s.run('filesVersion')
+  const rev = () => s.run("viewerRev(['loadout-0', 's0', 's1'])")
+  let was = rev()
+  const moved = () => { const now = rev(), changed = now !== was; was = now; return changed }
+  for (let i = 0; i < 20; i++) s.run(`run.step = 'step${i}'; notify()`)
+  assert.deepEqual([saves, s.run('filesVersion')], [1, files], 'a step saves nothing and renders no card')
+  assert.deepEqual(cards(), before)
+  assert.ok(!moved(), 'a step never asks about 3D again')
+  s.run("revs.set('other', 9)")
+  assert.ok(!moved(), "nor does another loadout's preview")
+  s.run("revs.set('s1', 10)")
+  assert.ok(moved(), 'a member made does')
+  s.run("none.add('s0')")
+  assert.ok(moved(), 'so does one with nothing to show')
+  await s.run('generatePreviews(all[7], all[9])')
+  assert.equal(s.run('queue.length'), 399, 'one that waits already is not queued twice')
+  full = true
+  s.run('pending.clear(); run.made = 1; finish(true)')
+  await s.flush()
+  assert.equal(saves, 1)
+  assert.ok(moved(), 'and a run that ended')
+  full = false
+  s.run('notify()')
+  assert.deepEqual([saves, saved().done, saved().jobs.length], [2, 1, 399], 'a save that failed is tried again on the next event')
+  s.run('stop()')
+  assert.equal(saved(), null)
+}
+// A batch asked for during a quiet install preview goes first, in its own order
+{
+  const s = session()
+  s.mount()
+  await s.run(`generatePreviews(${JSON.stringify({ ...job('quiet'), quiet: true })})`)
+  s.context.all = ['x', 'y', 'z'].map(job)
+  await s.run('generatePreviews(...all)')
+  assert.equal(s.calls.filter(c => c.command === 'cancel_mod_previews').length, 1)
+  assert.deepEqual([...s.run('queue.map(j => j.name)')], ['x', 'y', 'z'])
+  s.run('stop()')
 }
 console.log('Preview queue: restart, a generator left running, startup race, unavailable kit, remount, counts, stop, failure, completion, invalid data, quiet jobs, and redraws passed')

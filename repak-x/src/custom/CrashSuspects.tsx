@@ -15,8 +15,9 @@ import { noticeKey, reasonHash } from './updateDismiss'
 import { modStem } from './loadoutIdentity'
 import { onKey } from './setupReport'
 import type { Summary } from './CrashLog'
-import BisectPanel from './BisectPanel'
-import { OPEN_BISECT } from './crashBisect'
+import { useFirstEvent } from './later'
+import { BisectPanel } from './laterScreens'
+import { OPEN_BISECT, readBisect } from './crashBisect'
 
 type Mod = { path: string; enabled?: boolean; modified_date?: number }
 type Details = { character_id?: string | null; character_name?: string | null; files?: string[] }
@@ -131,6 +132,8 @@ const name = nameKey
 export default function CrashSuspects({ deps, mods, details, heroes }: {
   deps: KeepDeps; mods: Mod[]; details: Record<string, Details | undefined>; heroes: Hero[]
 }) {
+  const [testing] = useState(() => Boolean(readBisect()))
+  const asked = useFirstEvent(OPEN_BISECT, testing)
   const [crash, setCrash] = useState<{ payload: CrashPayload; previous: boolean } | null>(null)
   const [suspects, setSuspects] = useState<Suspect[] | null>(null)
   // atCrash: the mods on when it crashed are known (else the mods on now), place: where it crashed when not the game's code
@@ -174,7 +177,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
     })()
     return () => { live = false }
   }, [crash])   // once per opening: the list does not reshuffle while it is open
-  const bisect = <BisectPanel deps={deps} mods={mods} />
+  const bisect = testing || asked ? <BisectPanel asked={asked} deps={deps} mods={mods} /> : null
   if (!crash) return bisect
   const close = () => { if (!busy) setCrash(null) }
   const turnOff = async () => {

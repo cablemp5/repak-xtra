@@ -191,7 +191,7 @@ async fn run(app: &tauri::AppHandle, (pid, started): (u32, u64)) -> Result<(), S
     let (url, name) = crate::xtra_update::exact_setup(&list, &version).ok_or("This release has no signed installer")?;
     set(Phase::Downloading, None);
     let window = app.get_webview_window("main").ok_or("No window")?;
-    let path = crate::fetch_update(url, name, Some(false), window.as_ref().window()).await?;
+    let path = crate::fetch_update(url, name, Some(false), None, window.as_ref().window()).await?;
     *INSTALLER.lock().unwrap() = Some(PathBuf::from(path));
     let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0)) + 5000;
     set(Phase::Ready, Some(at));

@@ -248,19 +248,6 @@
   }
 }
 
-.settings-sidebar::-webkit-scrollbar {
-  width: 6px;
-}
-
-.settings-sidebar::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.settings-sidebar::-webkit-scrollbar-thumb {
-  background: var(--bg-lighter);
-  border-radius: 3px;
-}
-
 @media (max-width: 760px) {
   .settings-layout {
     flex-direction: column;
@@ -553,24 +540,6 @@
 
 .spin-animation {
   animation: spin 1s linear infinite;
-}
-
-/* Scrollbar */
-.modal-body::-webkit-scrollbar {
-  width: 6px;
-}
-
-.modal-body::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.modal-body::-webkit-scrollbar-thumb {
-  background: var(--bg-lighter);
-  border-radius: 3px;
-}
-
-.modal-body::-webkit-scrollbar-thumb:hover {
-  background: var(--text-secondary);
 }
 
 /* Segmented Control / Tabs */

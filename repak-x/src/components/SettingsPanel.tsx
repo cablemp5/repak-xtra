@@ -22,8 +22,9 @@ import Support from '../custom/Support'
 import { ShortcutSetting } from '../custom/shortcut' // repakxtra
 import { CardAppearance, PreviewSettings } from '../custom/PreviewSettings'
 import { APP_NAME } from '../custom/edition' // repakxtra
+import { ownCode, TOOL_FALLBACK } from '../custom/ownCode' // repakxtra
 import './SettingsPanel.css'
-import StretchSetting, { supportsStretch } from '../custom/StretchSetting'
+import GameGroup from '../custom/GameGroup'
 import { invoke } from '@tauri-apps/api/core'
 import { useAlert } from './AlertHandler'
 import { motion } from 'framer-motion'
@@ -53,6 +54,8 @@ type SettingsPayload = {
   showSubfolderMods: boolean;
   bypassGameRunningLock: boolean;
   galactaMode: boolean; // repakxtra
+  fastScans: boolean; // repakxtra
+  toolFallback: boolean; // repakxtra
   allowModOverwrite: boolean;
   launcherType: 'steam' | 'epic' | 'loadingbay';
   enableAnimations: boolean;
@@ -61,7 +64,7 @@ type SettingsPayload = {
 
 type SettingsPanelProps = {
   settings: Partial<SettingsPayload>;
-  onSave: (settings: Partial<SettingsPayload>) => void; // repakxtra: one changed setting at a time
+  onSave: (settings: Partial<SettingsPayload>) => void | Promise<void>; // repakxtra: one changed setting at a time
   onClose: () => void;
   gamePath?: string;
   foundGamePath?: string | null; // repakxtra: what Auto-detect found while the saved folder still exists, asked before it replaces it
@@ -128,6 +131,11 @@ export default function SettingsPanel({ page, settings, onSave, onClose, gamePat
   const [showSubfolderMods, setShowSubfolderMods] = useState(settings.showSubfolderMods !== false);
   const [bypassGameRunningLock, setBypassGameRunningLock] = useState(settings.bypassGameRunningLock || false);
   const [galactaMode, setGalactaMode] = useState(settings.galactaMode || false); // repakxtra
+  const [fastScans, setFastScans] = useState(settings.fastScans !== false); // repakxtra
+  const [toolFallback, setToolFallback] = useState(settings.toolFallback !== false); // repakxtra
+  const [ownCodeOn, setOwnCodeOn] = useState(false); // repakxtra
+  const askOwnCode = () => ownCode().then(c => setOwnCodeOn(c.updates || c.scans))
+  useEffect(() => { void askOwnCode() }, []);
   const detectRef = useRef<HTMLButtonElement>(null) // repakxtra: the found-install ask points at it
   const needsGalacta = useNeedsGalacta(galactaMode, gamePath) // repakxtra
   const [allowModOverwrite, setAllowModOverwrite] = useState(settings.allowModOverwrite || false);
@@ -138,17 +146,25 @@ export default function SettingsPanel({ page, settings, onSave, onClose, gamePat
   // repakxtra: every change applies and saves at once, like the rest of the app, so there is no Cancel or Save
   const live = <K extends keyof SettingsPayload>(key: K, set: (v: SettingsPayload[K]) => void) => (v: SettingsPayload[K]) => {
     set(v)
-    onSave({ [key]: v } as Partial<SettingsPayload>)
+    const saved = onSave({ [key]: v } as Partial<SettingsPayload>)
+    if (key === 'fastScans') void Promise.resolve(saved).then(askOwnCode)
   }
 
   // repakxtra: one Reset for the Interface and Library pages, at the end of Interface (it resets both)
   const resetSection = <ResetInterface onReset={() => {
     resetUiPrefs()
-    onSave({ hideSuffix: true, autoOpenDetails: false, showHeroIcons: true, showModType: true,
-      showSubfolderMods: true, enableAnimations: true, holdToDelete: false, bypassGameRunningLock: false, galactaMode: false, allowModOverwrite: false, windowOpacity: 100 })
+    const saved = onSave({ hideSuffix: true, autoOpenDetails: false, showHeroIcons: true, showModType: true,
+      showSubfolderMods: true, enableAnimations: true, holdToDelete: false, bypassGameRunningLock: false, galactaMode: false, fastScans: true, toolFallback: true, allowModOverwrite: false, windowOpacity: 100 })
+    void Promise.resolve(saved).then(askOwnCode)
     setHideSuffix(true); setAutoOpenDetails(false); setShowHeroIcons(true); setShowModType(true)
-    setShowSubfolderMods(true); setEnableAnimations(true); setHoldToDelete(false); setBypassGameRunningLock(false); setGalactaMode(false); setAllowModOverwrite(false)
+    setShowSubfolderMods(true); setEnableAnimations(true); setHoldToDelete(false); setBypassGameRunningLock(false); setGalactaMode(false); setFastScans(true); setToolFallback(true); setAllowModOverwrite(false)
   }} />
+
+  // a save that failed puts these back in App, and the switches follow
+  useEffect(() => {
+    setHideSuffix(settings.hideSuffix || false); setAutoOpenDetails(settings.autoOpenDetails || false); setShowHeroIcons(settings.showHeroIcons || false); setShowModType(settings.showModType || false)
+    setShowExperimental(settings.showExperimental || false); setAutoCheckUpdates(settings.autoCheckUpdates || false); setLocalParallelProcessing(settings.parallelProcessing || false); setEnableAnimations(settings.enableAnimations !== false)
+  }, [settings.hideSuffix, settings.autoOpenDetails, settings.showHeroIcons, settings.showModType, settings.showExperimental, settings.autoCheckUpdates, settings.parallelProcessing, settings.enableAnimations])
 
   // Sync local state with props when opening/changing
   useEffect(() => {
@@ -172,6 +188,14 @@ export default function SettingsPanel({ page, settings, onSave, onClose, gamePat
   useEffect(() => {
     setGalactaMode(settings.galactaMode || false); // repakxtra
   }, [settings.galactaMode]);
+
+  useEffect(() => {
+    setFastScans(settings.fastScans !== false); // repakxtra
+  }, [settings.fastScans]);
+
+  useEffect(() => {
+    setToolFallback(settings.toolFallback !== false); // repakxtra
+  }, [settings.toolFallback]);
 
   useEffect(() => {
     setAllowModOverwrite(settings.allowModOverwrite || false);
@@ -304,7 +328,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, gamePat
                   </div>
                 </div>
 
-                {supportsStretch() && <StretchSetting gameRunning={gameRunning} alert={alert} />}
+                <GameGroup blocked={gameRunning} alert={alert} />
 
                 <div className="setting-section" data-search="faster processing speed">
                   <h3>Performance</h3>
@@ -506,6 +530,27 @@ export default function SettingsPanel({ page, settings, onSave, onClose, gamePat
                             : 'Off: every mod is locked while the game runs. On needs Project Galacta 1.6.0 or newer.'}
                       </p>
                     </div>
+                    {/* repakxtra: the app's own scan, update, and preview code (xtra_switches.rs) */}
+                    <div className="setting-item">
+                      <Checkbox
+                        checked={fastScans}
+                        onChange={(checked: boolean) => live('fastScans', setFastScans)(checked)}
+                      >
+                        <span>Fast scans and updates</span>
+                      </Checkbox>
+                      <p className="setting-subtext">Turn this off to scan, update, and preview mods the older, slower way.</p>
+                    </div>
+                    {/* repakxtra: only while the app's own update or scan code runs, which is what it is about */}
+                    {ownCodeOn && (
+                      <div className="setting-item">
+                        <Checkbox
+                          checked={toolFallback}
+                          onChange={(checked: boolean) => live('toolFallback', setToolFallback)(checked)}
+                        >
+                          <span>{TOOL_FALLBACK}</span>
+                        </Checkbox>
+                      </div>
+                    )}
                   </div>
                 </div>
               </>

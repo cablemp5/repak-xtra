@@ -13,6 +13,9 @@ use crate::vfx_updater::uasset_tool::VfxUatRequest;
 use crate::xtra_ko::{extract, game_path, rel, uassets, uat};
 use crate::AppState;
 
+#[path = "xtra_galacta_native.rs"]
+mod native;
+
 /// A GAL_ModSkinConfig data asset from a working Galacta mod, its names made neutral (SkinName and Author empty)
 const TEMPLATE: &str = include_str!("../resources/galacta/config-template.json");
 const TEMPLATE_DA: &str = "/Game/Marvel/ProjectGalacta/Meshes/1026/1026001/Template/DA_Template";
@@ -324,9 +327,9 @@ fn has_existing_copy(dir: &Path, owner: &str) -> Result<bool, String> {
     let suffix = format!(" (Galacta {owner})").to_ascii_lowercase();
     for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
         let path = entry.map_err(|e| e.to_string())?.path();
-        if !crate::xtra_bundle::is_main(&path) || !path.is_file() { continue }
+        if !crate::xtra_bundle::is_main(&path) { continue }
         let stem = crate::xtra_bundle::stem_of(&path);
-        if bare(&stem).to_ascii_lowercase().ends_with(&suffix) {
+        if bare(&stem).to_ascii_lowercase().ends_with(&suffix) && path.is_file() {
             return Ok(true);
         }
     }
@@ -563,37 +566,38 @@ fn imports(asset: &Value) -> Vec<String> {
         .collect()
 }
 
-/// names are only added to the name map, so every name index in the export bytes still reads the same
+/// Names are only added, so every index in the export bytes still reads the same. A path is found whatever its case: some of the game's files spell a folder another way than they are listed.
 fn rename(asset: &mut Value, map: &HashMap<String, String>) {
+    let map: HashMap<String, &str> = map.iter().map(|(old, new)| (old.to_lowercase(), new.as_str())).collect();
     let mut renamed = HashMap::new();
     if let Some(list) = asset["Imports"].as_array_mut() {
         for (i, imp) in list.iter_mut().enumerate() {
             let old = imp["ObjectName"].as_str().unwrap_or_default().to_string();
-            if imp["ClassName"] == "Package" && map.contains_key(&old) {
-                imp["ObjectName"] = map[&old].clone().into();
-                renamed.insert(i, old);
+            if let Some(new) = map.get(&old.to_lowercase()).filter(|_| imp["ClassName"] == "Package") {
+                imp["ObjectName"] = (*new).into();
+                renamed.insert(i, (old, *new));
             }
         }
         // the objects inside a renamed package carry its short name
         for imp in list.iter_mut() {
             let outer = imp["OuterIndex"].as_i64().unwrap_or(0);
-            let Some(old) = (outer < 0).then(|| renamed.get(&((-outer - 1) as usize))).flatten() else { continue };
-            if imp["ObjectName"] == short(old) {
-                imp["ObjectName"] = short(&map[old]).into();
+            let Some((old, new)) = (outer < 0).then(|| renamed.get(&((-outer - 1) as usize))).flatten() else { continue };
+            if imp["ObjectName"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(short(old))) {
+                imp["ObjectName"] = short(new).into();
             }
         }
     }
     let own = asset["FolderName"].as_str().unwrap_or_default().to_string();
-    if let Some(new) = map.get(&own) {
-        asset["FolderName"] = new.clone().into();
+    if let Some(new) = map.get(&own.to_lowercase()) {
+        asset["FolderName"] = (*new).into();
         for e in asset["Exports"].as_array_mut().into_iter().flatten() {
-            if e["OuterIndex"] == 0 && e["ObjectName"] == short(&own) {
+            if e["OuterIndex"] == 0 && e["ObjectName"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(short(&own))) {
                 e["ObjectName"] = short(new).into();
             }
         }
     }
     if let Some(names) = asset["NameMap"].as_array_mut() {
-        for n in map.values().flat_map(|p| [p.as_str(), short(p)]) {
+        for n in map.values().flat_map(|p| [*p, short(p)]) {
             if !names.iter().any(|x| x == n) {
                 names.push(n.into());
             }
@@ -662,6 +666,20 @@ pub enum PortraitMode { #[default] On, Own, Off }
 /// Assets read for one run, by lowercase package path: (package path, .uasset file, JSON).
 type Assets = HashMap<String, (String, PathBuf, Value)>;
 
+/// What choosing a copy's files needs to know of one, however it was read.
+trait Asset {
+    fn path(&self) -> &str;
+    /// The packages it uses
+    fn imports(&self) -> Vec<String>;
+    /// Whether a top object of it is of this class
+    fn is(&self, class: &str) -> bool;
+}
+impl Asset for (String, PathBuf, Value) {
+    fn path(&self) -> &str { &self.0 }
+    fn imports(&self) -> Vec<String> { imports(&self.2) }
+    fn is(&self, class: &str) -> bool { exports_class(&self.2, class) }
+}
+
 /// a file UAssetTool cannot read goes into unread: fine while the copy does not use it, a stop when it does
 async fn read(dir: &Path, files: Vec<PathBuf>, json: &Path, usmap: &str, out: &mut Assets, unread: &mut HashSet<String>) -> Result<(), String> {
     if files.is_empty() {
@@ -684,7 +702,7 @@ async fn read(dir: &Path, files: Vec<PathBuf>, json: &Path, usmap: &str, out: &m
 
 /// UAssetTool's command line (xtra_uat_cli.rs) run once, without a console window: its standard output, or None.
 fn cli(args: &[&std::ffi::OsStr]) -> Option<String> {
-    let mut cmd = std::process::Command::new(crate::xtra_uat_cli::cli()?);
+    let mut cmd = std::process::Command::new(crate::xtra_uat_cli::runnable()?);
     cmd.args(args);
     #[cfg(windows)]
     {
@@ -722,16 +740,109 @@ fn game_bulk(paks: &Path, package: &str, to: &Path) -> Result<(), String> {
 }
 
 /// Adds `from` to `set` with every mod file it reaches through its imports (the mod's version of a file wins).
-fn reach(from: String, set: &mut Vec<String>, theirs: &Assets, mine: &Assets) {
+fn reach<A: Asset>(from: String, set: &mut Vec<String>, theirs: &HashMap<String, A>, mine: &HashMap<String, A>) {
     let mut queue = vec![from];
     while let Some(k) = queue.pop() {
         if set.contains(&k) { continue }
-        if let Some((_, _, a)) = mine.get(&k).or_else(|| theirs.get(&k)) {
-            queue.extend(imports(a).into_iter().map(|p| p.to_lowercase()).filter(|p| mine.contains_key(p)));
+        if let Some(a) = mine.get(&k).or_else(|| theirs.get(&k)) {
+            queue.extend(a.imports().into_iter().map(|p| p.to_lowercase()).filter(|p| mine.contains_key(p)));
         }
         set.push(k);
     }
 }
+
+/// (hero, skin) of each skin a mod changes, and whether it brings the gameplay mesh.
+type Skins = BTreeMap<(String, String), bool>;
+
+fn changed_skins<'a>(paths: impl Iterator<Item = &'a str>) -> Result<Skins, String> {
+    let mut skins = Skins::new();
+    for path in paths {
+        let Some((hero, skin)) = skin_of(path) else { continue };
+        let own = path.eq_ignore_ascii_case(&mesh_of(&hero, &skin));
+        if own || (path.to_ascii_lowercase().ends_with("_lobby") && short(path).to_ascii_lowercase().starts_with("sk_")) || ["Textures/", "Materials/"].iter().any(|d| path.contains(&format!("/{skin}/{d}"))) {
+            *skins.entry((hero, skin)).or_default() |= own;
+        }
+    }
+    if skins.is_empty() {
+        return Err("This mod changes no hero's mesh, textures, or materials, so it has no skin to swap.".into());
+    }
+    Ok(skins)
+}
+
+/// How many of the skins have their mesh in the game or the mod.
+fn meshes<A>(skins: &Skins, mine: &HashMap<String, A>, theirs: &HashMap<String, A>) -> usize {
+    skins.keys().filter(|(hero, skin)| {
+        let mesh = mesh_of(hero, skin).to_lowercase();
+        mine.contains_key(&mesh) || theirs.contains_key(&mesh)
+    }).count()
+}
+
+/// One skin's files for the copy, by lowercase package path.
+struct Pick {
+    mesh: String,
+    lobby: Option<String>,
+    portrait: Option<String>,
+    /// All of them, the three above too
+    set: Vec<String>,
+}
+
+/// None when the skin's mesh is not in the game (a removed skin): nothing to swap.
+fn pick<A: Asset>(hero: &str, skin: &str, portraits: PortraitMode, mine: &HashMap<String, A>, theirs: &HashMap<String, A>) -> Option<Pick> {
+    let mesh = mesh_of(hero, skin).to_lowercase();
+    if !mine.contains_key(&mesh) && !theirs.contains_key(&mesh) {
+        return None;
+    }
+    let mut set = Vec::new();
+    reach(mesh.clone(), &mut set, theirs, mine);
+    let skin_folder = format!("/game/marvel/characters/{hero}/{skin}/");
+    let lobby = mine.iter().filter(|(key, asset)| key.starts_with(&skin_folder) && key.ends_with("_lobby") && asset.is("SkeletalMesh"))
+        .map(|(key, _)| key.clone()).min_by_key(|k| (!k.ends_with(&format!("sk_{hero}_{skin}_lobby")), k.clone()));
+    let portrait = mine.iter().filter(|(key, asset)| portraits != PortraitMode::Off && portrait_path(key, hero, skin) && asset.is("Texture2D"))
+        .map(|(key, _)| key.clone()).min_by_key(|k| (!k.contains(skin), k.clone()));
+    for key in lobby.iter().chain(&portrait) {
+        reach(key.clone(), &mut set, theirs, mine);
+    }
+    Some(Pick { mesh, lobby, portrait, set })
+}
+
+/// a texture mod changes files the game's own material instances use: those come along, with new names
+fn own_materials<A: Asset>(p: &Pick, hero: &str, skin: &str, mine: &HashMap<String, A>, theirs: &HashMap<String, A>) -> BTreeSet<String> {
+    let folder = format!("/game/marvel/characters/{hero}/{skin}/");
+    let left = mine.keys().any(|k| k.starts_with(&folder) && !p.set.contains(k) && !k.contains("/lobby/") && !k.ends_with("_lobby"));
+    if p.lobby.is_none() && !left {
+        return BTreeSet::new();
+    }
+    std::iter::once(&p.mesh).chain(p.lobby.iter())
+        .filter_map(|key| mine.get(key).or_else(|| theirs.get(key)))
+        .flat_map(|asset| asset.imports())
+        .filter(|p| p.starts_with("/Game/Marvel/Characters/") && !mine.contains_key(&p.to_lowercase()) && short(p).to_ascii_lowercase().starts_with("mi_"))
+        .collect()
+}
+
+/// Adds those of the game's materials, now in `theirs`, that use a file of the mod's. shortcut: one level, a mod file used only by a parent of the mesh's own instances stays out
+fn with_materials<A: Asset>(p: &mut Pick, wanted: BTreeSet<String>, mine: &HashMap<String, A>, theirs: &HashMap<String, A>) {
+    for k in wanted.into_iter().map(|p| p.to_lowercase()) {
+        if theirs.get(&k).is_some_and(|a| a.imports().iter().any(|i| mine.contains_key(&i.to_lowercase()))) {
+            reach(k, &mut p.set, theirs, mine);
+        }
+    }
+}
+
+/// The copy's folder for a skin, and each file's new path by its old one.
+fn new_names<A: Asset>(set: &[String], hero: &str, skin: &str, owner: &str, used: &mut HashSet<String>, mine: &HashMap<String, A>, theirs: &HashMap<String, A>) -> Result<(String, HashMap<String, String>), String> {
+    let dir = format!("/Game/Marvel/ProjectGalacta/Meshes/{hero}/{skin}/{owner}");
+    let mut map = HashMap::new();
+    for k in set {
+        let path = mine.get(k).or_else(|| theirs.get(k)).ok_or("A file went missing")?.path();
+        map.insert(path.to_string(), unused_name(used, format!("{dir}/{}_{owner}", short(path))));
+    }
+    Ok((dir, map))
+}
+
+const NOT_ON_A_MESH: &str = "None of this mod's files are on a hero's gameplay mesh, so it has no skin to swap.";
+
+/// The packed copy without its extension, its manifest lines, how many of the mod's files it leaves out, how many cards could not be made, and whether several skins had none.
+type Built = (PathBuf, Vec<String>, usize, usize, bool);
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -848,7 +959,12 @@ fn card_cli(args: &[&std::ffi::OsStr], message: &str) -> Result<(), String> {
 }
 
 /// builds the copy into work: a packed stem.pak, .utoc and .ucas under work/out, with its manifest lines and warning state
-async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &str, work: &Path, stem: &str, owner: &str, portraits: PortraitMode) -> Result<(PathBuf, Vec<String>, usize, usize, bool), String> {
+async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &str, work: &Path, stem: &str, owner: &str, portraits: PortraitMode) -> Result<Built, String> {
+    let base = work.join("out").join(stem);
+    let job = native::Job { utoc: utoc.into(), paks: paks.into(), base: base.clone(), name: name.into(), owner: owner.into(), portraits };
+    if let Some(done) = crate::xtra_ko::natively(&format!("The skin copy of {name}"), move || native::build(&job)).await? {
+        return done;
+    }
     let (ex, game, json, pack) = (work.join("mod"), work.join("game"), work.join("json"), work.join("pack"));
     std::fs::create_dir_all(&ex).map_err(|e| e.to_string())?;
     // what each part took, in the app's log and (REPAKXTRA_TIMING set) on the console
@@ -870,17 +986,7 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
     lap(&format!("decode {} mod files", mine.len()));
 
     // the skins it changes, and whether it brings their gameplay mesh
-    let mut skins: BTreeMap<(String, String), bool> = BTreeMap::new();
-    for (path, _, _) in mine.values() {
-        let Some((hero, skin)) = skin_of(path) else { continue };
-        let own = path.eq_ignore_ascii_case(&mesh_of(&hero, &skin));
-        if own || (path.to_ascii_lowercase().ends_with("_lobby") && short(path).to_ascii_lowercase().starts_with("sk_")) || ["Textures/", "Materials/"].iter().any(|d| path.contains(&format!("/{skin}/{d}"))) {
-            *skins.entry((hero, skin)).or_default() |= own;
-        }
-    }
-    if skins.is_empty() {
-        return Err("This mod changes no hero's mesh, textures, or materials, so it has no skin to swap.".into());
-    }
+    let skins = changed_skins(mine.values().map(|a| a.0.as_str()))?;
     let mut theirs = Assets::new();
     let need: Vec<String> = skins.iter().filter(|(_, own)| !**own).map(|((h, s), _)| rel_path(&mesh_of(h, s))).collect();
     if !need.is_empty() {
@@ -899,58 +1005,27 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
     }
 
     lap("the game's meshes (extract, decode, bulk data)");
-    let folder = owner;
     let cannot_read = |k: &str| format!("{} could not be read, so nothing was made.", short(k));
     let (mut used, mut made, mut out_json, mut checks, mut kept) = (HashSet::new(), Vec::new(), Vec::new(), Vec::new(), HashSet::new());
     let mut missing_portraits = 0;
     let mut skipped_portraits = false;
-    let single_skin = skins.keys().filter(|(hero, skin)| {
-        let mesh = mesh_of(hero, skin).to_lowercase();
-        mine.contains_key(&mesh) || theirs.contains_key(&mesh)
-    }).count() == 1;
+    let single_skin = meshes(&skins, &mine, &theirs) == 1;
     for (round, ((hero, skin), _)) in skins.iter().enumerate() {
         let mesh = mesh_of(hero, skin).to_lowercase();
         if unread.contains(&mesh) {
             return Err(cannot_read(&mesh));
         }
-        if !mine.contains_key(&mesh) && !theirs.contains_key(&mesh) {
-            continue; // not in the game (a removed skin): nothing to swap
+        let Some(mut p) = pick(hero, skin, portraits, &mine, &theirs) else { continue };
+        let wanted = own_materials(&p, hero, skin, &mine, &theirs);
+        if !wanted.is_empty() {
+            let dir = game.join(format!("mi{round}"));
+            extract(paks, &dir, wanted.iter().map(|p| rel_path(p)).collect(), false).await?;
+            let mut found = Vec::new();
+            uassets(&dir, &mut found);
+            read(&dir, found, &json.join(format!("mi{round}")), usmap, &mut theirs, &mut unread).await?;
         }
-        let mut set = Vec::new();
-        reach(mesh.clone(), &mut set, &theirs, &mine);
-        let skin_folder = format!("/game/marvel/characters/{hero}/{skin}/");
-        let lobby = mine.iter().filter(|(key, (_, _, asset))|
-            key.starts_with(&skin_folder) && key.ends_with("_lobby") && exports_class(asset, "SkeletalMesh"))
-            .map(|(key, _)| key.clone()).min_by_key(|k| (!k.ends_with(&format!("sk_{hero}_{skin}_lobby")), k.clone()));
-        let portrait = mine.iter().filter(|(key, (_, _, asset))|
-            portraits != PortraitMode::Off && portrait_path(key, hero, skin) && exports_class(asset, "Texture2D"))
-            .map(|(key, _)| key.clone()).min_by_key(|k| (!k.contains(skin), k.clone()));
-        for key in lobby.iter().chain(&portrait) {
-            reach(key.clone(), &mut set, &theirs, &mine);
-        }
-        // a texture mod changes files the game's own material instances use: those come along, with new names
-        let folder_files = |set: &Vec<String>| mine.keys().any(|k| k.starts_with(&format!("/game/marvel/characters/{hero}/{skin}/")) && !set.contains(k) && (lobby.is_some() || (!k.contains("/lobby/") && !k.ends_with("_lobby"))));
-        if lobby.is_some() || folder_files(&set) {
-            let wanted: HashSet<String> = std::iter::once(&mesh).chain(lobby.iter())
-                .filter_map(|key| mine.get(key).or_else(|| theirs.get(key)))
-                .flat_map(|(_, _, asset)| imports(asset))
-                .filter(|p| p.starts_with("/Game/Marvel/Characters/") && !mine.contains_key(&p.to_lowercase()) && short(p).to_ascii_lowercase().starts_with("mi_"))
-                .collect();
-            if !wanted.is_empty() {
-                let dir = game.join(format!("mi{round}"));
-                extract(paks, &dir, wanted.iter().map(|p| rel_path(p)).collect(), false).await?;
-                let mut found = Vec::new();
-                uassets(&dir, &mut found);
-                read(&dir, found, &json.join(format!("mi{round}")), usmap, &mut theirs, &mut unread).await?;
-                // shortcut: one level, the mesh's own material instances. A mod file used only by a parent of those stays out
-                for p in wanted {
-                    let k = p.to_lowercase();
-                    if theirs.get(&k).is_some_and(|(_, _, a)| imports(a).iter().any(|i| mine.contains_key(&i.to_lowercase()))) {
-                        reach(k, &mut set, &theirs, &mine);
-                    }
-                }
-            }
-        }
+        with_materials(&mut p, wanted, &mine, &theirs);
+        let Pick { set, lobby, portrait, .. } = p;
         if !set.iter().any(|k| mine.contains_key(k)) {
             continue; // the mod's files of this skin are not on its gameplay mesh (lobby only, for one)
         }
@@ -963,13 +1038,7 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
             }
         }
         kept.extend(set.iter().filter(|k| mine.contains_key(*k)).cloned());
-        let dir = format!("/Game/Marvel/ProjectGalacta/Meshes/{hero}/{skin}/{folder}");
-        let mut map = HashMap::new();
-        for k in &set {
-            let (path, _, _) = mine.get(k).or_else(|| theirs.get(k)).ok_or("A file went missing")?;
-            let new = unused_name(&mut used, format!("{dir}/{}_{folder}", short(path)));
-            map.insert(path.clone(), new);
-        }
+        let (dir, map) = new_names(&set, hero, skin, owner, &mut used, &mine, &theirs)?;
         for k in &set {
             let (path, file, asset) = mine.get(k).or_else(|| theirs.get(k)).ok_or("A file went missing")?;
             let mut asset = asset.clone();
@@ -989,7 +1058,7 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
         }
         let mut config: Value = serde_json::from_str(TEMPLATE).map_err(|e| e.to_string())?;
         let mesh_path = mine.get(&mesh).or_else(|| theirs.get(&mesh)).map(|a| a.0.clone()).ok_or("The mesh could not be read")?;
-        let da = format!("{dir}/DA_{folder}");
+        let da = format!("{dir}/DA_{owner}");
         rename(&mut config, &HashMap::from([(TEMPLATE_DA.to_string(), da.clone()), (TEMPLATE_SK.to_string(), map[&mesh_path].clone())]));
         // the manifest line names the same objects as these slots: the 1.7 game reads only the line
         let lobby_pkg = lobby.as_ref().map(|key| map[&mine[key].0].clone());
@@ -1038,7 +1107,7 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
                 let mut decoded = Assets::new();
                 read(&injected, vec![texture], &card_dir.join("json"), usmap, &mut decoded, &mut HashSet::new()).await?;
                 let (_, _, mut asset) = decoded.into_values().next().ok_or("Could not read the generated portrait.")?;
-                let target = unused_name(&mut used, format!("{dir}/T_Card_{folder}"));
+                let target = unused_name(&mut used, format!("{dir}/T_Card_{owner}"));
                 rename_generated_card(&mut asset, &target)?;
                 let final_texture = card_dir.join(format!("{}.uasset", short(&target)));
                 let (out, mapping) = (final_texture.clone(), usmap.to_owned());
@@ -1088,7 +1157,7 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
         made.push(manifest_line(&hero, &skin, &map[&mesh_path], &name, lobby_pkg.as_deref(), portrait_pkg.as_deref()));
     }
     if made.is_empty() {
-        return Err("None of this mod's files are on a hero's gameplay mesh, so it has no skin to swap.".into());
+        return Err(NOT_ON_A_MESH.into());
     }
 
     lap("game materials and renaming");
@@ -1110,7 +1179,6 @@ async fn build(utoc: &Path, original: &Path, name: &str, paks: &Path, usmap: &st
         }
     }
     lap("compare every body with its source");
-    let base = work.join("out").join(stem);
     std::fs::create_dir_all(work.join("out")).map_err(|e| e.to_string())?;
     let packed = uat(VfxUatRequest { action: "create_mod_iostore", output_path: Some(base.to_string_lossy().to_string()), input_dir: Some(pack.to_string_lossy().to_string()), compress: Some(true), ..Default::default() }, "Packing the copy").await?;
     let expected = walkdir::WalkDir::new(&pack).into_iter().collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
@@ -1147,21 +1215,48 @@ fn manifest_line(hero: &str, skin: &str, mesh: &str, name: &str, lobby: Option<&
 /// Undoes `install`: its files go, and the copy it replaced comes back from Recently deleted.
 struct Undo { new: Vec<PathBuf>, old: Vec<PathBuf>, trash: Option<PathBuf> }
 impl Undo {
-    /// False when the game could have the new copy by now: it stays, whole.
-    fn run(self) -> bool {
+    /// In one step, so the folder holds the new copy whole or the earlier one whole. Err: the new one stays, and why.
+    fn run(self) -> Result<(), String> {
         if crate::xtra_lock::change(&self.new).is_err() {
-            return false;
+            return Err("The copy stays in the mods folder, because the game may have loaded it.".into());
         }
-        for n in &self.new {
-            let _ = std::fs::remove_file(n);
+        self.swap_back().map_err(|e| {
+            let earlier = if self.trash.is_some() { " The earlier copy is in Settings > Recently deleted." } else { "" };
+            format!("The new copy stays in the mods folder, because it could not be taken out again: {}{earlier}", crate::xtra_lock::plain(e))
+        })
+    }
+
+    fn swap_back(&self) -> Result<(), String> {
+        let dir = self.new.first().and_then(|n| n.parent()).ok_or("no folder")?;
+        let mut moves = Vec::new();
+        let stage = self.trash.as_ref().map(|t| Ok::<_, String>((t, crate::xtra_bundle::staging_dir(dir, "restoring")?))).transpose()?;
+        let gone = (|| {
+            // copies, on the mods folder's own drive: the ones in Recently deleted stay until the swap is through
+            for o in stage.iter().flat_map(|_| &self.old) {
+                let (Some((trash, stage)), Some(name)) = (&stage, o.file_name()) else { continue };
+                std::fs::copy(trash.join(name), stage.join(name)).map_err(|e| format!("The earlier copy could not be read ({e})."))?;
+                moves.push((stage.join(name), o.clone()));
+            }
+            crate::xtra_bundle::replace_all_retiring(&moves, &self.new)
+        })();
+        if let Some((_, stage)) = &stage {
+            let _ = std::fs::remove_dir_all(stage);
+        }
+        // the copy that was never finished is no deletion of the user's, and the earlier one is back in its place
+        let drop_from = |trash: &Path, files: &[PathBuf]| {
+            for name in files.iter().filter_map(|f| f.file_name()).map(|n| n.to_string_lossy()) {
+                let _ = std::fs::remove_file(trash.join(&*name));
+                let _ = std::fs::remove_file(trash.join(format!("{name}.from")));
+            }
+            crate::xtra_trash::release_if_empty(trash);
+        };
+        if let Some(id) = gone? {
+            drop_from(&crate::xtra_trash::trash_dir().join(id), &self.new);
         }
         if let Some(t) = &self.trash {
-            for o in &self.old {
-                let _ = crate::xtra_trash::put_back(t, o);
-            }
-            crate::xtra_trash::release_if_empty(t);
+            drop_from(t, &self.old);
         }
-        true
+        Ok(())
     }
 }
 
@@ -1501,7 +1596,7 @@ pub async fn xtra_galacta_make(window: tauri::Window, path: String, name: String
                 };
                 if let Some(m) = manifest {
                     if let Err(e) = m.commit() {
-                        return Err(if undo.run() { e } else { format!("{e} The copy stays in the mods folder, because the game may have loaded it.") });
+                        return Err(match undo.run() { Ok(()) => e, Err(left) => format!("{e} {left}") });
                     }
                 }
                 ensure_store(); // from now on this user's sources are followed across drives (carry_owner)
@@ -1551,7 +1646,7 @@ pub struct Listed {
 /// the Library's mods a Galacta version can be made from, read from their .utoc; Galacta mods and copies made here are left out
 #[tauri::command]
 pub async fn xtra_galacta_list(state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<Listed>, String> {
-    let mods = crate::get_pak_files(None, None, state.clone()).await?;
+    let mods = crate::get_pak_files(None, None, None, state.clone()).await?;
     let state = state.inner().clone();
     crate::blocking(move || {
         let galacta_state = {
@@ -1610,6 +1705,67 @@ mod tests {
     }
     use serde_json::json;
 
+    /// Makes the copy of every mod the maker takes, by the route REPAKXTRA_NATIVE_FIRST picks, and keeps each with what the app is told.
+    #[test]
+    #[ignore = "reads RX_MODS and RX_PAKS with RX_MI_USMAP, writes RX_COPIES, optional RX_SHARE (part/of)"]
+    fn every_librarys_skin_copy() {
+        let var = |k: &str| PathBuf::from(std::env::var(k).expect(k));
+        let (paks, usmap, out) = (var("RX_PAKS"), var("RX_MI_USMAP").to_string_lossy().to_string(), var("RX_COPIES"));
+        let share = std::env::var("RX_SHARE").unwrap_or("0/1".into());
+        let (part, of) = share.split_once('/').map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap())).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut utocs: Vec<PathBuf> = walkdir::WalkDir::new(var("RX_MODS")).into_iter().flatten().map(|e| e.into_path()).filter(|p| p.extension().is_some_and(|x| x == "utoc")).collect();
+        utocs.sort();
+        let taken: Vec<PathBuf> = utocs.into_iter().filter(|u| crate::utoc_utils::try_read_utoc(u).is_ok_and(|l| kind_of(&l.into_iter().map(|e| e.file_path).collect::<Vec<_>>()).is_some())).collect();
+        eprintln!("{} mods the maker takes", taken.len());
+        for utoc in taken.iter().skip(part).step_by(of) {
+            let name = utoc.file_stem().unwrap().to_string_lossy().to_string();
+            let (dir, work) = (out.join(&name), out.join("work"));
+            if dir.join("told.json").is_file() { continue }
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_dir_all(&work);
+            std::fs::create_dir_all(&dir).unwrap();
+            let t = std::time::Instant::now();
+            let made = rt.block_on(build(utoc, &utoc.with_extension("pak"), "A cöpy", &paks, &usmap, &work, "x", "GTest", PortraitMode::On));
+            let secs = t.elapsed().as_secs_f32();
+            let told = match made {
+                Ok((base, lines, left_out, missing, skipped)) => {
+                    for ext in ["utoc", "ucas", "pak"] { std::fs::rename(base.with_extension(ext), dir.join("x").with_extension(ext)).unwrap() }
+                    let head = std::fs::read(dir.join("x.utoc")).unwrap();
+                    // version, block size, encryption and compression flags
+                    json!({"lines": lines, "leftOut": left_out, "missing": missing, "skipped": skipped, "head": [head[16], head[48..52], head[80]]})
+                }
+                Err(e) => json!({"error": e}),
+            };
+            eprintln!("{name}: {secs:.2} s {}", told["error"]);
+            std::fs::write(dir.join("told.json"), told.to_string()).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(out.join("work"));
+    }
+
+    /// Which of the game's files the card rule takes, for every skin the game has.
+    #[test]
+    #[ignore = "reads RX_PAKS"]
+    fn the_games_own_skin_cards() {
+        let paks = PathBuf::from(std::env::var("RX_PAKS").unwrap());
+        let files: Vec<String> = crate::xtra_broken::game_containers(&paks).into_iter().flat_map(|(toc, _, _)| crate::utoc_utils::try_read_utoc(&toc).unwrap()).map(|e| e.file_path.replace('\\', "/")).collect();
+        let skins: BTreeSet<_> = files.iter().filter_map(|f| skin_of(&game_path(f.get(f.find("Marvel/Content/")?..)?))).collect();
+        let textures: Vec<_> = files.iter().filter(|f| f.contains("/UI/") && short(f).to_ascii_lowercase().starts_with("t_")).collect();
+        let cards: Vec<_> = skins.iter().flat_map(|(hero, skin)| textures.iter().filter(move |f| game_card_path(f, hero, skin))).collect();
+        let first = skins.iter().step_by(100).map(|(hero, skin)| game_portrait_candidates(&paks, hero, skin).len()).sum::<usize>();
+        let game = crate::xtra_iostore_read::Index::stock(&paks, &crate::xtra_iostore_read::aes_key()).unwrap();
+        let mut here: Vec<String> = game.containers().iter().flat_map(|c| c.files().unwrap()).map(|f| f.raw).collect();
+        let mut all = files.clone();
+        for list in [&mut here, &mut all] {
+            list.iter_mut().for_each(|f| *f = f.trim_start_matches("../").to_string());
+            list.sort();
+        }
+        assert!(here == all, "the two file lists: {} and {}", here.len(), all.len());
+        assert!(skins.iter().step_by(100).all(|(hero, skin)| native::has_card(&game, hero, skin) == Ok(false)));
+        eprintln!("{} files, {} skins, {} t_ files under UI, {} are cards {:?}, {first} for a sample asked as the app asks", files.len(), skins.len(), textures.len(), cards.len(), cards.first());
+        assert!(files.len() > 500_000 && skins.len() > 500);
+    }
+
     #[test]
     fn names_and_skins() {
         assert_eq!(skin_of("/Game/Marvel/Characters/1026/1026001/Meshes/SK_1026_1026001"), Some(("1026".into(), "1026001".into())));
@@ -1645,7 +1801,8 @@ mod tests {
             ],
             "Exports": [{"ObjectName": "SK_1", "OuterIndex": 0}, {"ObjectName": "MorphA", "OuterIndex": 1}]
         });
-        let map = HashMap::from([("/Game/C/SK_1".to_string(), "/Game/G/SK_1_F".to_string()), ("/Game/C/MI_A".to_string(), "/Game/G/MI_A_F".to_string())]);
+        // listed in another case than the file spells its own path and its import
+        let map = HashMap::from([("/Game/c/SK_1".to_string(), "/Game/G/SK_1_F".to_string()), ("/Game/c/MI_A".to_string(), "/Game/G/MI_A_F".to_string())]);
         rename(&mut a, &map);
         assert_eq!(a["FolderName"], "/Game/G/SK_1_F");
         assert_eq!(a["Exports"][0]["ObjectName"], "SK_1_F");
@@ -2398,11 +2555,39 @@ mod tests {
         let (pak, undo) = install(&base, &mods, "S", false).unwrap();
         assert_eq!(pak, mods.join("S.bak_repak"));
         assert_eq!(std::fs::read(mods.join("S.ucas")).unwrap(), b"ucas");
-        undo.run();
+        undo.run().unwrap();
         assert_eq!(std::fs::read_dir(&mods).unwrap().count(), 0, "undone: nothing left, no staging folder either");
         let (pak, _) = install(&base, &mods, "T", true).unwrap();
         assert_eq!(pak, mods.join("T.pak"));
         assert!(!mods.join("T.bak_repak").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_undo_never_leaves_one_copys_table_beside_anothers_data() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const KINDS: [&str; 3] = ["pak", "utoc", "ucas"];
+        for held in [None, Some("ucas"), Some("utoc"), Some("pak")] {
+            let d = tempfile::tempdir().unwrap();
+            let (base, mods) = (d.path().join("built"), d.path().join("mods"));
+            std::fs::create_dir(&mods).unwrap();
+            let build = |text: &str| for x in KINDS { std::fs::write(format!("{}.{x}", base.display()), text).unwrap() };
+            let there = || KINDS.map(|x| std::fs::read_to_string(mods.join(format!("S.{x}"))).unwrap_or_default());
+            build("old");
+            install(&base, &mods, "S", true).unwrap();
+            build("new");
+            let (_, undo) = install(&base, &mods, "S", true).unwrap();
+            assert_eq!(there(), ["new"; 3]);
+            let old = undo.trash.clone().unwrap();
+            // read sharing only: another program that has it open keeps it from being deleted or renamed
+            let open = held.map(|x| std::fs::OpenOptions::new().read(true).share_mode(1).open(mods.join(format!("S.{x}"))).unwrap());
+            let said = undo.run();
+            drop(open);
+            assert_eq!(said.is_err_and(|e| e.contains("stays in the mods folder") && e.contains("Recently deleted")), held.is_some());
+            assert_eq!(there(), [if held.is_some() { "new" } else { "old" }; 3], "{held:?}");
+            assert_eq!(old.exists(), held.is_some(), "the copy of before stays in Recently deleted until it is back: {held:?}");
+            assert!(std::fs::read_dir(&mods).unwrap().count() == 3, "no work folder is left: {held:?}");
+        }
     }
 
     #[test]
@@ -2786,6 +2971,19 @@ mod tests {
             let old: Vec<&PathBuf> = a.iter().collect();
             assert_eq!(prepare_batch_replacement(&moves, &old).unwrap().transfers.len(), 1);
         });
+    }
+
+    #[test]
+    fn copies_require_a_file_with_the_right_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = "G1234567890abcdef1234567890abcdef";
+        let stem = format!("Skin (Galacta {owner})");
+        std::fs::create_dir(dir.path().join(format!("{stem}.pak"))).unwrap();
+        std::fs::write(dir.path().join(format!("{stem}.utoc")), []).unwrap();
+        assert!(!has_existing_copy(dir.path(), owner).unwrap());
+        std::fs::write(dir.path().join(format!("{}.bak_repak", stem.to_uppercase())), []).unwrap();
+        assert!(has_existing_copy(dir.path(), owner).unwrap());
+        assert!(!has_existing_copy(dir.path(), "G1234567890abcdef1234567890abcdee").unwrap());
     }
 
     #[test]

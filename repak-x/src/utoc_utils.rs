@@ -22,23 +22,19 @@ pub fn read_utoc(utoc_path: &Path) -> Vec<UtocFileEntry> {
 
 /// repakxtra: the .utoc's paths as written (mount root and all), unnormalized.
 pub(crate) fn list_raw(utoc_path: &Path) -> Result<Vec<String>, String> {
+    if let Some(files) = crate::xtra_native_route::enabled().then(|| crate::xtra_details_direct::direct_raw(utoc_path)).flatten() {
+        return Ok(files);
+    }
     uasset_toolkit::list_iostore_files(utoc_path.to_string_lossy().as_ref(), Some(crate::install_mod::AES_KEY_HEX))
         .map(|r| r.files)
         .map_err(|e| format!("Failed to read utoc: {}", e))
 }
 
 pub fn try_read_utoc(utoc_path: &Path) -> Result<Vec<UtocFileEntry>, String> {
-    // Use UAssetTool via uasset_toolkit to list IoStore files
-    // Pass the Marvel Rivals AES key explicitly so obfuscated (encrypted) containers can be read
-    let result = uasset_toolkit::list_iostore_files(
-        utoc_path.to_string_lossy().as_ref(),
-        Some("0C263D8C22DCB085894899C3A3796383E9BF9DE0CBFB08C9BF2DEF2E84F29D74"),
-    )
-    .map_err(|e| format!("Failed to read utoc: {}", e))?;
+    let files = list_raw(utoc_path)?;
 
     // Convert to UtocFileEntry format, normalizing paths to remove /../ patterns
-    let entries = result
-        .files
+    let entries = files
         .iter()
         .map(|file_path| {
             let normalized = normalize_iostore_path(file_path);

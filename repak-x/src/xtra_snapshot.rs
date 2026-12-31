@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use tauri::State;
 use walkdir::WalkDir;
 
@@ -33,28 +33,80 @@ fn root() -> PathBuf {
     crate::app_dir().join("snapshots")
 }
 
-/// repakxtra: staging folders a closed run left (each can hold a whole copy of ~mods), last changed before `before`.
+/// Marks snapshot `id` as not whole. Not a rename at the end: Windows refuses one while a file inside is open.
+fn unfinished(root: &Path, id: &str) -> PathBuf {
+    root.join(format!(".staging-{id}"))
+}
+
+/// The first free id from `id` on, marked unfinished, so two made in the same second never share a folder.
+fn begin(root: &Path, id: &str) -> Result<String, String> {
+    let mut n: u64 = id.parse().map_err(|_| "Unknown backup".to_string())?;
+    while root.join(n.to_string()).exists() || unfinished(root, &n.to_string()).exists() {
+        n += 1;
+    }
+    let id = n.to_string();
+    fs::create_dir_all(root).and_then(|_| fs::write(unfinished(root, &id), "")).map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
+/// Deletes a snapshot. One that cannot go whole stays marked, so its rest is never listed and the start sweep takes it.
+fn discard(root: &Path, id: &str) -> std::io::Result<()> {
+    let mark = unfinished(root, id);
+    fs::write(&mark, "")?;
+    match fs::remove_dir_all(root.join(id)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => fs::remove_file(mark),
+    }
+}
+
+/// Deletes what a closed run left as `.staging-<id>`: a marker with its snapshot, a folder (an older version's) alone. False: neither.
+fn take_unfinished(root: &Path, e: &fs::DirEntry, id: &str) -> bool {
+    let folder = e.file_type().is_ok_and(|t| t.is_dir());
+    if !folder && id.parse::<u64>().is_err() { return false; }
+    let _ = if folder { fs::remove_dir_all(e.path()) } else { discard(root, id) };
+    true
+}
+
+/// Storage cleanup: every snapshot, one at a time, and what a closed run left.
+pub(crate) fn clear(root: &Path) {
+    let all: Vec<_> = fs::read_dir(root).into_iter().flatten().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e)).collect();
+    // first what a closed run left: a folder there takes the name of the marker its snapshot needs
+    let (left, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|(name, _)| name.starts_with(".staging-"));
+    for (name, e) in left.into_iter().chain(rest) {
+        if name.strip_prefix(".staging-").is_some_and(|id| take_unfinished(root, &e, id)) { continue; }
+        let _ = if name.parse::<u64>().is_ok() { discard(root, &name) } else if e.path().is_dir() { fs::remove_dir_all(e.path()) } else { fs::remove_file(e.path()) };
+    }
+    let _ = fs::remove_dir(root);
+}
+
+/// repakxtra: what a closed run left unfinished (each can hold a whole copy of ~mods), last changed before `before`.
 pub fn sweep_staging(before: std::time::SystemTime) {
     sweep_staging_in(&root(), before)
 }
 fn sweep_staging_in(root: &Path, before: std::time::SystemTime) {
     for e in fs::read_dir(root).into_iter().flatten().flatten() {
         let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < before);
-        if old && e.file_type().is_ok_and(|t| t.is_dir()) && e.file_name().to_string_lossy().starts_with(".staging-") {
-            let _ = fs::remove_dir_all(e.path());
-        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let Some(id) = name.strip_prefix(".staging-").filter(|_| old) { take_unfinished(root, &e, id); }
     }
 }
 
 /// Every file under `dir` as (path relative to `dir`, size).
 pub(crate) fn files(dir: &Path) -> Vec<(PathBuf, u64)> {
+    #[cfg(test)]
+    tests::WALKS.with(|w| w.set(w.get() + 1));
     WalkDir::new(dir).into_iter().filter_map(Result::ok).filter(|e| e.file_type().is_file())
         .filter_map(|e| Some((e.path().strip_prefix(dir).ok()?.to_path_buf(), e.metadata().ok()?.len())))
         .collect()
 }
 
-/// Like `files`, but any folder or file that cannot be read is an error: a snapshot never leaves one out quietly.
-fn try_files(dir: &Path) -> Result<Vec<(PathBuf, u64)>, String> {
+/// Like `files`, but any folder or file that cannot be read is an error. A `dir` that is not there has no files.
+pub(crate) fn try_files(dir: &Path) -> Result<Vec<(PathBuf, u64)>, String> {
+    match fs::metadata(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+        Ok(_) => {}
+    }
     let mut out = Vec::new();
     for e in WalkDir::new(dir) {
         let e = e.map_err(|e| e.to_string())?;
@@ -76,11 +128,7 @@ fn try_setup_files(win64: &Path) -> Result<Vec<(PathBuf, u64)>, String> {
             Err(e) => return Err(format!("{name}: {e}")),
         }
     }
-    match fs::metadata(win64.join("plugins")) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(format!("plugins: {e}")),
-        Ok(_) => out.extend(try_files(&win64.join("plugins"))?.into_iter().map(|(p, n)| (Path::new("plugins").join(p), n))),
-    }
+    out.extend(try_files(&win64.join("plugins"))?.into_iter().map(|(p, n)| (Path::new("plugins").join(p), n)));
     Ok(out)
 }
 
@@ -96,11 +144,19 @@ fn setup_files(win64: &Path) -> Vec<(PathBuf, u64)> {
 fn mod_key(rel: &Path) -> String {
     let name = rel.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
-    let (stem, ext) = if ext == "bak_repak" { (stem.strip_suffix(".pak").unwrap_or(stem), "pak") } else { (stem, ext) };
-    static PRIORITY: OnceLock<regex_lite::Regex> = OnceLock::new();
-    let re = PRIORITY.get_or_init(|| regex_lite::Regex::new(r"^!?(.*?)(_9+)?(_p)?$").unwrap());
-    let base = re.captures(stem).and_then(|c| c.get(1)).map_or(stem, |m| m.as_str());
-    format!("{base}.{ext}")
+    let (stem, ext) = match ext {
+        "bak_repak" => (stem.strip_suffix(".pak").unwrap_or(stem), "pak"),
+        "pak_disabled" => (stem, "pak"),
+        _ => (stem, ext),
+    };
+    format!("{}.{ext}", crate::xtra_conflicts::unranked_name(stem))
+}
+
+#[test]
+fn snapshot_keys_require_the_patch_marker_on_numeric_ranks() {
+    assert_ne!(mod_key(Path::new("Voice_10299999.pak")), mod_key(Path::new("Voice.pak")));
+    assert_eq!(mod_key(Path::new("Voice_10299999_P.pak")), mod_key(Path::new("Voice.pak")));
+    assert_ne!(mod_key(Path::new("Voice_9.pak")), mod_key(Path::new("Voice.pak")));
 }
 
 /// A Setup file's identity: the loader on or off is the same file.
@@ -145,79 +201,70 @@ fn create_at(root: &Path, id: &str, mods: &Path, win64: &Path, app: &[(&str, Vec
     if m.is_empty() && s.is_empty() {
         return Err("The mods folder is empty: there is nothing to back up.".into());
     }
-    // copied under a name the list skips, then renamed in: a copy cut short (a full disk, a crash) is never listed
-    let staging = root.join(format!(".staging-{id}"));
-    let _ = fs::remove_dir_all(&staging);
-    let prev = list_at(root).first().map(|x| root.join(&x.id));
-    let made = copy_all(&m, mods, &staging.join("mods"), prev.as_ref().map(|p| p.join("mods")).as_deref())
-        .and_then(|_| copy_all(&s, win64, &staging.join("win64"), prev.as_ref().map(|p| p.join("win64")).as_deref()))
-        .and_then(|_| fs::create_dir_all(staging.join(xtra_snapshot_app::DIR)))
-        .and_then(|_| app.iter().try_for_each(|(name, bytes)| fs::write(staging.join(xtra_snapshot_app::DIR).join(name), bytes)));
-    let _ = fs::write(staging.join(OF), mods.to_string_lossy().as_bytes());
+    let prev = ids_at(root).first().map(|x| root.join(&x.1));
+    let failed = |e: String| format!("Could not make the backup: {e}");
+    let id = begin(root, id).map_err(failed)?;
+    let snap = root.join(&id);
+    let made = copy_all(&m, mods, &snap.join("mods"), prev.as_ref().map(|p| p.join("mods")).as_deref())
+        .and_then(|_| copy_all(&s, win64, &snap.join("win64"), prev.as_ref().map(|p| p.join("win64")).as_deref()))
+        .and_then(|_| fs::create_dir_all(snap.join(xtra_snapshot_app::DIR)))
+        .and_then(|_| app.iter().try_for_each(|(name, bytes)| fs::write(snap.join(xtra_snapshot_app::DIR).join(name), bytes)))
+        .and_then(|_| fs::write(snap.join(OF), mods.to_string_lossy().as_bytes()))
+        .and_then(|_| fs::remove_file(unfinished(root, &id)));
     if let Err(e) = made {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(format!("Could not make the backup: {e}"));
+        let _ = discard(root, &id);
+        return Err(failed(e.to_string()));
     }
-    // two made in the same second: the second takes the next free id, never the first one's folder
-    let mut n: u64 = id.parse().map_err(|_| "Unknown backup".to_string())?;
-    while root.join(n.to_string()).exists() {
-        n += 1;
-    }
-    let id = n.to_string();
-    if let Err(e) = fs::rename(&staging, root.join(&id)) {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(format!("Could not make the backup: {e}"));
-    }
-    let mut all = list_at(root);
+    let mut all = ids_at(root);
     for old in all.split_off(KEEP.min(all.len())) {
-        let _ = fs::remove_dir_all(root.join(&old.id));
+        let _ = discard(root, &old.1);
     }
-    all.into_iter().find(|x| x.id == id).ok_or_else(|| "The backup was not saved.".into())
+    saved(root, all, &id)
 }
 
 /// an imported zip brings only what goes in ~mods, never a .dll or .asi that would run inside the game
 fn importable(rel: &Path) -> bool {
-    rel.extension().and_then(|e| e.to_str()).is_some_and(|e| ["pak", "utoc", "ucas", "bak_repak"].contains(&e.to_ascii_lowercase().as_str()))
+    rel.extension().and_then(|e| e.to_str()).is_some_and(|e| ["pak", "utoc", "ucas", "bak_repak", "pak_disabled"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// unzips under a name the list skips, keeps only importable files, then renames it in as the newest snapshot; nothing is pruned here
+/// unzips under a name the list skips, then moves only importable files in as the newest snapshot; nothing is pruned here
 fn import_at(root: &Path, id: &str, zip: &Path) -> Result<Snapshot, String> {
-    let staging = root.join(format!(".staging-import-{id}"));
-    let raw = staging.join("raw");
-    let _ = fs::remove_dir_all(&staging);
-    let out = (|| -> Result<Snapshot, String> {
-        fs::create_dir_all(&raw).map_err(|e| e.to_string())?;
-        crate::install_mod::install_mod_logic::archives::extract_zip(&zip.to_string_lossy(), &raw.to_string_lossy())
-            .map_err(|e| format!("Could not read the zip: {e}"))?;
-        // its mods: raw\mods, raw\<one folder>\mods, or everything in it
-        let one = fs::read_dir(&raw).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).collect::<Vec<_>>();
-        let from = if raw.join("mods").is_dir() { raw.join("mods") }
-            else if one.len() == 1 && one[0].join("mods").is_dir() { one[0].join("mods") }
-            else { raw.clone() };
-        let keep: Vec<_> = files(&from).into_iter().filter(|(rel, _)| importable(rel)).collect();
-        if keep.is_empty() {
-            return Err("The zip has no mod files (.pak, .utoc, or .ucas), so nothing was imported.".into());
-        }
-        let snap = staging.join("snap");
-        for (rel, _) in &keep {
-            let dest = snap.join("mods").join(rel);
-            fs::create_dir_all(dest.parent().unwrap_or(&snap)).map_err(|e| e.to_string())?;
-            fs::rename(from.join(rel), &dest).map_err(|e| e.to_string())?;
-        }
-        let mut n: u64 = id.parse().map_err(|_| "Unknown backup".to_string())?;
-        while root.join(n.to_string()).exists() { n += 1; }
-        let id = n.to_string();
-        fs::rename(&snap, root.join(&id)).map_err(|e| format!("Could not import the backup: {e}"))?;
-        list_at(root).into_iter().find(|x| x.id == id).ok_or_else(|| "The backup was not saved.".into())
-    })();
-    let _ = fs::remove_dir_all(&staging);
-    out
+    // a new folder each time: the rest of an earlier import can still be linked to the backup it became
+    let staging = tempfile::Builder::new().prefix(".staging-import-").tempdir_in(root).map_err(|e| e.to_string())?;
+    let raw = staging.path().join("raw");
+    let unread = |e: String| format!("Could not read every file in the zip, so nothing was imported: {e}");
+    fs::create_dir_all(&raw).map_err(|e| e.to_string())?;
+    crate::install_mod::install_mod_logic::archives::extract_zip(&zip.to_string_lossy(), &raw.to_string_lossy())
+        .map_err(|e| format!("Could not read the zip: {e}"))?;
+    // its mods: raw\mods, raw\<one folder>\mods, or everything in it
+    let one = fs::read_dir(&raw).and_then(|d| d.map(|e| e.map(|e| e.path())).collect::<Result<Vec<_>, _>>()).map_err(|e| unread(e.to_string()))?;
+    let from = if raw.join("mods").is_dir() { raw.join("mods") }
+        else if one.len() == 1 && one[0].join("mods").is_dir() { one[0].join("mods") }
+        else { raw.clone() };
+    let keep: Vec<_> = try_files(&from).map_err(unread)?.into_iter().filter(|(rel, _)| importable(rel)).collect();
+    if keep.is_empty() {
+        return Err("The zip has no mod files (.pak, .utoc, or .ucas), so nothing was imported.".into());
+    }
+    let failed = |e: String| format!("Could not import the backup: {e}");
+    let id = begin(root, id).map_err(failed)?;
+    let snap = root.join(&id);
+    let moved = keep.iter().try_for_each(|(rel, _)| {
+        let dest = snap.join("mods").join(rel);
+        fs::create_dir_all(dest.parent().unwrap_or(&snap))?;
+        // a link, since a file a virus scanner is reading cannot be renamed
+        fs::hard_link(from.join(rel), &dest).or_else(|_| fs::copy(from.join(rel), &dest).map(|_| ()))
+    }).and_then(|_| fs::remove_file(unfinished(root, &id)));
+    if let Err(e) = moved {
+        let _ = discard(root, &id);
+        return Err(failed(e.to_string()));
+    }
+    saved(root, ids_at(root), &id)
 }
 
 /// stored, not compressed, since paks barely shrink; written under a temp name then renamed, so a cut-short zip never looks done
 fn export_at(snap: &Path, to: &Path) -> Result<u64, String> {
     use std::io::Write;
-    let list = files(&snap.join("mods"));
+    let list = try_files(&snap.join("mods")).map_err(|e| format!("Could not read every file in this backup, so nothing was exported: {e}"))?;
     if list.is_empty() { return Err("This backup has no mod files to export.".into()) }
     let tmp = to.with_extension("zip.repakxtra-part");
     let write = || -> Result<(), String> {
@@ -237,23 +284,43 @@ fn export_at(snap: &Path, to: &Path) -> Result<u64, String> {
     Ok(list.len() as u64)
 }
 
-fn list_at(root: &Path) -> Vec<Snapshot> {
-    let mut out: Vec<_> = fs::read_dir(root).into_iter().flatten().flatten().filter_map(|e| {
+/// The snapshots as (created, id), newest first. Counting one reads its whole folder, so only `counted` does.
+fn ids_at(root: &Path) -> Vec<(u64, String)> {
+    let mut out: Vec<(u64, String)> = fs::read_dir(root).into_iter().flatten().flatten().filter_map(|e| {
         let id = e.file_name().to_string_lossy().to_string();
-        let created = id.parse().ok()?;
-        let mut all = files(&e.path());
-        all.retain(|(p, _)| p.as_path() != Path::new(OF) && !p.starts_with(xtra_snapshot_app::DIR));
-        Some(Snapshot { id, created, files: all.len(), bytes: all.iter().map(|f| f.1).sum() })
-    }).collect();
-    out.sort_by(|a, b| b.created.cmp(&a.created));
+        Some((id.parse().ok()?, id))
+    }).filter(|x: &(u64, String)| !unfinished(root, &x.1).exists()).collect();
+    out.sort_by(|a, b| b.0.cmp(&a.0));
     out
+}
+
+/// A snapshot with the count and size of `held`, every file in its folder.
+fn counted((created, id): (u64, String), held: &[(PathBuf, u64)]) -> Snapshot {
+    let own = held.iter().filter(|(p, _)| p.as_path() != Path::new(OF) && !p.starts_with(xtra_snapshot_app::DIR));
+    let (files, bytes) = own.fold((0, 0), |(n, sum), f| (n + 1, sum + f.1));
+    Snapshot { id, created, files, bytes }
+}
+
+/// The snapshot just made, counted from the disk, if it is still among `all`.
+fn saved(root: &Path, all: Vec<(u64, String)>, id: &str) -> Result<Snapshot, String> {
+    let x = all.into_iter().find(|x| x.1 == id).ok_or("The backup was not saved.")?;
+    let held = files(&root.join(&x.1));
+    Ok(counted(x, &held))
+}
+
+fn list_at(root: &Path) -> Vec<Snapshot> {
+    ids_at(root).into_iter().map(|x| { let held = files(&root.join(&x.1)); counted(x, &held) }).collect()
 }
 
 /// returns what the snapshot has that is gone now, as (path in the snapshot, where it goes back)
 /// A file whose bundle is still there goes back beside it under its own name, so a restored .utoc or .ucas matches the .pak
-fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)>, Vec<(PathBuf, PathBuf)>) {
-    let now = files(mods);
-    let have_setup: HashSet<_> = setup_files(win64).iter().map(|f| setup_key(&f.0)).collect();
+fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> Result<(Vec<(PathBuf, PathBuf)>, Vec<(PathBuf, PathBuf)>), String> {
+    Ok(missing_of(try_files(&snap.join("mods"))?, try_files(&snap.join("win64"))?, try_files(mods)?, try_setup_files(win64)?))
+}
+
+/// `missing_at` from the files listed in a snapshot and those there `now` and in `setup`.
+fn missing_of(held_mods: Vec<(PathBuf, u64)>, held_setup: Vec<(PathBuf, u64)>, now: Vec<(PathBuf, u64)>, setup: Vec<(PathBuf, u64)>) -> (Vec<(PathBuf, PathBuf)>, Vec<(PathBuf, PathBuf)>) {
+    let have_setup: HashSet<_> = setup.iter().map(|f| setup_key(&f.0)).collect();
     // each file still present matches one snapshot file of its name: same spot first, then same folder, then any folder; mods sharing a name stay two
     let folder = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut left: std::collections::HashMap<String, Vec<(PathBuf, u64, PathBuf)>> = std::collections::HashMap::new();
@@ -273,7 +340,7 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
         if let Some(k) = kind(p) { its.push((k, *n)) }
         m
     });
-    let mut gone: Vec<(PathBuf, u64)> = files(&snap.join("mods"));
+    let mut gone = held_mods;
     let (parts_now, parts_then) = (parts(&now), parts(&gone));
     let fits = |at: &Path, p: &Path, whole: bool| {
         let (a, b) = (&parts_now[&bundle(at)], &parts_then[&bundle(p)]);
@@ -288,12 +355,17 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
         let of = found.get(&bundle(p)).filter(|_| !crate::xtra_bundle::is_main(p));
         let its = |at: &Path| of.is_none_or(|b| crate::xtra_bundle::same_name(b, &at.with_file_name(stem(at))))
             && (crate::xtra_bundle::is_main(p) || whose.get(&bundle(at)).is_none_or(|b| *b == bundle(p)));
+        let own = |f: &Path, at: &Path| f == folder(p) && stem(at).eq_ignore_ascii_case(&stem(p));
+        // a switch keeps the size, so another size at its own place can be another mod, and this one is looked for by its whole name
+        let taken = step == 2 && crate::xtra_bundle::is_main(p) && v.iter().any(|(f, _, at)| own(f, at));
         let Some(i) = v.iter().position(|(f, m, at)| its(at) && match step {
             0 => crate::xtra_bundle::same_name(at, p),
-            1 => *f == folder(p) && stem(at).eq_ignore_ascii_case(&stem(p)),
-            2 | 3 => *f == folder(p) && fits(at, p, step == 2),
-            4 => *f == folder(p),
-            5 | 6 => fits(at, p, step == 5),
+            1 => own(f, at) && *m == n,
+            2 => taken && at.file_name() == p.file_name() && *m == n && fits(at, p, false),
+            3 => own(f, at),
+            4 | 5 => *f == folder(p) && fits(at, p, step == 4),
+            6 => *f == folder(p),
+            7 | 8 => fits(at, p, step == 7),
             _ => *m == n,
         }) else { return false };
         let (_, _, at) = v.remove(i);
@@ -303,7 +375,7 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
         }
         true
     };
-    for step in 0..8 {
+    for step in 0..10 {
         gone.retain(|(p, n)| !take(p, *n, step));
     }
     let gone = gone.into_iter().map(|g| g.0);
@@ -327,12 +399,12 @@ fn missing_at(snap: &Path, mods: &Path, win64: &Path) -> (Vec<(PathBuf, PathBuf)
         let Some(clash) = gone_mods.iter_mut().find(|(p, to)| p != to && !used.insert(key(to))) else { break };
         clash.1 = clash.0.clone();
     }
-    let gone_setup = files(&snap.join("win64")).into_iter().map(|f| f.0).filter(|p| !have_setup.contains(&setup_key(p))).map(|p| (p.clone(), p)).collect();
+    let gone_setup = held_setup.into_iter().map(|f| f.0).filter(|p| !have_setup.contains(&setup_key(p))).map(|p| (p.clone(), p)).collect();
     (gone_mods, gone_setup)
 }
 
 fn restore_at(snap: &Path, mods: &Path, win64: &Path) -> Result<Restored, String> {
-    let (gone_mods, gone_setup) = missing_at(snap, mods, win64);
+    let (gone_mods, gone_setup) = missing_at(snap, mods, win64).map_err(|e| format!("Could not read every file, so nothing was restored: {e}"))?;
     // (the snapshot's file, its temporary name, where it goes)
     let plan = |list: &[(PathBuf, PathBuf)], from: &Path, to: &Path| -> Vec<(PathBuf, PathBuf, PathBuf)> {
         list.iter().filter(|(_, back)| !to.join(back).exists()).map(|(rel, back)| {
@@ -382,11 +454,20 @@ fn restore_at(snap: &Path, mods: &Path, win64: &Path) -> Result<Restored, String
 }
 
 /// Snapshot ids are folder names: digits only, so an id never reaches outside the snapshots folder.
+fn check_id(id: &str) -> Result<(), String> {
+    if id.is_empty() || !id.bytes().all(|c| c.is_ascii_digit()) { Err("Unknown backup".into()) } else { Ok(()) }
+}
+
+/// The folder of a whole snapshot, for everything that reads one.
 pub(crate) fn snap_dir(id: &str) -> Result<PathBuf, String> {
-    if id.is_empty() || !id.bytes().all(|c| c.is_ascii_digit()) {
-        return Err("Unknown backup".into());
-    }
-    Ok(root().join(id))
+    whole_at(&root(), id)
+}
+fn whole_at(root: &Path, id: &str) -> Result<PathBuf, String> {
+    check_id(id)?;
+    let snap = root.join(id);
+    if !snap.is_dir() { return Err("This backup is not there anymore.".into()) }
+    if unfinished(root, id).try_exists().unwrap_or(true) { return Err("This backup is not whole, so it was not used.".into()) }
+    Ok(snap)
 }
 
 fn dirs_of(state: &State<'_, Arc<Mutex<crate::AppState>>>) -> Result<(PathBuf, PathBuf), String> {
@@ -452,16 +533,25 @@ fn of_another(snap: &Path, mods: &Path) -> bool {
     fs::read_to_string(snap.join(OF)).is_ok_and(|of| !crate::xtra_installs::same(Path::new(&of), mods) && Path::new(&of).is_dir())
 }
 
+/// The newest snapshot of this install and how much of it is gone, reading only that one, once.
+fn newest_missing(root: &Path, mods: &Path, win64: &Path) -> Option<(Snapshot, usize, usize)> {
+    // another install's backups say nothing about this one
+    let newest = ids_at(root).into_iter().find(|x| !of_another(&root.join(&x.1), mods))?;
+    let held = files(&root.join(&newest.1));
+    // a folder of it by any case, as Windows opens it
+    let part = |name: &str| held.iter().filter_map(|(p, n)| {
+        let mut c = p.components();
+        c.next()?.as_os_str().eq_ignore_ascii_case(name).then(|| (c.as_path().to_path_buf(), *n))
+    }).collect::<Vec<_>>();
+    let (m, s) = missing_of(part("mods"), part("win64"), files(mods), setup_files(win64));
+    Some((counted(newest, &held), m.len(), s.len()))
+}
+
 /// How much of the newest snapshot is gone: (snapshot, mod files gone, Setup files gone). The startup check reads it.
 #[tauri::command]
 pub async fn snapshot_missing(state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Option<(Snapshot, usize, usize)>, String> {
     let (mods, win64) = dirs_of(&state)?;
-    blocking(move || {
-        // another install's backups say nothing about this one
-        let Some(newest) = list_at(&root()).into_iter().find(|s| !of_another(&root().join(&s.id), &mods)) else { return Ok(None) };
-        let (m, s) = missing_at(&root().join(&newest.id), &mods, &win64);
-        Ok(Some((newest, m.len(), s.len())))
-    }).await
+    blocking(move || Ok(newest_missing(&root(), &mods, &win64))).await
 }
 
 pub(crate) fn check_install(current: &Path, selected: &Path) -> Result<(), String> {
@@ -481,13 +571,42 @@ pub async fn snapshot_restore(id: String, game_path: PathBuf, state: State<'_, A
 #[tauri::command]
 pub async fn snapshot_delete(id: String) -> Result<(), String> {
     let _mutation = crate::xtra_mutation::edit()?; // never the snapshot a restore is reading
-    let dir = snap_dir(&id)?;
-    blocking(move || fs::remove_dir_all(&dir).map_err(|e| format!("Could not delete the backup: {e}"))).await
+    check_id(&id)?;
+    blocking(move || discard(&root(), &id).map_err(|e| format!("Could not delete the backup: {e}"))).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local!(pub(super) static WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+    #[test]
+    fn older_backups_are_not_read_to_make_one_or_to_check_for_loss() {
+        let t = tempfile::tempdir().unwrap();
+        let (root, mods, win64) = (t.path().join("snaps"), t.path().join("mods"), t.path().join("win64"));
+        for f in ["A_P.pak", "B_P.pak", "Sub/C_P.pak"] { put(&mods.join(f), f) }
+        put(&win64.join("dsound.dll"), "loader");
+        for id in ["1", "2", "3"] { create_at(&root, id, &mods, &win64).unwrap(); }
+        let walks = |f: &dyn Fn()| { WALKS.with(|w| w.set(0)); f(); WALKS.with(|w| w.get()) };
+        assert_eq!(walks(&|| { create_at(&root, "4", &mods, &win64).unwrap(); }), 1, "only the new one is counted");
+        assert_eq!(ids_at(&root).into_iter().map(|x| x.1).collect::<Vec<_>>(), ["4", "3", "2"]);
+
+        // the newest is another install's, so the one before it answers
+        let other = t.path().join("other");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(root.join("4").join(OF), other.to_string_lossy().as_bytes()).unwrap();
+        fs::remove_file(mods.join("B_P.pak")).unwrap();
+        fs::remove_file(win64.join("dsound.dll")).unwrap();
+        // its folder, and the two folders of now (~mods and plugins)
+        assert_eq!(walks(&|| { newest_missing(&root, &mods, &win64); }), 3);
+        let (snap, m, s) = newest_missing(&root, &mods, &win64).unwrap();
+        assert_eq!(Some(&snap), list_at(&root).iter().find(|x| x.id == "3"), "counted like the list");
+        let at = missing_at(&root.join("3"), &mods, &win64).unwrap();
+        assert_eq!((m, s), (at.0.len(), at.1.len()), "the same loss a restore finds");
+        assert_eq!((m, s), (1, 1));
+        assert_eq!(newest_missing(&t.path().join("none"), &mods, &win64), None);
+    }
 
     fn create_at(root: &Path, id: &str, mods: &Path, win64: &Path) -> Result<Snapshot, String> {
         super::create_at(root, id, mods, win64, &[])
@@ -503,6 +622,7 @@ mod tests {
         assert_eq!(mod_key(Path::new("A/Cool_9999999_P.pak")), "cool.pak");
         assert_eq!(mod_key(Path::new("Cool_P.bak_repak")), "cool.pak");
         assert_eq!(mod_key(Path::new("Cool_P.pak.bak_repak")), "cool.pak");
+        assert_eq!(mod_key(Path::new("Cool_99_P.pak_disabled")), "cool.pak");
         assert_eq!(mod_key(Path::new("!Cool_99_P.utoc")), "cool.utoc");
         assert_eq!(setup_key(Path::new("dsound.dll.disabled")), "dsound.dll");
     }
@@ -545,6 +665,27 @@ mod tests {
     }
 
     #[test]
+    fn restore_never_switches_on_a_mod_another_manager_switched_off() {
+        let t = tempfile::tempdir().unwrap();
+        let (root, mods, win64) = (t.path().join("snaps"), t.path().join("mods"), t.path().join("win64"));
+        for f in ["A_99_P.pak", "A_99_P.utoc", "A_99_P.ucas", "Two/A_99_P.pak", "Two/A_99_P.utoc", "Both_P.pak", "Both_P.pak_disabled"] {
+            put(&mods.join(f), f);
+        }
+        create_at(&root, "1", &mods, &win64).unwrap();
+        fs::rename(mods.join("A_99_P.pak"), mods.join("A_99_P.pak_disabled")).unwrap();
+        assert_eq!(restore_at(&root.join("1"), &mods, &win64).unwrap(), Restored { mods: 0, setup: 0 });
+        assert!(!mods.join("A_99_P.pak").exists(), "it stays off");
+
+        // the copy of the same name in another folder is still its own mod, and an on and an off copy stay two
+        fs::remove_file(mods.join("Two/A_99_P.pak")).unwrap();
+        fs::remove_file(mods.join("Both_P.pak")).unwrap();
+        fs::remove_file(mods.join("A_99_P.ucas")).unwrap();
+        assert_eq!(restore_at(&root.join("1"), &mods, &win64).unwrap(), Restored { mods: 3, setup: 0 });
+        assert!(mods.join("Two/A_99_P.pak").exists() && mods.join("Both_P.pak").exists() && mods.join("A_99_P.ucas").exists());
+        assert!(!mods.join("A_99_P.pak").exists(), "still off");
+    }
+
+    #[test]
     fn a_companion_goes_back_beside_its_mod_whatever_its_name() {
         let t = tempfile::tempdir().unwrap();
         let (root, mods, win64) = (t.path().join("snaps"), t.path().join("mods"), t.path().join("win64"));
@@ -578,7 +719,7 @@ mod tests {
                 create_at(&sets, "1", &mods, &win64).unwrap();
                 for (kept, lost) in [(&set[..3], &set[3..]), (&set[3..], &set[..3])] {
                     for raised in [false, true] {
-                        let names = if raised { ["A_999999999_P.pak".into(), "A_999999999_P.utoc".into(), "A_999999999_P.ucas".into()] }
+                        let names = if raised { ["A_14999999_P.pak".into(), "A_14999999_P.utoc".into(), "A_14999999_P.ucas".into()] }
                             else { [kept[0].replace(".pak", ".bak_repak"), kept[1].to_string(), kept[2].to_string()] };
                         kept.iter().zip(&names).for_each(|(f, n)| fs::rename(mods.join(f), mods.join(n)).unwrap());
                         lost.iter().for_each(|f| fs::remove_file(mods.join(f)).unwrap());
@@ -714,7 +855,7 @@ mod tests {
         // both folders renamed, their order swapped
         fs::rename(mods.join("Hero A"), mods.join("X")).unwrap();
         fs::rename(mods.join("Hero B"), mods.join("W")).unwrap();
-        assert!(missing_at(&root.join("1"), &mods, &win64).0.is_empty());
+        assert!(missing_at(&root.join("1"), &mods, &win64).unwrap().0.is_empty());
         fs::remove_file(mods.join("W/Skin_P.utoc")).unwrap();
         restore_at(&root.join("1"), &mods, &win64).unwrap();
         assert_eq!(fs::read_to_string(mods.join("X/Skin_P.utoc")).unwrap(), "a");
@@ -831,6 +972,9 @@ mod tests {
         assert!(!t.path().join("out.zip.repakxtra-part").exists());
         assert_eq!(export_at(&root.join("10"), &out).unwrap(), 2, "an export over an existing file replaces it");
         assert_eq!(import_at(&root, "30", &out).unwrap().files, 2);
+        // a mod another manager switched off comes in whole
+        let d = zip_at("d.zip", &[("Off_P.pak_disabled", "p"), ("Off_P.utoc", "t"), ("Off_P.ucas", "c")]);
+        assert_eq!(import_at(&root, "40", &d).unwrap().files, 3);
     }
 
     #[test]
@@ -853,7 +997,7 @@ mod tests {
         // and the kept folder lost one companion: it goes back to its own folder, the deleted folder's to that one
         fs::remove_file(mods.join("Hero A/Skin_P.utoc")).unwrap();
 
-        let (mut gone, _) = missing_at(&root.join("100"), &mods, &win64);
+        let (mut gone, _) = missing_at(&root.join("100"), &mods, &win64).unwrap();
         gone.sort();
         let mut want: Vec<_> = ["Skin_P.pak", "Skin_P.ucas", "Skin_P.utoc"].iter().map(|n| Path::new("Hero B").join(n)).map(|p| (p.clone(), p)).collect();
         want.insert(0, (Path::new("Hero A/Skin_P.utoc").into(), Path::new("Hero A/Skin_P.utoc").into()));
@@ -872,12 +1016,34 @@ mod tests {
             put(&t.path().join(d).join("a.pak"), "x");
         }
         put(&t.path().join(".staging-file"), "x");
+        put(&t.path().join("7/mods/a.pak"), "x");
+        put(&t.path().join(".staging-7"), "");
         sweep_staging_in(t.path(), std::time::SystemTime::UNIX_EPOCH);
         assert!(t.path().join(".staging-5").exists(), "newer than the run: kept");
         sweep_staging_in(t.path(), std::time::SystemTime::now() + std::time::Duration::from_secs(60));
         let mut left: Vec<_> = fs::read_dir(t.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         left.sort();
         assert_eq!(left, [".staging-file", ".stagingnot", "100"]);
+    }
+
+    #[test]
+    fn cleanup_takes_an_older_versions_unfinished_folder_too() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("snaps");
+        for f in [".staging-123/mods/a.pak", "123/mods/a.pak", ".staging-import-6/raw/a.pak", "7/mods/a.pak", ".staging-7", ".staging-file", "note.txt"] {
+            put(&root.join(f), "x");
+        }
+        clear(&root);
+        assert!(!root.exists(), "{:?}", files(&root));
+    }
+
+    #[test]
+    fn setup_files_are_backed_up_without_a_mods_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let (root, mods, win64) = (t.path().join("snaps"), t.path().join("mods"), t.path().join("win64"));
+        put(&win64.join("dsound.dll"), "loader");
+        assert_eq!(create_at(&root, "1", &mods, &win64).map(|s| s.files), Ok(1));
+        assert!(create_at(&root, "2", Path::new("bad\0name"), &win64).unwrap_err().starts_with("Could not read every file"));
     }
 
     #[test]
@@ -900,8 +1066,157 @@ mod tests {
         put(&mods.join("A_P.pak"), "a");
         let (a, b) = (create_at(&root, "50", &mods, &win64).unwrap(), create_at(&root, "50", &mods, &win64).unwrap());
         assert_eq!((a.id.as_str(), b.id.as_str()), ("50", "51"), "the second in one second gets its own folder");
-        fs::create_dir_all(root.join(".staging-60/mods")).unwrap();
+        put(&root.join("60/mods/A_P.pak"), "a");
+        put(&root.join(".staging-60"), "");
         assert_eq!(list_at(&root).len(), 2, "a copy cut short is never listed");
+        assert_eq!(create_at(&root, "60", &mods, &win64).unwrap().id, "61", "nor written into");
+    }
+
+    /// The first mod an import has unpacked, whatever its folder is called.
+    fn unpacked(root: &Path) -> PathBuf {
+        fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path().join("raw/mods/M000_P.pak")).find(|p| p.exists()).unwrap_or_default()
+    }
+
+    /// Opens `file` the moment it is there, as a virus scanner does, sharing it as `share` says.
+    #[cfg(windows)]
+    fn read_while_made(file: impl Fn() -> PathBuf + Send + 'static, share: u32) -> std::thread::JoinHandle<Option<fs::File>> {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::thread::spawn(move || {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while std::time::Instant::now() < until {
+                if let Ok(f) = fs::File::options().read(true).share_mode(share).open(file()) { return Some(f); }
+            }
+            None
+        })
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_backup_is_made_while_another_program_reads_a_file_in_it() {
+        let t = tempfile::tempdir().unwrap();
+        let (root, mods, win64) = (t.path().join("snaps"), t.path().join("mods"), t.path().join("win64"));
+        (0..300).for_each(|n| put(&mods.join(format!("M{n:03}_P.pak")), "mod"));
+        // 7 shares reading, writing, and deleting, 1 only reading
+        for (id, share) in [("5", 7), ("6", 1)] {
+            let scanner = read_while_made({ let f = root.join(id).join("mods/M000_P.pak"); move || f.clone() }, share);
+            let made = create_at(&root, id, &mods, &win64);
+            assert!(scanner.join().unwrap().is_some(), "the file was open before the backup was done, and still is");
+            assert_eq!(made.unwrap().files, 300);
+        }
+        assert_eq!(list_at(&root).len(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_backup_is_imported_while_another_program_reads_a_file_in_it() {
+        let t = tempfile::tempdir().unwrap();
+        let (root, zip) = (t.path().join("snaps"), t.path().join("in.zip"));
+        fs::create_dir_all(&root).unwrap();
+        let fill = |body: &str| {
+            let mut z = zip::ZipWriter::new(fs::File::create(&zip).unwrap());
+            for n in 0..300 {
+                z.start_file(format!("mods/M{n:03}_P.pak"), zip::write::SimpleFileOptions::default()).unwrap();
+                std::io::Write::write_all(&mut z, body.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        };
+        fill("mod");
+        let scanner = read_while_made({ let root = root.clone(); move || unpacked(&root) }, 1);
+        let made = import_at(&root, "5", &zip);
+        let held = scanner.join().unwrap();
+        assert!(held.is_some(), "the file was open before the import was done");
+        assert_eq!(made.unwrap().files, 300);
+        // the unpacked rest, still linked to the first backup, is not written by a second import with its id
+        fill("new");
+        assert_eq!(import_at(&root, "5", &zip).unwrap().id, "6");
+        let is = |id: &str| fs::read_to_string(root.join(id).join("mods/M000_P.pak")).unwrap();
+        assert_eq!((is("5"), is("6")), ("mod".to_string(), "new".to_string()));
+        drop(held);
+        sweep_staging_in(&root, std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2, "the next start takes the unpacked rest");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn storage_cleanup_never_lists_or_reads_a_backup_it_could_not_delete_whole() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let (root, mods, win64) = (t.path().join("snapshots"), t.path().join("mods"), t.path().join("win64"));
+        put(&mods.join("A_P.pak"), "a");
+        put(&mods.join("B_P.pak"), "b");
+        ["1", "2"].iter().for_each(|id| { create_at(&root, id, &mods, &win64).unwrap(); });
+        put(&root.join("3/mods/C_P.pak"), "c"); // cut short earlier
+        put(&unfinished(&root, "3"), "");
+        assert!(whole_at(&root, "1").is_ok() && whole_at(&root, "3").is_err() && whole_at(&root, "9").is_err());
+        let open = |f: &str| fs::File::options().read(true).share_mode(1).open(root.join(f)).unwrap();
+        let held = [open("1/mods/A_P.pak"), open("3/mods/C_P.pak")];
+        crate::xtra_cleanup::clear_at(t.path(), &["snapshots".into()]).unwrap();
+        assert!(root.join("1/mods/A_P.pak").exists() && !root.join("2").exists() && root.join("3/mods/C_P.pak").exists());
+        assert!(list_at(&root).is_empty() && whole_at(&root, "1").is_err() && whole_at(&root, "3").is_err());
+        drop(held);
+        crate::xtra_cleanup::clear_at(t.path(), &["snapshots".into()]).unwrap();
+        assert!(!root.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_that_cannot_be_listed_stops_a_restore_and_an_export() {
+        let t = tempfile::tempdir().unwrap();
+        let (root, mods, win64) = (t.path().join("snaps"), t.path().join("mods"), t.path().join("win64"));
+        put(&mods.join("A_P.pak"), "a");
+        put(&mods.join("Sub/B_P.pak"), "b");
+        create_at(&root, "1", &mods, &win64).unwrap();
+        fs::remove_dir_all(&mods).unwrap();
+        let (sub, who) = (root.join("1/mods/Sub"), format!("{}:(RD)", std::env::var("USERNAME").unwrap()));
+        let icacls = |args: &[&str]| assert!(crate::hidden_command("icacls").arg(&sub).args(args).output().unwrap().status.success());
+        icacls(&["/deny", &who]);
+        let (back, out) = (restore_at(&root.join("1"), &mods, &win64), export_at(&root.join("1"), &t.path().join("out.zip")));
+        icacls(&["/reset"]);
+        assert!(back.is_err() && out.is_err(), "{back:?} {out:?}");
+        assert!(!mods.join("A_P.pak").exists() && !t.path().join("out.zip").exists(), "nothing was done");
+        assert_eq!(restore_at(&root.join("1"), &mods, &win64).unwrap().mods, 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_old_backup_another_program_reads_never_stops_a_new_one() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let (root, mods, win64) = (t.path().join("snaps"), t.path().join("mods"), t.path().join("win64"));
+        put(&mods.join("A_P.pak"), "a");
+        put(&win64.join("dsound.dll"), "loader");
+        (1..=KEEP).for_each(|id| { create_at(&root, &id.to_string(), &mods, &win64).unwrap(); });
+        let held = fs::File::options().read(true).share_mode(1).open(root.join("1/win64/dsound.dll")).unwrap();
+        create_at(&root, "90", &mods, &win64).unwrap();
+        let ids = list_at(&root).into_iter().map(|s| s.id).collect::<Vec<_>>();
+        assert!(ids.len() == KEEP && ids[0] == "90" && !ids.contains(&"1".to_string()), "the half deleted one is never listed: {ids:?}");
+        drop(held);
+        sweep_staging_in(&root, std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+        assert!(!root.join("1").exists() && !unfinished(&root, "1").exists(), "the next start takes its rest");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_backup_leaves_no_half_one_and_keeps_the_older_ones() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let (root, mods, win64) = (t.path().join("snaps"), t.path().join("mods"), t.path().join("win64"));
+        put(&mods.join("A_P.pak"), "a");
+        ["1", "2", "3"].iter().for_each(|id| { create_at(&root, id, &mods, &win64).unwrap(); });
+        let ids = || list_at(&root).into_iter().map(|s| s.id).collect::<Vec<_>>();
+        let names = || { let mut n: Vec<_> = fs::read_dir(&root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect(); n.sort(); n };
+        (0..300).for_each(|n| put(&mods.join(format!("M{n:03}_P.pak")), "mod"));
+        let unreadable = fs::File::options().read(true).share_mode(0).open(mods.join("M299_P.pak")).unwrap();
+        assert!(create_at(&root, "4", &mods, &win64).is_err());
+        assert_eq!(names(), ["1", "2", "3"], "nothing of it is left");
+        // a file in it that cannot be deleted yet
+        let scanner = read_while_made({ let f = root.join("4/mods/M000_P.pak"); move || f.clone() }, 1);
+        assert!(create_at(&root, "4", &mods, &win64).is_err());
+        let held = scanner.join().unwrap().expect("open before the backup failed");
+        assert_eq!(ids(), ["3", "2", "1"], "the rest of it is never listed");
+        drop((held, unreadable));
+        sweep_staging_in(&root, std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+        assert_eq!(names(), ["1", "2", "3"], "the next start takes the rest");
     }
 
     #[test]

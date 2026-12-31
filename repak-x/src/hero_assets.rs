@@ -314,10 +314,13 @@ async fn apply_listing(
         );
     }
 
-    for (i, item) in pending.iter().enumerate() {
+    let mut current = 0;
+    let urls = pending.iter().map(|p| p.download_url.clone()).collect();
+    download_each(client, urls, |i, got| {
+        let item = &pending[i];
         let target = cache_dir.join(&item.name);
 
-        match download_portrait(client, &item.download_url).await {
+        match got {
             // repakxtra: through a .part file, so a cut-off write never leaves half a portrait under its name
             Ok(bytes) => match write_whole(&target, &bytes) {
                 Ok(_) => {
@@ -339,7 +342,7 @@ async fn apply_listing(
             }
         }
 
-        let current = i + 1;
+        current += 1;
         emit_progress(
             app,
             HeroSyncProgress {
@@ -350,7 +353,8 @@ async fn apply_listing(
                 done: false,
             },
         );
-    }
+    })
+    .await;
 
     // Only store the ETag when every portrait in the listing landed; otherwise
     // the next run would get a 304 and never retry the ones that failed.
@@ -409,6 +413,25 @@ async fn apply_listing(
         checked: true,
         message,
     })
+}
+
+/// Downloads `urls` a few at a time and gives each result to `done` with its index, in the order they finish.
+async fn download_each(client: &reqwest::Client, urls: Vec<String>, mut done: impl FnMut(usize, Result<Vec<u8>, String>)) {
+    const AT_ONCE: usize = 4;
+    let mut left = urls.into_iter().enumerate();
+    let mut going = tokio::task::JoinSet::new();
+    loop {
+        while going.len() < AT_ONCE {
+            let Some((i, url)) = left.next() else { break };
+            let client = client.clone();
+            going.spawn(async move { (i, download_portrait(&client, &url).await) });
+        }
+        match going.join_next().await {
+            Some(Ok((i, got))) => done(i, got),
+            Some(Err(e)) => std::panic::resume_unwind(e.into_panic()),
+            None => return,
+        }
+    }
 }
 
 async fn download_portrait(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
@@ -504,6 +527,39 @@ mod tests {
 
     /// Smallest valid PNG, enough to stand in for a portrait.
     const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+    #[test]
+    fn four_portraits_download_at_once_and_a_failed_one_is_told() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        static OPEN: AtomicUsize = AtomicUsize::new(0);
+        static MOST: AtomicUsize = AtomicUsize::new(0);
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = server.local_addr().unwrap();
+        std::thread::spawn(move || for s in server.incoming() {
+            let mut s = s.unwrap();
+            std::thread::spawn(move || {
+                let mut asked = [0; 2048];
+                let n = s.read(&mut asked).unwrap();
+                MOST.fetch_max(OPEN.fetch_add(1, SeqCst) + 1, SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                OPEN.fetch_sub(1, SeqCst);
+                let path = String::from_utf8_lossy(&asked[..n]).split(' ').nth(1).unwrap().to_string();
+                let status = if path == "/3" { "404 Not Found" } else { "200 OK" };
+                let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{path}", path.len());
+            });
+        });
+        let mut got = Vec::new();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let urls = (0..10).map(|i| format!("http://{at}/{i}")).collect();
+        tokio::runtime::Runtime::new().unwrap().block_on(download_each(&client, urls, |i, r| got.push((i, r))));
+        got.sort_by_key(|g| g.0);
+        assert_eq!(got.len(), 10);
+        for (i, r) in got {
+            if i == 3 { assert!(r.unwrap_err().contains("404")) } else { assert_eq!(r.unwrap(), format!("/{i}").into_bytes(), "each keeps its own bytes") }
+        }
+        assert_eq!(MOST.load(SeqCst), 4);
+    }
 
     #[test]
     fn ids_are_the_character_ids_of_cached_portraits() {

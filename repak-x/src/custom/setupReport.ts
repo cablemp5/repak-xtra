@@ -2,7 +2,7 @@ import { APP_NAME, LOADER_NAME } from './edition'
 // repakxtra: plain text for Discord, next steps first and under its 2,000 character cut; no paths, user name or token
 import { invoke } from '@tauri-apps/api/core'
 import { REPAKXTRA_VERSION } from './version'
-import { groupConflicts } from './ConflictsPanel'
+import { groupConflicts } from './conflictGroups'
 import { plural } from './modName'
 import { sourceOf } from './nexusSource'
 import { type Verdict, verdictLabel } from './brokenMods'
@@ -163,10 +163,9 @@ export async function gatherReport(onStage?: (stage: ReportStage) => void): Prom
     crash ? invoke<string>('xtra_crash_log_text', { id: crash.id }).then(text => ({ text }), e => ({ status: logStatusText(e) })) : Promise.resolve(undefined),
   ])
   // the assets the crash dump holds (a crash that names none still has these), and which mods that are on hold each
-  const dumpHeld = await Promise.all((crash?.dump_assets ?? []).slice(0, 5).map(async asset => {
-    const t = await settled(invoke<Tiered[]>('xtra_crash_tiers', { assetPath: asset, heroId: null, modPaths: onPaths }))
-    return { asset, held: t && t.filter(x => x.tier === 'asset').map(x => x.path) }
-  }))
+  const dumpAssets = (crash?.dump_assets ?? []).slice(0, 5)
+  const dumpHolders = await holdersOf(dumpAssets, onPaths)
+  const dumpHeld = dumpAssets.map((asset, i) => ({ asset, held: dumpHolders?.[i] }))
   const inDump = dumpHeld.map(({ asset, held }) => `${asset}: ${!held ? 'not checked' : holders(held.map(p => relativeToMods(p, src.gamePath)))}`)
   const key = (p: string) => modBase(p.replace(/\//g, '\\').toLowerCase())
   const dumpSuspect = new Set(dumpHeld.flatMap(d => d.held ?? []).map(key)) // hold an asset the crash dump has
@@ -283,17 +282,24 @@ export async function gatherReport(onStage?: (stage: ReportStage) => void): Prom
 export type RecentCrash = { id?: string; time: number; type: string; asset?: string; held?: string[]; onAt?: 'crash' | 'now' }
 /** A mod's key on or off (xtra_crash.rs on_key). Pure. */
 export const onKey = (path: string) => modStem(path.replace(/\\/g, '/').toLowerCase())
+/** For each asset, the mods that hold it, in one pass over their file lists; undefined when the check failed. */
+const holdersOf = (assetPaths: string[], modPaths: string[]) =>
+  assetPaths.length ? settled(invoke<string[][]>('xtra_crash_holders', { assetPaths, modPaths })) : Promise.resolve([])
 /** the newest five crashes, each with the installed mods that replace its asset; undefined when the check failed */
 export async function recentCrashes(modPaths: string[], onNow: string[], listed?: { id?: string; time: number; crash_type?: Opt; asset_path?: Opt }[]): Promise<RecentCrash[]> {
   const list = listed ?? await settled(invoke<{ id?: string; time: number; crash_type?: Opt; asset_path?: Opt }[]>('xtra_recent_crashes')) ?? []
-  return Promise.all(list.map(async c => {
+  const named = list.filter(c => c.asset_path)
+  const [held, sessions] = await Promise.all([
+    holdersOf(named.map(c => c.asset_path!), modPaths),
+    named.length ? settled(invoke<(string[] | null)[]>('xtra_mods_on_at_each', { times: named.map(c => c.time) })) : undefined,
+  ])
+  return list.map(c => {
     const base = { id: c.id, time: c.time, type: c.crash_type || 'Crash', asset: c.asset_path?.split('/').pop() || undefined }
     if (!c.asset_path) return base
-    const t = await settled(invoke<Tiered[]>('xtra_crash_tiers', { assetPath: c.asset_path, heroId: null, modPaths }))
-    const atCrash = await settled(invoke<string[] | null>('xtra_mods_on_at', { time: c.time }))
+    const i = named.indexOf(c), atCrash = sessions?.[i]
     const on = new Set(atCrash ?? onNow.map(onKey))
-    return { ...base, held: t?.filter(x => x.tier === 'asset' && on.has(onKey(x.path))).map(x => x.path), onAt: atCrash ? 'crash' as const : 'now' as const }
-  }))
+    return { ...base, held: held?.[i]?.filter(p => on.has(onKey(p))), onAt: atCrash ? 'crash' as const : 'now' as const }
+  })
 }
 
 /** The mods that hold an asset: the first two by name, then how many more (a shared asset must not fill the report). */

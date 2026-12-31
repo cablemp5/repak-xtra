@@ -25,22 +25,27 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Tab') clearPointerFocus()
 }, true)
 
-let queued = false
-const markAll = () => {
-  queued = false
-  document.querySelectorAll<HTMLElement>(SELECTOR).forEach(el => {
-    if (el.hasAttribute('tabindex')) return
-    el.tabIndex = 0
-    el.setAttribute('role', 'button')
-  })
+const fresh = new Set<Element>() // what was added since the last frame: the rest of the page is marked already
+const mark = (el: Element) => {
+  if (!(el instanceof HTMLElement) || el.hasAttribute('tabindex')) return
+  el.tabIndex = 0
+  el.setAttribute('role', 'button')
+}
+const markFresh = () => {
+  for (const el of fresh) {
+    if (!el.isConnected) continue
+    if (el.matches(SELECTOR)) mark(el)
+    el.querySelectorAll(SELECTOR).forEach(mark)
+  }
+  fresh.clear()
 }
 
-new MutationObserver(() => {
-  if (!queued) {
-    queued = true
-    requestAnimationFrame(markAll)
-  }
+new MutationObserver(records => {
+  const waiting = fresh.size > 0
+  for (const r of records) for (const n of r.addedNodes) if (n instanceof Element) fresh.add(n)
+  if (!waiting && fresh.size) requestAnimationFrame(markFresh)
 }).observe(document.body, { childList: true, subtree: true })
+if (document.body.firstElementChild) { fresh.add(document.body); requestAnimationFrame(markFresh) } // what was there before this file loaded
 
 document.addEventListener('keydown', e => {
   const el = e.target as HTMLElement | null

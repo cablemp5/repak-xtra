@@ -83,10 +83,29 @@ fn started() -> Option<u64> {
     use sysinfo::{ProcessRefreshKind, RefreshKind, System};
     let s = System::new_with_specifics(RefreshKind::new().with_processes(ProcessRefreshKind::new()));
     let starts: Vec<u64> = s.processes().values().filter(|p| p.name().to_string_lossy().eq_ignore_ascii_case("marvel-win64-shipping.exe")).map(|p| p.start_time()).collect();
-    // one that cannot be read makes the whole answer unreadable: the file could be older than that one
-    let game = if starts.contains(&0) { Some(0) } else { starts.into_iter().max() };
+    let game = newest(&starts);
     *last = Some((Instant::now(), game));
     game
+}
+
+/// one that cannot be read makes the whole answer unreadable: the state file could be older than that one
+fn newest(starts: &[u64]) -> Option<u64> {
+    if starts.contains(&0) { Some(0) } else { starts.iter().max().copied() }
+}
+
+/// The game poll's reading, for the status shown right after it. No check before a file change reads this.
+static POLL: Mutex<Option<(Instant, Option<u64>)>> = Mutex::new(None);
+pub(crate) fn polled(games: &[(u64, u32)]) {
+    let starts: Vec<u64> = games.iter().map(|g| g.0).collect();
+    *POLL.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), newest(&starts)));
+}
+
+fn shown_world() -> World {
+    let poll = *POLL.lock().unwrap_or_else(|e| e.into_inner());
+    match poll.filter(|(at, _)| at.elapsed() < Duration::from_secs(1)) {
+        Some((_, game)) => World { bypass: BYPASS.load(SeqCst), galacta_mode: GALACTA.load(SeqCst), game, saved: saved_dir() },
+        None => world(),
+    }
 }
 
 /// dev.ps1 -Sandbox only: the game counts as running while game-running.txt is there, started at the time it was written
@@ -284,11 +303,10 @@ fn look_for_loader(last: &mut Option<Walked>, mods: &Path, game: Option<u64>, te
 /// The files in a mod's .utoc or pak. None: they cannot be listed.
 #[cfg(not(test))]
 fn listing(p: &Path) -> Option<Vec<String>> {
-    let (path, key) = (p.to_string_lossy(), Some(crate::install_mod::AES_KEY_HEX));
     if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("utoc")) {
-        uasset_toolkit::list_iostore_files(&path, key).ok().map(|l| l.files)
+        crate::utoc_utils::list_raw(p).ok()
     } else {
-        uasset_toolkit::list_pak_files(&path, key).ok()
+        crate::xtra_details_direct::pak_names(p).ok()
     }
 }
 
@@ -448,7 +466,7 @@ fn decide(w: &World, paths: &[PathBuf]) -> Result<(), String> {
     }
     held.sort();
     Err(crate::xtra_ops::loaded(format!(
-        "The game has {} loaded: press {} in the game to unload its mods, or close the game. Nothing was changed.", names_of(&held), toggle_key(&w.saved)
+        "The game has {} loaded. Press {} in the game to unload its mods, or close the game. Nothing was changed.", names_of(&held), toggle_key(&w.saved)
     )))
 }
 
@@ -646,7 +664,7 @@ pub async fn xtra_lock_status(app: tauri::AppHandle, state: State<'_, Arc<Mutex<
     let mods = state.lock().unwrap().game_path.clone();
     crate::blocking(move || {
         watch(&app);
-        Ok(status(&world(), &mods))
+        Ok(status(&shown_world(), &mods))
     }).await
 }
 
@@ -668,6 +686,22 @@ fn watch(app: &tauri::AppHandle) {
     match made {
         Ok(w) => *slot = Some(w),
         Err(e) => log::warn!("Galacta's mod state is not watched, so its lock updates every few seconds: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod poll_tests {
+    use super::*;
+
+    #[test]
+    fn the_polls_reading_serves_only_the_status() {
+        polled(&[(0, 7), (50, 8)]);
+        assert_eq!(shown_world().game, Some(0), "one unreadable start makes it unreadable");
+        polled(&[(40, 7), (50, 8)]);
+        assert_eq!(shown_world().game, Some(50));
+        assert_eq!(world().game, None, "the check before a change asks for itself");
+        *POLL.lock().unwrap() = Instant::now().checked_sub(Duration::from_secs(2)).map(|at| (at, Some(50)));
+        assert_eq!(shown_world().game, None, "an old reading is not used");
     }
 }
 
@@ -828,7 +862,7 @@ mod tests {
             assert!(is_loaded(&change(&[f.p("sub.dir/b_p.utoc")])), "case does not matter");
             assert_eq!(change(&[f.p("C.v2_P.pak.bak_repak")]), Ok(()));
             let e = change(&[f.p("C.v2_P.pak.bak_repak"), f.p("A_9999999_P.pak"), f.p("Sub.Dir/B_P.bak_repak")]).unwrap_err();
-            assert!(e.contains("The game has A and B_P loaded: press F7 in the game"), "{e}");
+            assert!(e.contains("The game has A and B_P loaded. Press F7 in the game"), "{e}");
             let s = status(&world(), &f.mods);
             assert_eq!((s.mode, s.keys), ("loaded", vec!["~mods/a_9999999_p".to_string(), "~mods/sub.dir/b_p".to_string()]));
         });

@@ -7,6 +7,8 @@ import ts from 'typescript'
 const src = readFileSync(new URL('../src/custom/ko/load.ts', import.meta.url), 'utf8')
 const { outputText } = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
 const calls = [], api = {}
+let gameStarts
+const image = { width: 8000, height: 8000, close: () => assert.fail('a picture something may still draw was closed') } // two heroes are over the limit
 const pending = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
 const settings = pending(), list = pending(), old = pending(), prompt = pending(), font = pending(), texture = pending(), material = pending()
 const heroes = [{ id: '1', widget: 'one' }, { id: '2', widget: 'two' }]
@@ -30,8 +32,9 @@ const modules = {
   './model': { readWidget: path => ({ roles: [path] }), readMaterial: x => x },
   './render': { KO_FONT: 'font', makeScene: (w, materials, images) => ({ w, materials, images }) },
   '../edition': {},
+  '../idlePause': { rest: { subscribe: f => { gameStarts = f }, resting: () => true } },
 }
-vm.runInNewContext(outputText, { exports: api, require: k => modules[k], document: { fonts: { load: () => font.promise } }, Blob, createImageBitmap: async () => 'image' })
+vm.runInNewContext(outputText, { exports: api, require: k => modules[k], document: { fonts: { load: () => font.promise } }, Blob, createImageBitmap: async () => image })
 const inputs = api.editorInputs()
 let latest = '1'
 const open = id => api.readOpening(id, inputs, () => latest === id)
@@ -60,5 +63,20 @@ font.resolve()
 const { scene } = await a
 assert.equal(scene.w.roles[0], 'widget')
 assert.equal(scene.materials.get('m'), 'color')
-assert.equal(scene.images.get('t'), 'image')
-console.log('KO editor overlap, latest selection, shared reads and scene inputs passed')
+assert.equal(scene.images.get('t'), image)
+const reads = () => calls.filter(([cmd]) => cmd === 'xtra_ko_load').length
+const other = await api.loadHero(heroes[0], 'map', () => {})
+assert.equal(reads(), 2)
+assert.notEqual(api.loadHero(heroes[1], 'map', () => {}), a, 'over the limit, the hero opened before is let go')
+assert.equal((await api.loadHero(heroes[1], 'map', () => {})).scene, scene, 'a scene still open is used again')
+assert.equal(reads(), 2)
+gameStarts()
+assert.ok(api.heroCached(heroes[1], 'map'), 'the open hero is still found while the game runs')
+assert.equal((await api.loadHero(heroes[0], 'map', () => {})).scene, other.scene)
+assert.equal(reads(), 2)
+gameStarts()
+api.forgetHero('2')
+assert.ok(!api.heroCached(heroes[1], 'map'))
+assert.notEqual((await api.loadHero(heroes[1], 'map', () => {})).scene, scene, 'a forgotten hero is read again')
+assert.equal(reads(), 3)
+console.log('KO editor overlap, latest selection, shared reads, scene inputs and the memory limit passed')

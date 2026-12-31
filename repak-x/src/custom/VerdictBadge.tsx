@@ -1,8 +1,11 @@
 // repakxtra: a mod's verdict badge: Needs VFX update opens the VFX Updater with that mod ticked; a partial update reads Partly updated
 import type { Verdict } from './brokenMods'
 import { useMade, verdictLabel } from './brokenMods'
-import { fixInVfxWindow } from './vfx/handoff'
+import { fixInUpdater } from './vfx/handoff'
 import { openWhy } from './WhyNotWorking'
+
+/** In the badge's place while an update works on the mod, or an automatic one waits for the checks or the game. */
+export const UpdatingBadge = () => <span className="mod-type-badge broken-badge is-waiting" title="This mod is being updated. While the game is open, the update waits for it to close.">Updating</span>
 
 export function VerdictBadge({ path, verdict }: { path: string; verdict: Verdict }) {
   const made = useMade(path)
@@ -16,7 +19,7 @@ ${verdict.reason}` : verdict.reason
   const label = verdict.usmapWait ? 'Waiting for mappings' : made?.partial ? 'Partly updated' : verdictLabel(verdict.kind)
   return (
     <button type="button" className={`${cls} is-action${verdict.usmapWait ? ' is-waiting' : ''}`} title={`${verdict.reason} Click to open it in the Mod Updater.`}
-      onClick={e => { e.stopPropagation(); void fixInVfxWindow([path], false) }}>
+      onClick={e => { e.stopPropagation(); fixInUpdater([path], false) }}>
       {label}
     </button>
   )

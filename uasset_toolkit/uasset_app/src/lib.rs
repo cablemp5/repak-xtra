@@ -539,22 +539,23 @@ impl SyncToolkit {
     }
 }
 
-/// Get or initialize the global synchronous toolkit
+/// Get or initialize the global synchronous toolkit. One that cannot load is an error, and the next call tries again.
 pub fn get_global_toolkit() -> Result<&'static SyncToolkit> {
-    let toolkit = GLOBAL_TOOLKIT_SYNC.get_or_init(|| {
-        log::info!("[SyncToolkit] Initializing global singleton...");
-        match SyncToolkit::new(None) {
-            Ok(t) => {
-                log::info!("[SyncToolkit] Global singleton created successfully");
-                t
-            }
-            Err(e) => {
-                log::error!("[SyncToolkit] Failed to create singleton: {}", e);
-                panic!("Failed to initialize SyncToolkit: {}", e);
-            }
-        }
-    });
-    Ok(toolkit)
+    static LOADING: StdMutex<()> = StdMutex::new(());
+    if let Some(toolkit) = GLOBAL_TOOLKIT_SYNC.get() {
+        return Ok(toolkit);
+    }
+    let _one = LOADING.lock().unwrap_or_else(|e| e.into_inner());
+    if GLOBAL_TOOLKIT_SYNC.get().is_none() {
+        let toolkit = SyncToolkit::new(None).inspect_err(|e| log::error!("[SyncToolkit] Failed to create singleton: {e:#}"))?;
+        let _ = GLOBAL_TOOLKIT_SYNC.set(toolkit);
+    }
+    GLOBAL_TOOLKIT_SYNC.get().context("UAssetTool did not load")
+}
+
+/// Whether anything has needed the tool yet.
+pub fn started() -> bool {
+    GLOBAL_TOOLKIT_SYNC.get().is_some()
 }
 
 /// Initialize the global toolkit at app startup

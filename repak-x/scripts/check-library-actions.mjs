@@ -79,18 +79,19 @@ export default async function checkLibrary(server) {
     assert.equal(plays, 1)
   }
   {
-    const code = declarations('custom/SoundsScreen.tsx', ['put', 'restore'])
+    const code = declarations('custom/SoundsScreen.tsx', ['storeSound', 'withSound', 'put', 'restore']).replaceAll('export ', '')
     const { restoreSounds } = await server.ssrLoadModule('/src/custom/SoundsScreen.tsx')
     for (const broken of [true, false]) {
       let name = 'a.wav', undo
       const slot = { id: 'a' }, noop = () => {}
       const ctx = {
-        Blob, restoreSounds, newest: { current: {} }, committed: { current: {} }, lastClearAll: { current: 0 },
+        Blob, restoreSounds, setSt: noop, settled: { current: false }, newest: { current: {} }, committed: { current: {} }, lastClearAll: { current: 0 },
         clearingRef: {}, playingNow: {}, replay: { current: 'a' }, inOrder: f => f(), setReading: noop, setSaves: noop, refresh: noop, setBatches: noop,
         isBuiltIn: () => false, cue: noop, alert: { warning: noop, info: noop }, fileName: s => s,
         offerUndo(items) { if (!undo) undo = items },
         async invoke(cmd, data, options) {
           if (cmd === 'sounds_state') return { names: { a: name }, edits: {} }
+          if (cmd === 'sounds_saved') return [name, null]
           if (cmd === 'sounds_source') return new ArrayBuffer(1)
           if (cmd === 'sounds_set') name = options.headers.name
         },
@@ -108,7 +109,7 @@ export default async function checkLibrary(server) {
     const code = declarations('custom/SoundsScreen.tsx', ['readSounds'])
     let action, dismissed, result
     const ctx = {
-      asked: { current: 0 }, lastRead: {}, setSt(v) { result = v },
+      asked: { current: 0 }, settled: {}, lastRead: {}, setSt(v) { result = v },
       alert: { warning(_, __, options) { action = options.action; return 42 }, dismissAlert(id) { dismissed = id } },
       async invoke(_, { recover }) {
         if (!recover) throw 'The saved trims and volumes in edits.json are damaged.'
@@ -159,7 +160,7 @@ export default async function checkLibrary(server) {
   }
   {
     const builtins = await server.ssrLoadModule('/src/custom/BuiltinMods.tsx')
-    const { stretchKey } = await server.ssrLoadModule('/src/custom/StretchSetting.tsx')
+    const { stretchKey, widerKey } = await server.ssrLoadModule('/src/custom/StretchSetting.tsx')
     const tauri = globalThis.__TAURI_INTERNALS__, { invoke } = tauri
     const intro = { id: 'skip-intro-movies', on: true, current: false, ready: false }, hud = { id: 'stretched-hud', on: false, current: false, ready: false }
     const ends = {}
@@ -172,14 +173,14 @@ export default async function checkLibrary(server) {
     const change = builtins.toggleBuiltin('stretched-hud', true)
     ends.xtra_builtins_refresh()
     await refresh
-    assert.equal(builtins.stretchHudBusy(), true, 'a refresh that ends leaves a HUD build started meanwhile, so Launch still waits for it')
+    assert.equal(builtins.stretchBusy(), true, 'a refresh that ends leaves a HUD build started meanwhile, so Launch still waits for it')
     const first = ends.xtra_builtins_set, again = builtins.toggleBuiltin('stretched-hud', true)
     first()
     await change
-    assert.equal(builtins.stretchHudBusy(), true, 'the last of several switches frees it, not the first to end')
+    assert.equal(builtins.stretchBusy(), true, 'the last of several switches frees it, not the first to end')
     ends.xtra_builtins_set()
     await again
-    assert.equal(builtins.stretchHudBusy(), false)
+    assert.equal(builtins.stretchBusy(), false)
 
     // the same switch while the refresh still asks whether Rivals runs
     let answer
@@ -191,11 +192,12 @@ export default async function checkLibrary(server) {
     const during = builtins.toggleBuiltin('stretched-hud', true)
     answer()
     await settle()
-    assert.equal(builtins.stretchHudBusy(), true, 'a refresh that starts its builds leaves a HUD build started just before')
+    assert.equal(builtins.stretchBusy(), true, 'a refresh that starts its builds leaves a HUD build started just before')
     ends.xtra_builtins_refresh()
     ends.xtra_builtins_set()
     await Promise.all([asking, during])
 
+    Object.assign(intro, { current: true, ready: true })
     const sets = []
     tauri.invoke = async (name, args) => {
       if (name === 'check_game_running') return false
@@ -204,7 +206,7 @@ export default async function checkLibrary(server) {
     }
     hud.on = true
     await builtins.loadBuiltins()
-    await builtins.stretchHudSettled()
+    await builtins.settledForLaunch(() => {})
     assert.deepEqual(sets, [{ id: 'stretched-hud', on: false }], 'Off picked while Rivals ran takes the bigger HUD out before the next launch')
 
     // Launch right after the header began to take the HUD out
@@ -212,8 +214,8 @@ export default async function checkLibrary(server) {
     await builtins.loadBuiltins()
     tauri.invoke = held
     let launched = false
-    const header = builtins.settleHud(), launch = builtins.stretchHudSettled().then(() => { launched = true })
-    assert.equal(builtins.stretchHudBusy(), true, 'Launch counts as waiting from its click on')
+    const header = builtins.settleStretch(), launch = builtins.settledForLaunch(() => {}).then(() => { launched = true })
+    assert.equal(builtins.stretchBusy(), true, 'Launch counts as waiting from its click on')
     answer()
     await settle()
     assert.equal(launched, false, 'Launch waits while the HUD is taken out, whoever began it')
@@ -227,19 +229,95 @@ export default async function checkLibrary(server) {
     tauri.invoke = async (name, args) => { if (name === 'xtra_builtins_set') { sets.push(args); Object.assign(hud, { on: true, current: true }) } return [intro, { ...hud }] }
     Object.assign(hud, { on: true, current: false, ready: false })
     await builtins.loadBuiltins()
-    await builtins.stretchHudSettled()
-    await builtins.stretchHudSettled()
+    await builtins.settledForLaunch(() => {})
+    await builtins.settledForLaunch(() => {})
     assert.deepEqual(sets, [{ id: 'stretched-hud', on: true }], 'Launch rebuilds an out of date HUD first, once')
     hud.current = false
-    await builtins.stretchHudSettled()
+    await builtins.settledForLaunch(() => {})
     assert.equal(sets.length, 2, 'Launch notices a game update that landed since the list was read')
     Object.assign(hud, { current: false, error: 'No space left' })
-    await builtins.stretchHudSettled()
+    await builtins.settledForLaunch(() => {})
     assert.equal(sets.length, 3, 'an error from an earlier game version does not stop the rebuild')
     Object.assign(hud, { current: false, gaveUp: true })
-    await builtins.stretchHudSettled()
+    await builtins.settledForLaunch(() => {})
     assert.equal(sets.length, 3, 'a build that failed for this version does not hold up every launch')
+
+    // wider people, picked beside a HUD that is ready
+    const view = { id: 'stretched-view', on: false, current: false, ready: false }
+    Object.assign(hud, { on: true, current: true, ready: true, gaveUp: false, error: undefined })
+    let fails = false
+    tauri.invoke = async (name, args) => {
+      if (name === 'xtra_builtins_set') { sets.push(args); Object.assign(view, { on: args.on, current: args.on && !fails, gaveUp: args.on && fails }) }
+      return name === 'check_game_running' ? false : [intro, { ...hud }, { ...view }]
+    }
+    const launchSets = async () => { sets.length = 0; await builtins.loadBuiltins(); await builtins.settledForLaunch(() => {}); return [...sets] }
+    assert.deepEqual(await launchSets(), [], 'left alone, Launch never touches wider people')
+    localStorage.setItem(widerKey(), '1')
+    assert.deepEqual(await launchSets(), [{ id: 'stretched-view', on: true }], 'once picked, Launch makes them')
+    view.current = false
+    assert.deepEqual(await launchSets(), [{ id: 'stretched-view', on: true }], 'and again after a game update')
+    fails = true; view.current = false
+    await launchSets()
+    assert.deepEqual(await launchSets(), [], 'a failed build does not hold up the next launch')
+    localStorage.removeItem(widerKey())
+    assert.deepEqual(await launchSets(), [{ id: 'stretched-view', on: false }], 'unpicked, their files come out before the next launch')
+    localStorage.setItem(widerKey(), '1'); Object.assign(view, { on: true, current: true, gaveUp: false }); Object.assign(hud, { on: false, current: false })
     localStorage.removeItem(stretchKey())
+    assert.deepEqual(await launchSets(), [{ id: 'stretched-view', on: false }], 'so do they with stretch off')
+    assert.equal(builtins.waitingFor(['stretched-view']), 'Building Wider people')
+    localStorage.removeItem(widerKey())
+
+    // Launch and the built-ins that have no screen setting
+    const calls = [], gates = []
+    const back = (name, now) => { calls.push(name); return name === 'xtra_builtins_refresh' ? new Promise(resolve => { gates.push(() => { Object.assign(intro, now); resolve([{ ...intro }, hud]) }) }) : name === 'check_game_running' ? false : [{ ...intro }, hud] }
+    const count = name => calls.filter(c => c === name).length
+    Object.assign(hud, { on: false, current: false })
+    Object.assign(intro, { on: true, current: false })
+    tauri.invoke = async name => back(name, { current: true })
+    let waits = 0, went = false
+    const play = builtins.settledForLaunch(() => { waits++ }).then(() => { went = true })
+    await settle(); await settle()
+    assert.equal(went, false, 'Launch waits for every built-in that is on')
+    assert.equal(waits, 1, 'and says so once')
+    gates.shift()()
+    await play
+    waits = 0
+    await builtins.settledForLaunch(() => { waits++ })
+    assert.equal(waits, 0, 'ready built-ins show no wait')
+    intro.on = false
+    await builtins.loadBuiltins()
+    calls.length = 0
+    await builtins.settledForLaunch(() => { waits++ })
+    assert.deepEqual([waits, calls], [0, []], 'with none on, Launch asks nothing')
+
+    Object.assign(intro, { on: true, current: false })
+    await builtins.loadBuiltins()
+    const skipped = builtins.settledForLaunch(() => {})
+    await settle(); await settle()
+    builtins.launchAnyway()
+    await skipped
+    const start = readFileSync(new URL('../src/main_tauri.rs', import.meta.url), 'utf8').split('async fn launch_game')[1]
+    const looks = start.indexOf('xtra_builtins::ready_for_launch')
+    assert(looks > 0 && looks < start.indexOf('before_launch'), 'every launch looks at the built-in files itself before it changes anything')
+    for (const file of ['App.tsx', 'custom/BisectPanel.tsx']) {
+      const calls = readFileSync(new URL('../src/' + file, import.meta.url), 'utf8').match(/invoke\('launch_game'.*/g)
+      assert(calls?.length === 1 && calls[0].includes('unwanted: stretchModsUnwanted()'), file + ' tells Launch which stretched resolution mods to leave out')
+    }
+    const { stretchModsUnwanted } = await server.ssrLoadModule('/src/custom/StretchSetting.tsx')
+    assert.deepEqual(stretchModsUnwanted(), ['stretched-hud', 'stretched-view'], 'both with stretch off')
+    localStorage.setItem(stretchKey(), '4x3')
+    assert.deepEqual(stretchModsUnwanted(), ['stretched-view'], 'only the one not picked')
+    localStorage.removeItem(stretchKey())
+    // the game updates again while that build still runs
+    calls.length = 0
+    const asked = Promise.all([builtins.refreshBuiltins(), builtins.refreshBuiltins()])
+    gates.shift()()
+    await asked
+    assert.equal(count('xtra_builtins_list'), 1, 'checks asked for during a build become one more look after it')
+    Object.assign(intro, { current: false, gaveUp: true })
+    await builtins.loadBuiltins()
+    await builtins.settledForLaunch(() => { waits++ })
+    assert.equal(waits, 0, 'one that failed for this version does not hold up every launch')
     tauri.invoke = invoke
   }
   const hotkeys = await server.ssrLoadModule('/src/custom/hotkeys.ts')

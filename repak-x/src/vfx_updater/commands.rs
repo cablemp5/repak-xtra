@@ -64,12 +64,13 @@ pub async fn vfx_extract_mod_assets(
     game_paks: String,
     mod_path: String,
     output_dir: String,
+    only: Option<Vec<String>>,
 ) -> Result<Vec<String>, String> {
     crate::xtra_lock::output(std::path::Path::new(&output_dir)).map_err(crate::xtra_lock::plain)?; // repakxtra
     let tool_path = get_uasset_tool_path(&app)?;
     let progress = TauriVfxProgressSink::new(&window);
 
-    step_extract_mod_assets(&tool_path, &game_paks, &mod_path, &output_dir, &progress).await
+    step_extract_mod_assets(&tool_path, &game_paks, &mod_path, &output_dir, only, &progress).await
 }
 
 #[tauri::command]

@@ -11,6 +11,10 @@ import './installPicker.css'
 export type Launcher = 'steam' | 'epic' | 'loadingbay'
 export type Install = { paks: string; launcher: Launcher; reason: string | null; current: boolean }
 
+/** Auto-detect returns the saved spelling for the same install, so keep a manual launcher there. */
+export const detectedLauncher = (gamePath: string, path: string, launcher?: Launcher) =>
+  gamePath !== path ? launcher : undefined
+
 export const LAUNCHERS: Record<Launcher, [string, React.ReactNode]> = {
   steam: ['Steam', <FaSteam key="s" size={16} />], epic: ['Epic Games', <SiEpicgames key="e" size={16} />], loadingbay: ['Loading Bay', <LoadingBayIcon key="l" size={16} />],
 }
@@ -95,6 +99,9 @@ export default function InstallRows({ installs, busy, disabled, onPick }: { inst
 }
 
 if (import.meta.env?.DEV) {
+  console.assert(detectedLauncher('D:/Steam', 'C:/Epic', 'epic') === 'epic', 'accepting the detected Epic install switches to Epic')
+  console.assert(detectedLauncher('C:/Epic', 'D:/Steam', 'steam') === 'steam', 'replacing a missing Epic install switches back to Steam')
+  console.assert(!detectedLauncher('C:/Game', 'C:/Game', 'epic'), 'detecting the same folder keeps a manual choice')
   const of = (launcher: Launcher, reason: string | null): Install => ({ paks: 'D:\\x', launcher, reason, current: false })
   console.assert(installFolder('D:\\Games\\MarvelRivals\\MarvelGame\\Marvel\\Content\\Paks') === 'D:\\Games\\MarvelRivals' && installFolder('D:/G/MarvelGame/Marvel/Content/Paks/') === 'D:/G', 'the install folder')
   const one = of('steam', null), other = { ...one, paks: 'C:\\y' }

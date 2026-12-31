@@ -70,11 +70,6 @@
   padding: 1rem;
 }
 
-.details-panel .details-body::-webkit-scrollbar-corner,
-.details-panel::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
 .detail-section {
   margin-bottom: 1.5rem;
 }

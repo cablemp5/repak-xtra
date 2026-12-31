@@ -36,7 +36,7 @@ simplelog = "0.12.2"
 sha2 = "0.10.9"
 serde = { version = "1.0.218", features = ["derive"] }
 uuid = { version = "1.0", features = ["v4"] }
-serde_json = "1.0.139"
+serde_json = { version = "1.0.139", features = ["float_roundtrip"] }
 dirs = "6.0.0"
 tempfile = "3.17.1"
 path-slash = "0.2.1"
@@ -83,10 +83,11 @@ discord-rich-presence = "1.1.0"
 
 # Sound Editor: Vorbis compression for the game (xtra_wem.rs)
 vorbis_rs = { version = "0.5.6", default-features = false }
+blake3 = "1"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_Devices_Display"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_Devices_Display", "Win32_System_Threading"] }
 
 [features]
 default = []

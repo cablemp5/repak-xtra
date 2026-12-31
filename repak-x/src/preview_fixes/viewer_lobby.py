@@ -2,6 +2,7 @@
 functions gets them replaced by these): each slot's master defaults (a hook in viewer_files), rig.json (the skin's lobby
 light rig), showrim.json (its show rim light), sounds.json + sounds/<n>.wav (the sound cues of its lobby idle), model.json
 v3, and --viewer --target <mesh> --set <key> (the game's own skin, no mod mounted: the viewer's Default skin)."""
+from concurrent.futures import ThreadPoolExecutor
 
 
 def viewer_defaults(chain, slot=None):
@@ -72,12 +73,18 @@ def blackbody(kelvin):
     return [max(c, 0) / top for c in rgb]
 
 
+def lamp_strength(p):
+    """A lamp's strength in candelas. Unreal leaves the unit out when it is Unitless, 625 of which make a candela, and the
+    strength when it is that unit's 5000."""
+    return p.get("Intensity", 5000) / (1 if p.get("IntensityUnits", "").rsplit(":", 1)[-1] not in ("", "Unitless") else 625)
+
+
 def rig_lights(data):
     """A <skin>_HeroDetail_LightBP's character-channel lights (Cue4Export json) as the viewer's rig.json rows, converted
     the way the game viewer's scene export does: intensity / PI, linear color (times the blackbody when the light uses
     its temperature, largest channel 1), quaternion M R M (local +X shines), position (X, Z, Y) cm to meters. A field the
     Blueprint leaves out keeps Unreal's component default (the Blueprint's parent is Actor): directional intensity 10,
-    shadows on, white, source angle 0.5357; spot cone 44, attenuation 1000 cm."""
+    shadows on, white, source angle 0.5357; spot cone 44, attenuation 1000 cm. A spot's strength is lamp_strength ("unit": "cd")."""
     rows = []
     for o in data:
         kind = {"DirectionalLightComponent": "directional", "SpotLightComponent": "spot"}.get(o.get("Type"))
@@ -97,11 +104,11 @@ def rig_lights(data):
         rot = mat_mul(mat_mul(UE_M, ue_matrix(r.get("Pitch", 0), r.get("Yaw", 0), r.get("Roll", 0))), UE_M)
         loc = p.get("RelativeLocation") or {}
         row = {"name": o.get("Name", "").replace("_GEN_VARIABLE", ""), "kind": kind, "color": [round(a, 7) for a in color],
-               "intensity": round(p.get("Intensity", 10) / math.pi, 7), "castShadow": p.get("CastShadows", True),
+               "intensity": round((lamp_strength(p) if kind == "spot" else p.get("Intensity", 10)) / math.pi, 7), "castShadow": p.get("CastShadows", True),
                "quaternion": quat_of(rot), "position": [round(loc.get(k, 0) * 0.01, 6) for k in ("X", "Z", "Y")],
                "specularScale": p.get("SpecularScale", 1), "sourceAngle": p.get("LightSourceAngle", 0.5357)}
         if kind == "spot":
-            row.update(range=p.get("AttenuationRadius", 1000) / 100, outerConeAngle=p.get("OuterConeAngle", 44), innerConeAngle=p.get("InnerConeAngle", 0))
+            row.update(unit="cd", range=p.get("AttenuationRadius", 1000) / 100, outerConeAngle=p.get("OuterConeAngle", 44), innerConeAngle=p.get("InnerConeAngle", 0))
         rows.append(row)
     return rows
 
@@ -135,7 +142,7 @@ def lobby_rig(work, target, dest, mounted=()):
     hero, skin = m[1], m[2]
     try:
         overridden = any(re.search(r"(_HeroDetail_LightBP|_ShowRimLight_HeroDetails\w*)$", p) for p in (mounted or ()))
-        cache_dir = None if overridden else (vanilla_dir(work) / "lobby_rig" / f"{hero}_{skin}")
+        cache_dir = None if overridden else (vanilla_dir(work) / "lobby_lamps" / f"{hero}_{skin}")
         if cache_dir and (cache_dir / ".done").exists():
             for fname in ("rig.json", "showrim.json"):
                 cached = cache_dir / fname
@@ -150,7 +157,7 @@ def lobby_rig(work, target, dest, mounted=()):
             export(work, [{"op": "list", "prefix": f"/Game/Marvel/Characters/{hero}/{s}/", "match": r"(_HeroDetail_LightBP|_ShowRimLight_HeroDetails\w*)$",
                            "out": str(lst)}], name=f"lobbylist_{s}")
             found = [x.strip() for x in lst.read_text(encoding="utf-8").splitlines() if x.strip()] if lst.exists() else []
-            rigs = rigs or [x for x in found if x.endswith("_HeroDetail_LightBP")]
+            rigs = rigs or sorted((x for x in found if x.endswith("_HeroDetail_LightBP")), key=len)   # a second form's has a longer name
             rims = rims or sorted((x for x in found if "ShowRimLight_HeroDetails" in x), key=len)
         paths = [game_ref(x) for x in rigs[:1] + rims[:1]]
         if not paths:
@@ -858,12 +865,14 @@ def lobby_export_viewer(work, target, pkgs, meshes, dest):
     mesh_mats = mesh_material_paths(work, lobby, pkgs)
     mat_paths = [p for p in dict.fromkeys([*mesh_mats, *named.values(), *own_mi]) if p.rsplit("/", 1)[-1] in visible]
     stage("materials")
-    viewer_materials(work, out, mat_paths, pkgs, own_tex)
-    slots, textures, missing = viewer_files(out, tmp / "model.glb", tmp, lobby.endswith("_Lobby"))
-    stage("pose")
-    idles = game_idles(cfg)
+    idles = game_idles(cfg)   # before the overlap: it closes the exporters when it lists the game
     clips = idle_paths(target) + fallback_idles(target, idles)
-    cached_idle(work, lobby, pkgs, clips, tmp / "model.glb", tmp)
+    with ThreadPoolExecutor(1) as beside:
+        pose = beside.submit(cached_idle, work, lobby, pkgs, clips, tmp / "model.glb", tmp)
+        viewer_materials(work, out, mat_paths, pkgs, own_tex)
+        slots, textures, missing = viewer_files(out, tmp / "model.glb", tmp, lobby.endswith("_Lobby"))
+    stage("pose")
+    pose.result()
     idle = json.loads((tmp / "idle.json").read_text(encoding="utf-8")) if (tmp / "idle.json").exists() else {}
     props = []
     prop = cached_lobby_prop(work, target, pkgs, lobby, idles)

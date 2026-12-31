@@ -1,6 +1,6 @@
 // repakxtra: small pieces shared by Home (LoadoutsScreen.tsx), the loadout page and the New strip.
 import { showKeptOff } from './safeOff'
-import { KO_BEAT } from './ko/render'
+import { KO_BEAT } from './ko/beat'
 import { useEffect, useRef, useState } from 'react'
 import { Ban, Camera, ChevronLeft, ChevronRight, Image as ImageIcon, ImagePlus, Library, Lock, Pencil, Type, Volume2, VolumeX, WandSparkles, X } from 'lucide-react'
 import Switch from '../components/ui/Switch'
@@ -13,11 +13,11 @@ import { ModName, ordinal } from './modName'
 import { predecode, revealOnLoad, SwapText } from './motion'
 import { isIdle } from './idlePause'
 import { BeatVideo, cachedPreviewUrl, clipStill, formKeys, hasPreview, isBoosted, isDecoded, isKoPreview, isLoopClip, isOlderLook, redrawLoadoutIfOlderLook, isVideoPreview, noPreviewPossible, previewMade, previewEngine, previewSetKey, previewsListed, readyPreview, useCovers, usePreviewStage, usePreviewsAvailable, usePreviewState, usePreviewUrl, usePreviewVersion } from './previews'
-import { isEmoteAnim, playEmoteSound, stopEmoteSound, useEmoteSound, webpSeconds } from './emoteSound'
+import { isEmoteAnim, playEmoteSound, stopEmoteSound, useEmoteSound } from './emoteSound'
+import { clipOf } from './clipCache'
 import { Dance, dances, warmDance, type Player } from './viewer3d/Dance'
-import { useVerdict } from './brokenMods'
-import { VerdictBadge } from './VerdictBadge'
-import { useVfxUpdating } from './vfx/quick'
+import { useUpdating, useVerdict } from './brokenMods'
+import { UpdatingBadge, VerdictBadge } from './VerdictBadge'
 import { GAME_RUNNING } from './keepOne'
 import { CaptionIcon, CaptionStyleBar } from './captionStyle'
 import { loadoutHero, silhouetteOf } from './silhouettes'
@@ -28,6 +28,7 @@ import './support.css'
 import { captionBackgroundKey } from './loadoutStore'
 import { changeRows, flipChange } from './optimisticRows'
 import { modBase } from './loadoutIdentity'
+import { NameBubble, nameProblem } from './typedName'
 import { SiBlender } from 'react-icons/si'
 import { ThreeLogo } from './icons/ThreeLogo'
 
@@ -179,11 +180,16 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
   const dancer = useRef<Player | null>(null)
   const shownKey = useRef(slideKey)
   shownKey.current = slideKey
-  const dropRestart = () => {
-    stopEmoteSound(hovering)
+  const reading = useRef<AbortController>()
+  const restartUrl = useRef<string>()
+  const releaseRestart = () => {
+    reading.current?.abort()
+    const url = restartUrl.current
+    restartUrl.current = undefined
     // revoked later: a card picked up to drag carries a copy of this image for a while
-    setRestart(r => { if (r) setTimeout(() => URL.revokeObjectURL(r.url), 30000); return null })
+    if (url) setTimeout(() => URL.revokeObjectURL(url), 30000)
   }
+  const dropRestart = () => { stopEmoteSound(hovering); releaseRestart(); setRestart(null) }
   const startRestart = useStableCallback(() => {
     // not while another window has focus: the pointer can rest on a card behind it, and no sound should play then
     if (!deliberate.current || !audible || !src || !slideKey || isIdle() || document.documentElement.classList.contains('is-dragging-card')) return
@@ -193,16 +199,20 @@ export function CardMedia({ p, l, className = '', title, onClick, onRemoveImage,
       }
       return
     }
-    const key = slideKey
-    fetch(cachedPreviewUrl(key) ?? src).then(r => r.arrayBuffer()).then(buf => { // the animated picture itself, not the card's video of it
-      if (!hovering.current || shownKey.current !== key) return // paged on, or left, while it loaded
-      setRestart({ key, url: URL.createObjectURL(new Blob([buf], { type: 'image/webp' })), seconds: webpSeconds(buf) })
+    const key = slideKey, mine = new AbortController()
+    releaseRestart()
+    reading.current = mine
+    clipOf(cachedPreviewUrl(key) ?? src, mine.signal).then(({ blob, seconds }) => { // the animated picture itself, not the card's video of it
+      // paged on, left, or picked up while it loaded
+      if (mine.signal.aborted || !hovering.current || shownKey.current !== key || document.documentElement.classList.contains('is-dragging-card')) return
+      const url = restartUrl.current = URL.createObjectURL(blob) // a new URL each time: the same one would not start over
+      setRestart({ key, url, seconds })
     }).catch(() => undefined)
   })
   useEffect(() => { dropRestart(); startRestart() }, [slideKey, src, audible?.key, audible?.emote, startRestart])
   // The sound waits for a deliberate hover (HOVER_MS): sliding the cursor across a card plays nothing
   const hoverTimer = useRef<ReturnType<typeof setTimeout>>()
-  useEffect(() => () => { clearTimeout(hoverTimer.current); stopEmoteSound(hovering) }, [])
+  useEffect(() => () => { hovering.current = false; clearTimeout(hoverTimer.current); stopEmoteSound(hovering); releaseRestart() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const live = restart && restart.key === slideKey ? restart : null
   const enter = () => {
     hovering.current = true; clearTimeout(hoverTimer.current); hoverTimer.current = setTimeout(() => { deliberate.current = true; startRestart() }, HOVER_MS)
@@ -449,20 +459,21 @@ export function ModRow({ p, k: key, mod, onToggle, onRename, unsure, children }:
   const { label } = useModMembership(mod?.path ?? key, k)
   const category = mod && p.modDetails?.[mod.path]?.category
   const verdict = useVerdict(mod?.path ?? '') // Broken or May crash, as in the Library
-  const vfxUpdating = useVfxUpdating(mod?.path) // a right-click VFX update is working on it: its name shimmers
+  const vfxUpdating = useUpdating(mod?.path) // an update is working on it, or an automatic one is about to: its name shimmers
   const [draft, setDraft] = useState<string | null>(null)
   const cancelled = useRef(false) // Esc: the blur that follows must not rename
   const canRename = Boolean(mod && onRename)
   const begin = () => { cancelled.current = false; setDraft(k) }
-  const finish = () => { if (!cancelled.current && draft !== null && mod && onRename) onRename(mod, draft); setDraft(null) }
+  const field = useRef<HTMLInputElement>(null)
+  const finish = () => { if (!cancelled.current && draft !== null && !nameProblem(draft) && mod && onRename) onRename(mod, draft); setDraft(null) }
   return (
     <li className={`mod-row ${mod ? (mod.enabled ? 'is-on' : '') : 'is-missing'}`}
       onContextMenu={mod && p.onModContextMenu ? e => p.onModContextMenu!(e, mod, canRename ? begin : undefined) : undefined}
       title={draft !== null || mod ? undefined : unsure ? 'Pick the installed mod this loadout means' : 'Not installed anymore'}>{/* an installed row's badge and switch already say its type and state */}
       {draft !== null
-        ? <input className="mod-row-rename" autoFocus value={draft} aria-label={`New name for ${k}`} onFocus={e => e.target.select()}
+        ? <><input ref={field} className="mod-row-rename" autoFocus value={draft} aria-invalid={Boolean(nameProblem(draft))} aria-label={`New name for ${k}`} onFocus={e => e.target.select()}
             onChange={e => setDraft(e.target.value)} onBlur={finish}
-            onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { cancelled.current = true; e.currentTarget.blur() } }} />
+            onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && !nameProblem(draft)) e.currentTarget.blur(); if (e.key === 'Escape') { cancelled.current = true; e.currentTarget.blur() } }} /><NameBubble field={field} typed={draft} /></>
         : <span className="mod-row-main">
             <span className="mod-row-name" title={label === k ? undefined : k} onDoubleClick={canRename ? begin : undefined}>{vfxUpdating ? <span className="t-shimmer"><ModName name={label} /></span> : <ModName name={label} />}</span>
             {mod && (
@@ -476,7 +487,7 @@ export function ModRow({ p, k: key, mod, onToggle, onRename, unsure, children }:
               </button>
             )}
           </span>}
-      {verdict && <VerdictBadge path={mod!.path} verdict={verdict} />}
+      {vfxUpdating ? <UpdatingBadge /> : verdict && <VerdictBadge path={mod!.path} verdict={verdict} />}
       <span className={`mod-type-badge category-badge ${typeClass(category)}`}>{category ?? 'Unknown'}</span>
       {onToggle && (mod
         ? <Switch size="sm" color="primary" checked={Boolean(mod.enabled)} title={mod.enabled ? `Turn ${k} off` : `Turn ${k} on`}

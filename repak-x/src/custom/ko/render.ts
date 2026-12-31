@@ -1,7 +1,8 @@
 // repakxtra: draws a KO prompt at any moment; approximate where the game uses its own materials, so for judging colors, not a capture
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import './koFont.css'
-import { type Animation, type KoWidget, type Layer, type Material, type Rgba, evaluate, linearOf, runtimeColor, siteKey } from './model'
+import { type Animation, type KoWidget, type Layer, type Material, type Rgba, type Role, evaluate, linearOf, runtimeColor, siteKey } from './model'
+import { frameReader } from './straight'
 
 export type Rect = { x: number; y: number; w: number; h: number }
 export type Images = Map<string, CanvasImageSource & { width: number; height: number }> // by texture package path
@@ -26,8 +27,11 @@ export function phasesOf(w: KoWidget): Phase[] {
 export const duration = (s: Scene) => s.phases.reduce((n, p) => n + p.length, 0)
 
 type State = { opacity: Map<string, number>; tx: Map<string, Record<string, number>>; params: Map<string, Record<string, number>> }
+const lastState = new WeakMap<Scene, { t: number; st: State }>() // a recording asks for a frame's key, then draws the same frame
 /** Every bound value at `t` seconds: each phase before t at its end, the current one at t. */
 function stateAt(s: Scene, t: number): State {
+  const was = lastState.get(s)
+  if (was?.t === t) return was.st
   const st: State = { opacity: new Map(), tx: new Map(), params: new Map() }
   for (const p of s.phases) {
     if (!p.anim || t < p.start) break
@@ -47,6 +51,7 @@ function stateAt(s: Scene, t: number): State {
       }
     }
   }
+  lastState.set(s, { t, st })
   return st
 }
 
@@ -60,8 +65,6 @@ const ordered = (w: KoWidget, l: Layer) => l.children
   .sort((a, b) => a.z - b.z || a.i - b.i).map(x => x.c)
 /** A KO prompt's text size: the size its blocks set (the rich text's own styles are in another file), 50 when none does. */
 const textSize = (w: KoWidget) => Math.max(0, ...[...w.layers.values()].filter(l => l.kind === 'text').map(l => Number(l.props.DefaultTextStyleOverride?.Font?.Size ?? 0))) || 50
-/** A loadout card's KO video loops on this beat (seconds), longer than any one recording, so every card starts together */
-export const KO_BEAT = 3.5
 export const KO_FONT = 'Refrigerator KO' // ko.css: the game's kill text face, Refrigerator Deluxe Heavy
 const TEXT_FONT = (size: number) => `${size}px "${KO_FONT}", Geist, sans-serif`
 const TEXT_SQUEEZE = 1 // the face is narrow itself
@@ -74,16 +77,17 @@ function textBox(word: string, size: number) {
   const m = measure.measureText(word)
   return { x: m.width * TEXT_SQUEEZE + size * 0.25, y: (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) * 1.15 }
 }
-function desired(w: KoWidget, l: Layer, word: string): { x: number; y: number } {
+type Size = { x: number; y: number }
+function desired(w: KoWidget, l: Layer, text: Size): Size {
   if (l.kind === 'image') return v2(l.props.Brush?.ImageSize, 32)
-  if (l.kind === 'text') return textBox(word, textSize(w))
+  if (l.kind === 'text') return text
   const kids = l.children.map(c => w.layers.get(c)).filter(Boolean) as Layer[]
   if (/canvas/i.test(l.name)) return { x: 0, y: 0 }
-  return kids.reduce((m, k) => { const d = desired(w, k, word); return { x: Math.max(m.x, d.x), y: Math.max(m.y, d.y) } }, { x: 0, y: 0 })
+  return kids.reduce((m, k) => { const d = desired(w, k, text); return { x: Math.max(m.x, d.x), y: Math.max(m.y, d.y) } }, { x: 0, y: 0 })
 }
 
-/** Each layer's box in the root's space, before render transforms. */
-export function layout(w: KoWidget, root: Rect, word = KILL_WORDS[4]): Map<string, Rect> {
+/** Each layer's box in the root's space, before render transforms. `text`: the kill word's size as drawn. */
+function layout(w: KoWidget, root: Rect, text: Size): Map<string, Rect> {
   const out = new Map<string, Rect>()
   const place = (name: string, r: Rect) => {
     out.set(name, r)
@@ -92,7 +96,7 @@ export function layout(w: KoWidget, root: Rect, word = KILL_WORDS[4]): Map<strin
     for (const c of ordered(w, l)) {
       const k = w.layers.get(c)
       if (!k) continue
-      const s = k.slot, d = desired(w, k, word)
+      const s = k.slot, d = desired(w, k, text)
       if (k.slotKind === 'CanvasPanelSlot') {
         const L = s.LayoutData ?? {}, off = L.Offsets ?? {}, an = L.Anchors ?? {}
         const mn = v2(an.Minimum, 0), mx = v2(an.Maximum, 0), al = v2(L.Alignment, 0)
@@ -125,9 +129,29 @@ export function layout(w: KoWidget, root: Rect, word = KILL_WORDS[4]): Map<strin
 }
 
 const ROOT: Rect = { x: 0, y: 0, w: 1920, h: 1080 }
+type Plan = { size: number; order: Map<string, string[]>; siteRole: Map<string, string>; roleOf: Map<string, Role>; boxes: Map<string, Map<string, Rect>> }
+const plans = new WeakMap<KoWidget, Plan>()
+/** What every frame of a widget shares: it is never changed once read. */
+function planOf(w: KoWidget): Plan {
+  let p = plans.get(w)
+  if (!p) {
+    // a color as edited: a role's site matched by widget and property path
+    const siteRole = new Map(w.roles.flatMap(r => r.sites.map(s => [siteKey(s.widget, s.path), r.id] as const)))
+    p = { size: textSize(w), order: new Map([...w.layers].map(([name, l]) => [name, ordered(w, l)])), siteRole, roleOf: new Map(w.roles.map(r => [r.id, r])), boxes: new Map() }
+    plans.set(w, p)
+  }
+  return p
+}
+/** The boxes for a kill word. Kept by the word's measured size, so a font that loads later lays out anew. */
+function boxesOf(w: KoWidget, text: Size): Map<string, Rect> {
+  const { boxes } = planOf(w), key = `${text.x}|${text.y}`
+  let b = boxes.get(key)
+  if (!b) { b = layout(w, ROOT, text); boxes.set(key, b) }
+  return b
+}
 /** The scene and the part of the root worth showing: the icon, the text and the bars, not the full-screen effects. */
 export function makeScene(w: KoWidget, materials: Map<string, Material>, images: Images): Scene {
-  const boxes = layout(w, ROOT)
+  const boxes = boxesOf(w, textBox(KILL_WORDS[4], planOf(w).size))
   const keep = [...w.layers.values()].filter(l => l.kind !== 'panel' && /icon|angle|text|loop_0|line/i.test(l.name)).map(l => boxes.get(l.name)!).filter(Boolean)
   const all = keep.length ? keep : [...boxes.values()]
   // the icon and the kill text: what a portrait loadout card shows, and what the stage centers on
@@ -156,7 +180,7 @@ export function frameFor(core: Rect, size: { w: number; h: number }, margin = 1.
 export type DrawOptions = { kills: number; colors: Map<string, string>; focus?: string[]; background?: boolean; frame?: Rect; checker?: boolean; ground?: string; backdrop?: HTMLImageElement }
 const srgb = (c: number) => Math.round(255 * Math.min(1, Math.max(0, c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055)))
 
-const grounds: Partial<Record<'black' | 'white', CanvasRenderingContext2D>> = {}
+const grounds: Partial<Record<string, CanvasRenderingContext2D>> = {}
 const BOTH_GROUNDS = 'black and white grounds'
 
 const readBacks = new WeakMap<CanvasRenderingContext2D, Uint8Array | null>()
@@ -189,16 +213,28 @@ function readBack(ctx: CanvasRenderingContext2D) {
   return table
 }
 
-/**
- * transparent by drawing over black and over white: additive layers need a ground, and a glow's brightness becomes its opacity.
- * `read` returns the frame as ctx.getImageData would give it back, without the canvas round trip when readBack measured it.
- */
-export function drawClear(ctx: CanvasRenderingContext2D, s: Scene, t: number, size: { w: number; h: number }, o: DrawOptions, read = false): Uint8ClampedArray | undefined {
+const plainStraight: { of?: Uint8Array | null; table?: Uint8ClampedArray } = {}
+/** A color over black back to its own strength, by opacity << 8 | channel value, then through `readBack`'s table when there is one. */
+function straightOf(stored: Uint8Array | null) {
+  if (plainStraight.table && plainStraight.of === stored) return plainStraight.table
+  const t = new Uint8ClampedArray(512 << 8) // a layer darker on white than on black gives more than 255: full opacity, its strength still divided
+  for (let i = 1 << 8; i < t.length; i++) {
+    const a = i >> 8
+    t[i] = (i & 255) * (255 / a)
+    if (stored) t[i] = stored[Math.min(a, 255) << 8 | t[i]!]!
+  }
+  plainStraight.of = stored
+  return plainStraight.table = t
+}
+
+/** the prompt over black and over white: additive layers need a ground, and a glow's brightness becomes its opacity. `fast`: canvases read by the graphics card, not by the page */
+function drawGrounds(s: Scene, t: number, size: { w: number; h: number }, o: DrawOptions, fast = false) {
   const ground = (k: 'black' | 'white') => {
-    let g = grounds[k]
+    const at = fast ? `fast ${k}` : k
+    let g = grounds[at]
     if (!g || g.canvas.width !== size.w || g.canvas.height !== size.h) {
       const c = document.createElement('canvas'); c.width = size.w; c.height = size.h
-      g = grounds[k] = c.getContext('2d', { willReadFrequently: true })!
+      g = grounds[at] = c.getContext('2d', { willReadFrequently: !fast })!
     }
     return g
   }
@@ -209,17 +245,33 @@ export function drawClear(ctx: CanvasRenderingContext2D, s: Scene, t: number, si
     set: (_, k, v) => { (gb as any)[k] = k === 'fillStyle' && v === BOTH_GROUNDS ? 'black' : v; (gw as any)[k] = k === 'fillStyle' && v === BOTH_GROUNDS ? 'white' : v; return true },
   })
   draw(both, s, t, size, { ...o, checker: false, ground: BOTH_GROUNDS })
-  const b = gb.getImageData(0, 0, size.w, size.h).data, w = gw.getImageData(0, 0, size.w, size.h).data
-  const b32 = new Uint32Array(b.buffer), w32 = new Uint32Array(w.buffer)
+  return [gb, gw] as const
+}
+
+/** drawClear's `read` for many frames, several under way at once. null: it cannot give the same picture here, so drawClear does it */
+export async function clearReader(ctx: CanvasRenderingContext2D, size: { w: number; h: number }) {
+  const table = readBack(ctx), gpu = table && await frameReader(size, straightOf(table)).catch(() => null)
+  return gpu && { end: gpu.end, read: (s: Scene, t: number, o: DrawOptions) => { const [b, w] = drawGrounds(s, t, size, o, true); return gpu.read(b.canvas, w.canvas) } }
+}
+
+/**
+ * transparent by drawing over black and over white (drawGrounds).
+ * `read` returns the frame as ctx.getImageData would give it back, without the canvas round trip when readBack measured it.
+ */
+export function drawClear(ctx: CanvasRenderingContext2D, s: Scene, t: number, size: { w: number; h: number }, o: DrawOptions, read = false): Uint8ClampedArray | undefined {
+  const [gb, gw] = drawGrounds(s, t, size, o)
+  const b32 = new Uint32Array(gb.getImageData(0, 0, size.w, size.h).data.buffer), w32 = new Uint32Array(gw.getImageData(0, 0, size.w, size.h).data.buffer)
   const table = read && ctx.canvas.width === size.w && ctx.canvas.height === size.h ? readBack(ctx) : null
-  const out = ctx.createImageData(size.w, size.h), px = out.data
-  for (let i = 0; i < px.length; i += 4) {
-    if (b32[i >> 2] === 0xFF000000 && w32[i >> 2] === 0xFFFFFFFF) continue // both grounds bare (little endian): opacity 0
-    const a = 255 - Math.min(w[i] - b[i], w[i + 1] - b[i + 1], w[i + 2] - b[i + 2])
+  const out = ctx.createImageData(size.w, size.h), px = out.data, px32 = new Uint32Array(px.buffer)
+  const straight = straightOf(table)
+  for (let i = 0; i < px32.length; i++) {
+    const b = b32[i]!, w = w32[i]!
+    if (b === 0xFF000000 && w === 0xFFFFFFFF) continue // both grounds bare (little endian): opacity 0
+    const r = b & 255, g = b >> 8 & 255, l = b >> 16 & 255
+    const a = 255 - Math.min((w & 255) - r, (w >> 8 & 255) - g, (w >> 16 & 255) - l)
     if (a <= 0) continue
-    const k = 255 / a
-    px[i] = Math.min(255, b[i] * k); px[i + 1] = Math.min(255, b[i + 1] * k); px[i + 2] = Math.min(255, b[i + 2] * k); px[i + 3] = a
-    if (table) for (let c = i, row = (px[i + 3] ?? 0) << 8; c < i + 3; c++) px[c] = table[row | (px[c] ?? 0)] ?? 0
+    const row = Math.min(a, 255) << 8
+    px32[i] = straight[a << 8 | r]! | straight[a << 8 | g]! << 8 | straight[a << 8 | l]! << 16 | row << 16
   }
   if (table) return px
   ctx.putImageData(out, 0, 0)
@@ -231,11 +283,8 @@ export function draw(ctx: CanvasRenderingContext2D, s: Scene, t: number, size: {
   const { w } = s
   const st = stateAt(s, t)
   const kill = Math.min(6, Math.max(2, o.kills)) - 2
-  const boxes = layout(w, ROOT, KILL_WORDS[kill + 2])
-  // a color as edited: a role's site matched by widget and property path
-  const siteRole = new Map<string, string>()
-  for (const r of w.roles) for (const site of r.sites) siteRole.set(siteKey(site.widget, site.path), r.id)
-  const roleOf = new Map(w.roles.map(r => [r.id, r]))
+  const word = KILL_WORDS[kill + 2], { size: textAt, order, siteRole, roleOf } = planOf(w)
+  const text = textBox(word, textAt), boxes = boxesOf(w, text)
   // the hovered role's layers: its widgets, and the text when it holds the text's colors (they live on the class)
   const focusRoles = o.focus?.length ? w.roles.filter(r => o.focus!.includes(r.id)) : []
   const focusSet = focusRoles.length ? new Set(focusRoles.flatMap(r => [...r.widgets,
@@ -300,8 +349,8 @@ export function draw(ctx: CanvasRenderingContext2D, s: Scene, t: number, size: {
     ctx.translate(-px, -py)
     const dim = focusSet && l.kind !== 'panel' && !focusSet.has(name) ? 0 : 1 // the rest hidden while a row is hovered
     if (l.kind === 'image') drawImage(ctx, s, l, r, op * dim, st.params.get(name), swap[name], color)
-    else if (l.kind === 'text') drawText(ctx, w, l, r, op * dim, KILL_WORDS[kill + 2], color)
-    else for (const c of ordered(w, l)) visit(c, op)
+    else if (l.kind === 'text') drawText(ctx, w, l, r, op * dim, word, textAt, text, color)
+    else for (const c of order.get(name)!) visit(c, op)
     ctx.restore()
   }
   visit(w.root, 1)
@@ -324,11 +373,26 @@ function opaque(img: CanvasImageSource & { width: number; height: number }) {
   return v
 }
 
-const scratch = typeof document !== 'undefined' ? document.createElement('canvas') : null
+const SCRATCH_BYTES = 24 * 1024 * 1024
+const scratches = new Map<string, HTMLCanvasElement>() // by size, the last used at the end: a prompt's sheets differ in size, and resizing one canvas for each costs a new one every layer
+function scratchOf(W: number, H: number): HTMLCanvasElement {
+  const key = `${W}x${H}`
+  let c = scratches.get(key)
+  if (c) scratches.delete(key)
+  else { c = document.createElement('canvas'); c.width = W; c.height = H }
+  scratches.set(key, c)
+  let bytes = [...scratches.values()].reduce((n, x) => n + x.width * x.height * 4, 0)
+  for (const [k, old] of scratches) {
+    if (bytes <= SCRATCH_BYTES || old === c) break
+    bytes -= old.width * old.height * 4
+    scratches.delete(k); old.width = old.height = 0
+  }
+  return c
+}
 function drawImage(ctx: CanvasRenderingContext2D, s: Scene, l: Layer, r: Rect, op: number, params: Record<string, number> | undefined,
   swapRef: number | undefined, color: (w: string, p: string, b: Rgba | undefined) => Rgba) {
   const ref = swapRef ? s.w.resolve(swapRef) : l.brush
-  if (!ref || !scratch) return
+  if (!ref || typeof document === 'undefined') return
   const mat = s.materials.get(ref.path)
   const img = s.images.get(mat ? mat.texture ?? '' : ref.path)
   if (!img) return
@@ -348,8 +412,7 @@ function drawImage(ctx: CanvasRenderingContext2D, s: Scene, l: Layer, r: Rect, o
   const mask = mat?.mask ? s.images.get(mat.mask) : undefined
   const [sx, sy, sw, sh] = mask ? [0, 0, img.width, img.height] : frame(img.width, img.height)
   const W = Math.max(1, Math.round(Math.min(sw, 1024))), H = Math.max(1, Math.round(sh * (W / sw)))
-  if (scratch.width !== W || scratch.height !== H) { scratch.width = W; scratch.height = H }
-  const sc = scratch.getContext('2d')!
+  const scratch = scratchOf(W, H), sc = scratch.getContext('2d')!
   // the shape: the textures are white, their alpha is the shape (a mask cuts it further)
   sc.globalAlpha = 1; sc.globalCompositeOperation = 'copy'; sc.drawImage(img, sx, sy, sw, sh, 0, 0, W, H)
   if (mask) { const [mx, my, mw, mh] = frame(mask.width, mask.height); sc.globalCompositeOperation = 'destination-in'; sc.drawImage(mask, mx, my, mw, mh, 0, 0, W, H) }
@@ -378,9 +441,9 @@ function drawImage(ctx: CanvasRenderingContext2D, s: Scene, l: Layer, r: Rect, o
   ctx.globalCompositeOperation = 'source-over'
 }
 
-function drawText(ctx: CanvasRenderingContext2D, w: KoWidget, l: Layer, r: Rect, op: number, word: string,
+function drawText(ctx: CanvasRenderingContext2D, w: KoWidget, l: Layer, r: Rect, op: number, word: string, size: number, box: Size,
   color: (w: string, p: string, b: Rgba | undefined) => Rgba) {
-  const size = textSize(w), box = textBox(word, size), k = r.h / box.y || 1 // the scale box's fit
+  const k = r.h / box.y || 1 // the scale box's fit
   const flat = Boolean(l.props.DefaultTextStyleOverride?.ColorAndOpacity) // the flash copy is plain white
   ctx.globalAlpha = Math.min(1, op)
   ctx.font = TEXT_FONT(size)
@@ -399,4 +462,11 @@ function drawText(ctx: CanvasRenderingContext2D, w: KoWidget, l: Layer, r: Rect,
   }
   ctx.fillText(word, 0, 0)
   ctx.restore()
+}
+
+if (import.meta.env.DEV) {
+  const text: Layer = { name: 'T', kind: 'text', props: {}, slot: {}, slotKind: '', children: [] } as unknown as Layer
+  const w = { root: 'P', layers: new Map([['P', { ...text, name: 'P', kind: 'panel', children: ['T'] }], ['T', text]]), roles: [], defaults: {}, animations: new Map() } as unknown as KoWidget
+  const a = boxesOf(w, { x: 100, y: 50 })
+  console.assert(boxesOf(w, { x: 100, y: 50 }) === a && boxesOf(w, { x: 120, y: 50 }) !== a, 'KO layout: kept for a word, made anew when its measured size changes')
 }

@@ -1,6 +1,8 @@
 // repakxtra: enabled mods that clash (same priority, same files), checked in the background as the enabled set changes
 import { useEffect, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { settled } from './optimisticRows'
+import { ownStart, startCheck } from './ownChanges'
 
 type Clash = { mod_paths: string[] }
 
@@ -44,18 +46,29 @@ export function clashPairs(clashes: Clash[]) {
   return pairs
 }
 
+/** The background check's answer: each enabled mod's path once, and the clashing pairs by their place in that list. */
+type Pairs = { paths: string[]; pairs: [number, number][] }
+const clashesOf = ({ paths, pairs }: Pairs): Clash[] => pairs.map(pair => ({ mod_paths: pair.flatMap(at => paths[at] ?? []) }))
+
+type Row = { path: string; enabled?: boolean; modified_date?: number; file_size?: number; files_stamp?: string }
+/** What the check goes by: the enabled mods, each with all of its files (files_stamp: a new .utoc alone is another file list). */
+const watched = (mods: Row[]) => mods.filter(m => m.enabled).map(m => `${norm(m.path)}|${m.modified_date ?? ''}|${m.file_size ?? ''}|${m.files_stamp ?? ''}`).sort().join('\n')
+
+const ownChange = ownStart(600)
 /** re-checks after enabled mods change or one is replaced; a loadout switch flips several at once, so one check */
-export function useConflictWatch(mods: { path: string; enabled?: boolean; modified_date?: number; file_size?: number }[]) {
-  const key = mods.filter(m => m.enabled).map(m => `${norm(m.path)}|${m.modified_date ?? ''}|${m.file_size ?? ''}`).sort().join('\n')
+export function useConflictWatch(mods: Row[]) {
+  const key = watched(mods)
   useEffect(() => {
+    const own = ownChange(key ? key.split('\n') : [])
     if (!key) { if (clashing.size) set(new Map()); return }
     let live = true
-    const t = setTimeout(() => {
-      invoke<Clash[]>('check_mod_clashes', { quiet: true, pairsOnly: true })
+    const cancel = startCheck(own, 600, settled, () => {
+      invoke<Pairs>('check_mod_clashes', { quiet: true, pairsOnly: true })
+        .then(clashesOf)
         .then(r => { if (!live) return; spelled = new Map(r.flatMap(c => c.mod_paths.map(p => [norm(p), p] as const))); set(clashPairs(r), countGroups(r)) })
         .catch(() => { if (live && clashing.size) set(new Map()) }) // no game folder (or the check failed): no stale red marks
-    }, 600)
-    return () => { live = false; clearTimeout(t) }
+    })
+    return () => { live = false; cancel() }
   }, [key])
 }
 
@@ -88,6 +101,9 @@ if (import.meta.env.DEV) {
   const c = (...mod_paths: string[]) => ({ file_path: '', mod_paths })
   console.assert(countGroups([c('a', 'b'), c('b', 'c'), c('d', 'e')]) === 2, 'chained clashes are one group')
   console.assert(countGroups([]) === 0, 'no clashes, no groups')
+  const row = { path: 'a.pak', enabled: true, modified_date: 1, file_size: 2 }
+  console.assert(watched([{ ...row, files_stamp: '|5.1|9.1' }]) !== watched([{ ...row, files_stamp: '|5.1|9.2' }]), 'a new .utoc alone is checked again')
+  console.assert(JSON.stringify(clashesOf({ paths: ['a', 'b', 'c'], pairs: [[0, 2], [1, 2]] })) === '[{"mod_paths":["a","c"]},{"mod_paths":["b","c"]}]', 'pairs by place are the pairs by path')
   const pairs = clashPairs([c('A', 'b'), c('b', 'c'), c('a', 'B', 'b')])
   console.assert([...pairs].map(([k, v]) => `${k}:${[...v].join()}`).join(' ') === 'a:b b:a,c c:b', 'clash pairs: both ways, once, never itself, and not through a third mod')
   console.assert(clashPairs([c('a', 'a')]).get('a')?.size === 0, 'clash pairs: one mod named twice clashes with none')

@@ -32,7 +32,7 @@ pub(crate) fn store() -> PathBuf {
 }
 
 pub(crate) fn load_done() -> HashMap<String, Done> {
-    std::fs::read_to_string(store()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    crate::xtra_datadir::read_store(&store()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
 fn save(all: &HashMap<String, Done>) {
@@ -40,6 +40,13 @@ fn save(all: &HashMap<String, Done>) {
     if let Err(e) = std::fs::write(&tmp, serde_json::to_string(all).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &store)) {
         log::warn!("[anims] could not save what was read: {e}");
     }
+}
+
+/// Every record, with these mods' animations all in today's layout, each by its files before they were read.
+pub(crate) fn with_current(mods: Vec<(PathBuf, String)>, id: &str) -> HashMap<String, Done> {
+    let (mut all, parser) = (load_done(), crate::xtra_vfx::parser_id());
+    all.extend(mods.into_iter().map(|(utoc, files)| (crate::xtra_broken::decoder_key(&utoc, id), Done { files, parser: parser.into(), usmap: id.into(), old: 0, partial: false, read: crate::xtra_mesh::now() })));
+    all
 }
 
 /// this decoder's count for this game and mappings, else its newest older one: layouts only move forward
@@ -50,6 +57,12 @@ pub(crate) fn found(all: &HashMap<String, Done>, utoc: &Path, id: &str) -> usize
         Some(d) => d.old,
         None => found_in(all, &crate::xtra_broken::checked_key(utoc), &files, parser),
     }
+}
+
+/// Whether this decoder found any of the mod's animations old in this game with these mappings, None when it did not tell.
+pub(crate) fn told(all: &HashMap<String, Done>, utoc: &Path, id: &str) -> Option<bool> {
+    let d = all.get(&crate::xtra_broken::decoder_key(utoc, id))?;
+    (files_id(utoc)? == d.files && d.parser == crate::xtra_vfx::parser_id() && (d.old > 0 || !d.partial)).then_some(d.old > 0)
 }
 
 /// The saved mappings and the game a scan reads with, as its records are kept.
@@ -104,6 +117,12 @@ pub(crate) async fn scan(app: &tauri::AppHandle, mod_paths: &[String], paks: &Pa
     let parser = crate::xtra_vfx::parser_id();
     let mut all = load_done();
     let mut todo = Vec::new();
+    let mod_paths = &crate::xtra_vfx::with_work(mod_paths.to_vec(), |path| {
+        let utoc = crate::xtra_bundle::companion(path, "utoc");
+        let current = |files: &String| all.get(&crate::xtra_broken::decoder_key(&utoc, &id)).is_some_and(|d| d.files == *files && d.parser == parser && d.usmap == id && !d.partial);
+        files_id(&utoc).is_some_and(|f| !current(&f))
+            && crate::compute_mod_details(&path.to_path_buf(), state).is_ok_and(|d| !d.unread() && d.files.iter().any(|f| crate::xtra_broken::is_package(f) && crate::xtra_broken::is_animation(&crate::xtra_broken::match_key(f))))
+    });
     for p in mod_paths {
         if crate::xtra_vfx::held() {
             crate::xtra_vfx::note_stopped();

@@ -12,7 +12,7 @@ type Clash = { mods: string[]; merge: string[] }
 const norm = (path: string) => path.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
 const base = (m: Mod) => modBase(norm(m.path))
 /** A mod's file without its on or off ending and its priority (as xtra_soundmerge.rs unranked). Pure. */
-export const unranked = (path: string) => modBase(norm(path)).replace(/(_1?9{7,})*_p$/, '')
+export const unranked = (path: string) => modBase(norm(path)).replace(/(_(1?9{7,}|10299999|1[4-8]999999))*_p$/, '')
 const stamp = (m: Mod) => `${m.file_size}|${m.modified_date}`
 type Seen = { bases: Set<string>; stamps: Map<string, string[]> }
 /** The mods that were on, to tell later which mods came on. */
@@ -95,6 +95,7 @@ export function useSoundBankToast(mods: Mod[], folder: string, alert: ReturnType
 }
 
 if (import.meta.env.DEV) {
+  console.assert(unranked('Voice_10299999_P.pak') === unranked('Voice.pak') && unranked('Voice_10299999.pak') !== unranked('Voice.pak'), 'only a priority ends in _P')
   const m = (path: string, file_size = 1, modified_date = path.length) => ({ path, file_size, modified_date, enabled: true })
   const before = seen([m('C:/~mods/A_9999999_P.pak', 5, 5)])
   const fresh = (...on: Mod[]) => turnedOn(before, on).map(x => x.path).join()
@@ -104,7 +105,7 @@ if (import.meta.env.DEV) {
   console.assert(fresh(m('C:/~mods/A_9999999_P.pak', 5, 5), m('C:/~mods/Twin_9999999_P.pak', 5, 5)) === 'C:/~mods/Twin_9999999_P.pak', 'sound banks: same size and date beside it is another mod')
   console.assert(turnedOn(before, [m('C:/~mods/Twin_9999999_P.pak', 5, 5)], [m('C:/~mods/Twin_9999999_P.pak', 5, 5), { ...m('C:/~mods/A_9999999_P.bak_repak', 5, 5), enabled: false }]).length === 1, 'sound banks: and so it is when the first one was only switched off')
   const text = (n: number, merge = n) => clashText({ mods: [...'abcdefgh'].slice(0, n).map(c => `x/${c.repeat(40)}_9999999_P.pak`), merge: Array(merge).fill('') })
-  console.assert(unranked('C:/m/Voice_9999999_P.pak') === unranked('c:/M/Voice_99999999_P.bak_repak') && unranked('C:/m/Voice_20261201_9999999_P.pak') !== unranked('C:/m/Voice_20261130_9999999_P.pak')
+  console.assert(unranked('C:/m/Voice_9999999_P.pak') === unranked('c:/M/Voice_99999999_P.bak_repak') && unranked('C:/m/Voice_14999999_P.pak') === unranked('C:/m/Voice.pak') && unranked('C:/m/Voice_20261201_9999999_P.pak') !== unranked('C:/m/Voice_20261130_9999999_P.pak')
     && unranked('C:/m/Merged_19999999_9999999_P.pak') === unranked('C:/m/Merged.pak') && unranked('C:/m/Voice_P.pak') === unranked('C:/m/Voice_9999999_P.pak'), 'sound banks: a priority is not part of the mod')
   console.assert(clashText({ mods: ['x/A.pak', 'x/B.pak', 'x/C.pak'], merge: ['x/A.pak', 'x/C.pak'] }).endsWith('Merge 2 of them to hear both.'), 'sound banks: the ones a merge takes')
   console.assert(text(2).endsWith('Merge them to hear both.') && text(3).includes(', and 1 more use') && text(2, 0).endsWith('all but one.')

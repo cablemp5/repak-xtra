@@ -335,6 +335,15 @@ fn carry(mod_json: &Value, game_json: &Value, mod_bytes: &[u8], game_bytes: &[u8
     Ok((out, edits))
 }
 
+/// Why the tool route leaves this file out, from the folders its steps leave: the mod's packages and JSON, then the game's.
+#[cfg(test)]
+pub(crate) fn refusal(folders: [&Path; 4], rel: &str) -> Option<String> {
+    let [mx, mj, gx, gj] = folders;
+    let json = |d: &Path| read_json(&d.join(format!("{rel}.json"))).unwrap();
+    let bytes = |d: &Path| read_package(&d.join(format!("{rel}.uasset"))).unwrap().0;
+    carry(&json(mj), &json(gj), &bytes(mx), &bytes(gx), is_atlas(rel)).err().map(|e| e.why)
+}
+
 // ---- the files around it ----
 
 pub(crate) fn read_json(p: &Path) -> Result<Value, String> {
@@ -351,7 +360,7 @@ fn read_package(uasset: &Path) -> Result<(Vec<u8>, usize), String> {
     Ok(([head, body].concat(), n))
 }
 
-fn is_atlas(rel: &str) -> bool {
+pub(crate) fn is_atlas(rel: &str) -> bool {
     rel.rsplit('/').next().is_some_and(|n| n.to_ascii_lowercase().starts_with("curveatlas_"))
 }
 
@@ -591,7 +600,7 @@ fn depot_known() -> impl Iterator<Item = (u64, String, String)> {
 }
 
 /// When the depot got the mappings of a build DEPOT_KNOWN has, by any file of that build (a +PY twin is the same build).
-fn known_time(name: &str) -> Option<&'static str> {
+pub(crate) fn known_time(name: &str) -> Option<&'static str> {
     let b = usmap_build(name)?;
     DEPOT_KNOWN.iter().find(|(n, _)| usmap_build(n) == Some(b)).map(|(_, t)| *t)
 }
@@ -612,7 +621,7 @@ async fn download_usmap(url: &str, to: &Path) -> Result<(), String> {
 }
 
 /// How many older USMAPs a run tries.
-const OLDER_DEPTH: usize = 8;
+pub(crate) const OLDER_DEPTH: usize = 8;
 
 /// An older depot USMAP: its place in the managed folder, and where to download it from while it is not there.
 pub(crate) struct OlderUsmap {
@@ -621,6 +630,8 @@ pub(crate) struct OlderUsmap {
 }
 
 impl OlderUsmap {
+    pub(crate) fn here(&self) -> Option<&Path> { self.path.is_file().then_some(self.path.as_path()) } // stamp:skip
+    pub(crate) fn path(&self) -> &Path { &self.path } // stamp:skip
     /// Its path, downloaded first when missing (only the ones a run gets to). None when that fails.
     pub(crate) async fn fetch(&self) -> Option<String> {
         if !self.path.is_file() {
@@ -633,7 +644,8 @@ impl OlderUsmap {
 /// (build, file name, URL) newest first, one per build: of one build the copy already `here` (its +PY twin is the
 /// same build), else the depot's, which has a URL.
 fn newest_per_build(mut all: Vec<(u64, String, Option<String>)>, here: impl Fn(&str) -> bool) -> Vec<(u64, String, Option<String>)> {
-    all.sort_by(|a, b| b.0.cmp(&a.0).then(here(&b.1).cmp(&here(&a.1))).then(b.2.is_some().cmp(&a.2.is_some())));
+    // each file looked for once, not at every comparison
+    all.sort_by_cached_key(|(build, name, url)| std::cmp::Reverse((*build, here(name), url.is_some())));
     all.dedup_by(|a, b| a.0 == b.0);
     all
 }
@@ -673,7 +685,7 @@ pub(crate) async fn older_usmaps(build: u64, made: Option<u64>) -> Vec<OlderUsma
 }
 
 /// Every mappings file here or in the depot under `build`, newest first, one per build, None when no depot list reaches `build`.
-async fn mappings_before(build: u64) -> Option<Vec<(u64, String, Option<String>)>> {
+pub(crate) async fn mappings_before(build: u64) -> Option<Vec<(u64, String, Option<String>)>> {
     let dir = crate::vfx_updater::commands::managed_usmap_dir();
     let mut all: Vec<(u64, String, Option<String>)> = std::fs::read_dir(&dir)
         .into_iter()
@@ -684,11 +696,17 @@ async fn mappings_before(build: u64) -> Option<Vec<(u64, String, Option<String>)
             Some((usmap_build(&name).filter(|b| *b < build && name.ends_with(".usmap"))?, name, None))
         })
         .collect();
+    // asked of the listing: sorting the depot's list would look at the disk thousands of times
+    let here: std::collections::HashSet<String> = all.iter().map(|m| m.1.clone()).collect();
     // a list that has the build before `build`, or a newer one, has every build before `build`
     let reaches = |l: &[(u64, String, String)]| l.iter().any(|(b, ..)| *b + 1 >= build);
     let known: Vec<(u64, String, String)> = depot_known().collect();
+    // GitHub's last list has every build before one it names, so only a newer game asks for another
+    let kept = || crate::xtra_native_route::enabled().then(saved_depot_list)?.filter(|l| reaches(l));
     let listed = if reaches(&known) {
         known
+    } else if let Some(l) = kept() {
+        known.into_iter().chain(l).collect()
     } else {
         let more = match depot_usmaps().await {
             Ok(l) => l,
@@ -697,7 +715,7 @@ async fn mappings_before(build: u64) -> Option<Vec<(u64, String, Option<String>)
         known.into_iter().chain(more).collect()
     };
     all.extend(listed.into_iter().filter(|(b, ..)| *b < build).map(|(b, name, url)| (b, name, Some(url))));
-    Some(newest_per_build(all, |name| dir.join(name).is_file()))
+    Some(newest_per_build(all, |name| here.contains(name)))
 }
 
 /// When the depot got the mappings of `build` (Unix seconds), asked of GitHub once and kept. None when they are not known.
@@ -735,8 +753,13 @@ pub(crate) async fn fetch_newest_before(build: u64, n: usize) {
 
 /// older_usmaps, `back` of them at most.
 pub(crate) async fn older_usmaps_back(build: u64, made: Option<u64>, back: usize) -> Vec<OlderUsmap> {
-    let dir = crate::vfx_updater::commands::managed_usmap_dir();
     let Some(all) = mappings_before(build).await else { return Vec::new() };
+    older_among(&all, made, back).await
+}
+
+/// The same of a list from mappings_before.
+pub(crate) async fn older_among(all: &[(u64, String, Option<String>)], made: Option<u64>, back: usize) -> Vec<OlderUsmap> {
+    let dir = crate::vfx_updater::commands::managed_usmap_dir();
     // same format as GitHub's, so the strings compare as times
     let made = made.and_then(|s| chrono::DateTime::from_timestamp(s as i64, 0)).map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string());
     let store = dir.join("repakxtra-usmap-times.json");
@@ -749,14 +772,14 @@ pub(crate) async fn older_usmaps_back(build: u64, made: Option<u64>, back: usize
         // shortcut: builds are added in order, so the ones older than the first USMAP from before the mod are taken
         // undated. A depot file added out of order would need its own date checked
         if !before_mod {
-            match usmap_time(&name, &mut times, &mut lookups).await {
+            match usmap_time(name, &mut times, &mut lookups).await {
                 Some(t) if made.as_ref().is_some_and(|m| t < *m) => before_mod = true,
                 Some(_) => continue,
                 // not known whether it is from before the mod: none at all, never an older one in its place
                 None => break,
             }
         }
-        out.push(OlderUsmap { path: dir.join(&name), url });
+        out.push(OlderUsmap { path: dir.join(name), url: url.clone() });
     }
     if lookups > 0 {
         let _ = std::fs::write(&store, serde_json::to_string(&times).unwrap_or_default());
@@ -915,14 +938,14 @@ fn layout_build(usmap: &str, game_paks: &Path) -> Option<String> {
     Some(format!("{}|{}", crate::xtra_vfx::usmap_hash(usmap), crate::xtra_vfx::build_hash(game_paks)?))
 }
 
-fn layout_key_in(mod_path: &Path, build: &str) -> Option<String> {
-    let m = std::fs::metadata(mod_path).ok()?;
-    let at = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-    Some(format!("{}|{}|{at}|{build}", mod_path.to_string_lossy().to_lowercase().replace('\\', "/"), m.len()))
+/// "path|version|files|build". v3: every file of the mod is in it, so a replaced .pak or .ucas is another mod.
+pub(crate) fn layout_key_in(utoc: &Path, build: &str) -> Option<String> {
+    let files = crate::xtra_vfx::files_id(utoc)?.replace('|', "+");
+    Some(format!("{}|v3|{files}|{build}", utoc.to_string_lossy().to_lowercase().replace('\\', "/")))
 }
 
-fn load_layouts() -> HashMap<String, bool> {
-    std::fs::read_to_string(layout_store()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+pub(crate) fn load_layouts() -> HashMap<String, bool> {
+    crate::xtra_datadir::read_store(&layout_store()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
 fn save_layouts(cache: &HashMap<String, bool>) {
@@ -942,7 +965,7 @@ pub(crate) fn known_old_layout(mod_path: &Path, known: &Option<(String, HashMap<
     // (its key's build part changes with every game update, and no scan runs while the USMAP is behind the game)
     known.as_ref().is_some_and(|(build, all)| {
         layout_key_in(&crate::xtra_bundle::companion(mod_path, "utoc"), build).is_some_and(|k| {
-            let file = &k[..k.len() - build.len()]; // "path|size|time|"
+            let file = &k[..k.len() - build.len()]; // "path|version|files|"
             // this decoder's own answer for this game first: an earlier one's finding holds only until it has looked
             all.get(&k).copied().unwrap_or_else(|| all.iter().any(|(key, old)| *old && key.starts_with(file)))
         })
@@ -1015,7 +1038,7 @@ pub(crate) fn package_rel(file: &str) -> String {
 
 /// The Niagara systems (NS_) among a mod's files that the game also has: the ones the Mod Updater can rebuild.
 /// shortcut: one of the mod's own is not looked at, nothing here could rebuild it. Say so in the badge if one ever crashes
-fn probe_files(paks: &Path, files: &[String]) -> Vec<String> {
+pub(crate) fn probe_files(paks: &Path, files: &[String]) -> Vec<String> {
     let ns: Vec<String> = files
         .iter()
         .filter(|f| {
@@ -1029,9 +1052,9 @@ fn probe_files(paks: &Path, files: &[String]) -> Vec<String> {
 
 /// Keeps an answer. "Current" takes back what earlier readings of the same file said, or it would show again with the next game
 /// build until that one is read.
-fn settle(cache: &mut HashMap<String, bool>, key: String, old: bool) {
+pub(crate) fn settle(cache: &mut HashMap<String, bool>, key: String, old: bool) {
     if !old {
-        let file: String = key.splitn(4, '|').take(3).map(|p| format!("{p}|")).collect(); // "path|size|time|"
+        let file: String = key.splitn(4, '|').take(3).map(|p| format!("{p}|")).collect(); // "path|version|files|"
         cache.retain(|k, v| !*v || !k.starts_with(&file));
     }
     cache.insert(key, old);
@@ -1042,7 +1065,7 @@ fn keep(old: bool, paks: &Path) -> bool {
     old || crate::xtra_broken::asset_list_complete(paks)
 }
 
-static SCANNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static SCANNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Checks the VFX mods among `mod_paths` not checked yet (under the saved USMAP, when it matches the game) and returns
 /// how many were found in an older layout. Skipped while the VFX Updater runs or another scan does.
@@ -1066,6 +1089,11 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
     let mut found = 0;
     // First the mods with work left (cheap: file dates and cached details), so the progress counts those and not the list
     let mut todo = Vec::new();
+    let mod_paths = crate::xtra_vfx::with_work(mod_paths, |path| {
+        let utoc = crate::xtra_bundle::companion(path, "utoc");
+        layout_key_in(&utoc, &build).is_some_and(|key| !cache.contains_key(&key) && !crate::xtra_unjudged::given_up(&unjudged, &crate::xtra_unjudged::key(&key, &utoc)))
+            && crate::compute_mod_details(&path.to_path_buf(), &state).is_ok_and(|d| d.category == "VFX" && !d.unread())
+    });
     for p in mod_paths {
         if crate::xtra_vfx::held() {
             crate::xtra_vfx::note_stopped();
@@ -1086,7 +1114,7 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         let Some(d) = details.and_then(|r| r.ok().flatten()).filter(|d| d.category == "VFX" && !d.unread()) else { continue };
         let probes: Vec<String> = probe_files(&paks, &d.files).iter().map(|f| crate::xtra_unjudged::written_rel(&package_rel(f))).collect();
         if probes.is_empty() {
-            if keep(false, &paks) && !d.unlisted && crate::xtra_vfx::pak_listed(&utoc) {
+            if keep(false, &paks) && !d.unlisted && crate::xtra_vfx::pak_listed(&utoc) && layout_key_in(&utoc, &build).as_ref() == Some(&key) {
                 cache.insert(key, false);
             }
             continue;
@@ -1113,6 +1141,7 @@ pub async fn xtra_vfx_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>,
         let Some(outcome) = crate::xtra_vfx::unless_stopped(uasset_toolkit::trace::scan(&utoc, miss, check)).await else { break };
         match outcome {
             Ok(_) if layout_build(&usmap, &paks).as_ref() != Some(&build) => break, // the next scan reads the rest
+            Ok(_) if layout_key_in(&utoc, &build).as_ref() != Some(&key) => {} // replaced while it was read: the next scan reads the new one
             Ok(old) => {
                 found += usize::from(old);
                 if old || (whole && keep(old, &paks) && crate::xtra_vfx::pak_listed(&utoc)) {
@@ -1217,9 +1246,18 @@ pub struct NiagaraRun {
     files: Vec<NiagaraFile>,
 }
 
+impl NiagaraRun {
+    /// The answer of files told without the tool: each with its edits, or why it stays left out for good.
+    pub(crate) fn told(old_build: Option<u64>, files: Vec<(String, Result<usize, String>)>) -> NiagaraRun {
+        let files = files.into_iter().map(|(file, r)| NiagaraFile { file, edits: r.as_ref().copied().unwrap_or(0), error: r.err(), retry: false }).collect();
+        NiagaraRun { ready: true, why: None, old_build, files }
+    }
+}
+
 /// Carries the mod's edits of `files` (Niagara packages inside `mod_extract`, cooked for an older game build) onto the
 /// game's new copies, and writes each carried one into `out`. `vanilla` caches the game's copies per build and USMAP.
-pub(crate) async fn run(game_paks: &str, usmap: &str, mod_extract: &Path, files: &[String], out: &Path, work: &Path, vanilla: &Path, progress: &dyn VfxProgressSink) -> Result<NiagaraRun, String> {
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run(game_paks: &str, usmap: &str, mod_extract: &Path, files: &[String], out: &Path, work: &Path, vanilla: &Path, mod_utoc: Option<&Path>, progress: &dyn VfxProgressSink) -> Result<NiagaraRun, String> {
     let Some(build) = usmap_build(usmap) else {
         return Ok(NiagaraRun { why: Some("The USMAP's game build is not in its name".into()), ..Default::default() });
     };
@@ -1280,24 +1318,43 @@ pub(crate) async fn run(game_paks: &str, usmap: &str, mod_extract: &Path, files:
         return Ok(NiagaraRun { ready: true, why: Some(why.into()), files: files.iter().map(|f| NiagaraFile { file: f.clone(), edits: 0, error: Some(why.into()), retry }).collect(), ..Default::default() });
     };
     lap("finding the old build", &mut since);
-    emit(0, format!("Reading the mod's {} Niagara files", rels.len()));
+    // proven refusals skip the decode, except where the tool's game copy is missing and its own answer must stand
+    let native: Vec<Option<String>> = match mod_utoc.filter(|_| crate::xtra_native_route::enabled()) {
+        Some(toc) => {
+            let (paks, old_map, now_map, toc, asked) = (PathBuf::from(game_paks), PathBuf::from(&old), PathBuf::from(usmap), toc.to_path_buf(), rels.clone());
+            let found = tauri::async_runtime::spawn_blocking(move || crate::xtra_native_route::refusals(&paks, &old_map, &now_map, &toc, &asked)).await.unwrap_or_default();
+            rels.iter().zip(found.into_iter().chain(std::iter::repeat(None))).map(|(r, why)| why.filter(|_| have.contains(&r))).collect()
+        }
+        None => vec![None; rels.len()],
+    };
+    if std::env::var_os("REPAKXTRA_TIMING").is_some() {
+        eprintln!("[niagara timing] native refusals {} of {}", native.iter().flatten().count(), rels.len());
+    }
+    lap("native", &mut since);
+    let tool_rels: Vec<String> = rels.iter().zip(&native).filter(|(_, n)| n.is_none()).map(|(r, _)| r.clone()).collect();
+    emit(0, format!("Reading the mod's {} Niagara files", tool_rels.len()));
     let (input, json) = (work.join("mod"), work.join("mod_json"));
-    stage(mod_extract, &input, &rels, true)?;
-    to_json(&old, &input, &json, progress).await?;
+    if !tool_rels.is_empty() {
+        stage(mod_extract, &input, &tool_rels, true)?;
+        to_json(&old, &input, &json, progress).await?;
+    }
     lap("mod decode", &mut since);
 
     emit(0, format!("Rebuilding {} Niagara files", rels.len()));
     let have: std::collections::HashSet<String> = have.into_iter().cloned().collect();
-    let jobs: Vec<(String, String)> = files.iter().cloned().zip(rels.iter().cloned()).collect();
+    let jobs: Vec<(String, String, Option<String>)> = files.iter().cloned().zip(rels.iter().cloned()).zip(native).map(|((f, r), n)| (f, r, n)).collect();
     let (mod_extract, out, json, gx, gj) = (mod_extract.to_path_buf(), out.to_path_buf(), json.clone(), gx.clone(), gj.clone());
     // each file reads its own JSON and packages and writes only its own package: independent, so they run in parallel,
     // and the results come back in the files' order
     let done: Vec<NiagaraFile> = tauri::async_runtime::spawn_blocking(move || {
         use rayon::prelude::*;
         jobs.par_iter()
-            .map(|(f, r)| {
+            .map(|(f, r, refused)| {
                 // (why, whether it may pass): only a shape the edits cannot be carried onto is final
                 let res = (|| -> Result<usize, (String, bool)> {
+                    if let Some(why) = refused {
+                        return Err((why.clone(), false));
+                    }
                     if !have.contains(r) {
                         return Err(("The game's copy could not be read".into(), true));
                     }
@@ -1336,7 +1393,7 @@ pub(crate) async fn run(game_paks: &str, usmap: &str, mod_extract: &Path, files:
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn xtra_vfx_niagara(window: Window, game_paks: String, usmap_path: String, mod_extract: String, files: Vec<String>, final_uassets: String, stage_dir: String, vanilla_extract: String, quiet: Option<bool>) -> Result<NiagaraRun, String> {
+pub async fn xtra_vfx_niagara(window: Window, game_paks: String, usmap_path: String, mod_extract: String, files: Vec<String>, final_uassets: String, stage_dir: String, vanilla_extract: String, mod_path: Option<String>, quiet: Option<bool>) -> Result<NiagaraRun, String> {
     let vanilla = Path::new(&vanilla_extract).parent().map(Path::to_path_buf).ok_or("No cache folder")?;
     for p in [Path::new(&final_uassets), Path::new(&stage_dir), &vanilla] { crate::xtra_lock::output(p).map_err(crate::xtra_lock::plain)? }
     let work = Path::new(&stage_dir).join("niagara");
@@ -1344,7 +1401,7 @@ pub async fn xtra_vfx_niagara(window: Window, game_paks: String, usmap_path: Str
     // quiet: it runs beside the update's earlier steps (pipeline.ts), whose own progress the row shows
     let (shown, silent) = (TauriVfxProgressSink::new(&window), crate::vfx_updater::progress::NoOpProgressSink);
     let progress: &dyn VfxProgressSink = if quiet == Some(true) { &silent } else { &shown };
-    run(&game_paks, &usmap_path, Path::new(&mod_extract), &files, Path::new(&final_uassets), &work, &vanilla, progress).await
+    run(&game_paks, &usmap_path, Path::new(&mod_extract), &files, Path::new(&final_uassets), &work, &vanilla, mod_path.as_deref().map(Path::new), progress).await
 }
 
 #[cfg(test)]
@@ -1393,16 +1450,53 @@ mod tests {
     }
 
     #[test]
+    fn a_niagara_answer_holds_only_for_the_files_it_was_read_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        let m = at("A_9999999_P.utoc");
+        let all = ["A_9999999_P.utoc", "A_9999999_P.ucas", "A_9999999_P_s1.ucas", "A_9999999_P.pak"];
+        let day = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let put = |n: &str, text: &str, t: std::time::SystemTime| {
+            std::fs::write(at(n), text).unwrap();
+            std::fs::File::options().write(true).open(at(n)).unwrap().set_modified(t).unwrap();
+        };
+        all.iter().for_each(|n| put(n, "one", day));
+        let key = || layout_key_in(&m, "usmap1|build1").unwrap();
+        let was = key();
+        let known = Some(("usmap1|build1".to_string(), HashMap::from([(was.clone(), true)])));
+        assert!(known_old_layout(&at("A_9999999_P.pak"), &known));
+        for n in all {
+            put(n, "one", day + std::time::Duration::from_millis(5));
+            assert_ne!(key(), was, "{n} of the same size, written in the same second");
+            assert!(!known_old_layout(&m, &known), "{n}");
+            put(n, "other", day);
+            assert_ne!(key(), was, "{n} of another size");
+            put(n, "one", day);
+            assert_eq!(key(), was);
+        }
+        std::fs::rename(at("A_9999999_P.pak"), at("A_9999999_P.bak_repak")).unwrap();
+        assert_eq!(key(), was, "only turned off");
+        // told by the .utoc alone, as this app once kept them
+        let before = format!("{}|3|1700000000|usmap1|build1", m.to_string_lossy().to_lowercase().replace('\\', "/"));
+        assert!(!known_old_layout(&m, &Some(("usmap1|build1".to_string(), HashMap::from([(before, true)])))), "read again once");
+        let mut cache = HashMap::from([(was, true)]);
+        settle(&mut cache, layout_key_in(&m, "usmap2|build2").unwrap(), false);
+        assert_eq!(cache.len(), 1, "current takes the same files' earlier answer back: {cache:?}");
+    }
+
+    #[test]
     fn an_old_layout_found_under_an_earlier_build_still_holds() {
         let dir = tempfile::tempdir().unwrap();
         let m = dir.path().join("A_9999999_P.utoc");
         std::fs::write(&m, b"toc").unwrap();
+        std::fs::write(m.with_extension("ucas"), b"cas").unwrap();
         let old = layout_key_in(&m, "usmap1|build1").unwrap();
         let known = |answers: Vec<(String, bool)>| Some(("usmap1|build2".to_string(), answers.into_iter().collect()));
         assert!(known_old_layout(&m, &known(vec![(old.clone(), true)])), "the game updated: still the old layout");
         assert!(!known_old_layout(&m, &known(vec![(old, false)])), "current then says nothing about the new build");
         let other = dir.path().join("B_9999999_P.utoc");
         std::fs::write(&other, b"toc").unwrap();
+        std::fs::write(other.with_extension("ucas"), b"cas").unwrap();
         assert!(!known_old_layout(&m, &known(vec![(layout_key_in(&other, "usmap1|build1").unwrap(), true)])), "another mod's answer never counts");
         let was = layout_key_in(&m, "usmap1|build1").unwrap();
         std::fs::write(&m, b"toc, another version").unwrap();

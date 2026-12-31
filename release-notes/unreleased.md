@@ -1,3 +1,12 @@
+- Changed shortcut hints in Settings to use the same font as their labels
+- Fixed the menu beside Install and the Options menu in the 3D view being too narrow for their text
+- Fixed Clear shader cache and Restore saying nothing when Fewer pop-ups is on
+- Fixed uneven spacing between checkbox labels, descriptions, and section dividers in Settings
+- Fixed progress bars moving ahead of the work and built-in mods showing old build times
+- Fixed Skip the launcher staying on if the app closed during startup or could not restore the setting
+- Fixed the first game launch leaving Skip the launcher on when no setting had been saved
+- Fixed Skip the launcher reading the temporary startup value when you changed it during launch
+- Fixed Launch opening the wrong launcher after Auto-detect switched game folders
 - Removed the Library's Grid and Compact grid views, leaving List and By loadout
 - Removed the Hero art behind the mod setting, which no longer changed anything
 - Changed the Welcome page to show solid hero portraits on a plain background
@@ -9,7 +18,7 @@
 - Changed the example loadouts in Mod setup to light up as each step finishes
 - Removed extra text from the setup choice cards when you already have mods
 - Added a built-in mod that replaces the map objective with ATTACK or DEFEND, made from your game files so new maps are covered
-- Added a built-in mod that keeps modded skins in their real colors in MVP scenes, made from your game files so new MVPs are covered
+- Added Mod compatible MVPs, a built-in mod that keeps modded skins in their real colors in MVP scenes, made from your game files so new MVPs are covered
 - Fixed sound mods from the Sound Editor staying silent in game, so install yours again and replace the old copy
 - Added trim and volume for the sounds you upload to the Sound Editor, under Adjust
 - Added one Swap sound button in place of Built in and Upload, with Upload at the top of its menu
@@ -22,6 +31,7 @@
 - Added a check that names any file an antivirus removed before the installer says the app is ready
 - Removed the option to skip a locked file during setup, which could leave old and new files mixed
 - Changed the installer to go to its last page on its own when it finishes
+- Fixed Mod Updater clearing temporary files while an update was still stopping
 - Fixed settings, tags, and the mods folder going back to defaults when another program held the settings file as the app opened
 - Fixed the app removing its own files at the next start when it had undone a cut-off update but could not delete the leftover update folder
 - Fixed deleted tags staying on mods
@@ -39,6 +49,11 @@
 - Fixed the Future Foundation costumes of Invisible Woman and The Thing having the ID of another costume
 - Fixed the Galacta tag, the Nexus tag, and the ban risk warning not showing on mods with no other tag
 - Fixed the Galacta Converter's note about files left in the original mod disappearing when the conversion finished
+- Added automatic updates for new mods that need one after installing, with a setting to turn it off
+- Added "Install and update" to the install button when a mod in the window needs an update
+- Added a faster first scan of the Library for mods that need an update
+- Added faster mod updates and faster previews
+- Added Fast scans and updates in Settings, Library, which goes back to the older, slower way when you turn it off
 - Fixed Unknown error, error code 10 when launching the Epic Games version, which now starts through the Epic Games Launcher
 - Added Deadpool's 23 ultimate voice lines to the Sound Editor, so each one can have its own sound
 - Added the announcer's Hexa KO and Unstoppable lines to the Sound Editor
@@ -57,3 +72,96 @@
 - Fixed the transfer removing the install history that older repakxtra versions still use in the Repak X folder
 - Fixed broken links and links dated before 1970 stopping the transfer of other files
 - Fixed Play starting a different Epic Games install from the one selected in Settings
+- Fixed built-in mods all turning off when their saved settings are damaged, so the ones in the game stay on and the damaged file is kept
+- Fixed uninstalling leaving six of the app's saved lists behind
+- Fixed some scroll bars showing the plain Windows look instead of the app's theme
+- Added a super experimental checkbox under Advanced in Stretched resolution that makes people wider and shows less at the sides, off unless you turn it on
+- Fixed uninstalling leaving the bigger HUD of Stretched resolution in the game
+- Changed the built-in mods to switches in a Game group under Settings, General, next to Stretched resolution
+- Changed built-in mods to rebuild as soon as a game update finishes, while the app stays open
+- Changed Launch to wait for every built-in mod that is on, say which one it waits for, and offer Launch anyway
+- Fixed Launch starting the game with an out of date built-in mod while Repak X was open
+- Fixed built-in mods staying out of date or incomplete in one game folder after another folder's were rebuilt
+- Fixed uninstalling leaving built-in mods behind in a game folder used earlier
+- Fixed Launch starting the game with an old built-in mod when the saved settings of built-in mods could not be read or were gone
+- Fixed an old copy of a built-in mod staying on in the game when another app had installed it
+- Fixed the bigger HUD and wider people staying in the game after you turned them off while another program was using their files
+- Added search by hero in the Library, so a hero's name finds every mod for that hero, also when the mod's own name does not say it
+- Changed Loadouts to say how many mods are on and not in a loadout when you have no loadouts yet
+- Added a Mod Updater page with its own tab next to Library, in place of the separate window
+- Added Update to the Loadouts banner, which updates every mod that needs it right there and shows the progress
+- Changed Mod Updater to list every mod it can update, with search and filters
+- Changed Update to wait while the game is open or your mods are being checked, then start by itself
+- Removed updates for Blueprint mods such as HUDs, which now show only Broken or May crash. KO prompts still update
+- Changed Mod Updater to name each mod it can't update and say what to do next
+- Added the colors a mod uses to its result when you update it from its right-click menu
+- Changed the Mod Updater guide to the new page
+- Fixed a mod losing its Needs update mark when the update failed for a reason that passes, such as no internet
+- Fixed renaming a mod, adding it from a folder, or importing a backup leaving some of its files behind when another mod manager had switched it off
+- Fixed Skip Launcher losing the game's own launcher setting when the change could not be saved
+- Fixed the update banner cutting off a long result
+- Fixed Ctrl+R, and a reload key in a search box, restarting the app while a mod is updated
+- Fixed a Broken or May crash badge staying on a mod after you replaced its files with a new copy
+- Fixed an update sending another mod with a similar name to Recently deleted, so it now names that mod and leaves both alone
+- Fixed closing the app in the middle of an update leaving a mod half saved, so the app now closes once that mod is done
+- Fixed higher priorities losing to lower ones and Load on top suggesting a number that loses
+- Fixed Use this one suggesting a priority above 7 or one that loses to an older mod
+- Fixed reinstalling a mod leaving two copies when its name starts with several ! marks or ends in a short priority number
+- Fixed reinstalls replacing a different mod whose name ends in a single 9
+- Fixed the conflict check missing sound and config files that two mods share when they also change skins or other assets
+- Added Match original to adjust an uploaded sound's volume to match the in-game sound
+- Added Clear shader cache in Settings, which removes the game's saved shaders while the game is closed
+- Added repairs for older recolors when a game update moves their textures
+- Fixed a mod or folder name being able to put files outside its own folder, and names Windows refuses are now explained at the field
+- Fixed Replace file mixing the mods of an archive that holds several, which now asks you to use Install and changes nothing
+- Fixed Replace file also removing another mod that already had the new name, so it now says so and changes nothing
+- Fixed an archive that changed while the Install window was open installing something other than what the window showed
+- Fixed renaming or moving a switched off copy of a mod taking files that another copy with the same name needs
+- Fixed Restore missing files switching on mods that another mod manager had switched off
+- Fixed Quick Organize replacing a working mod with one whose files are not all there
+- Fixed Extract Assets not opening mods that another mod manager had switched off
+- Fixed Settings saying they were saved when the save failed, so the switch now goes back and the message says so
+- Fixed Change picks on a merged sound pack replacing or deleting another mod that had taken its name, so that mod stays and the new picks get a name of their own
+- Fixed merged sound packs losing their saved picks when the list of picks could not be read or saved, so the merge stops first and a damaged list is kept
+- Fixed a failed Project Galacta skin swap that could leave files of two copies mixed in the mods folder when it was undone
+- Fixed updated mods keeping or losing a table change when the game renumbered the object it points to
+- Fixed the mod updater missing files whose layout changed only through a parent of the part they use
+- Fixed the merge sounds window hiding that a sound and its full recording are changed by different mods, so each part has its own pick
+- Fixed the app running out of memory on a very large Project Galacta skin swap
+- Fixed the app running out of memory on a damaged sound bank when merging sounds
+- Fixed a replaced mod keeping the old Needs update answer of the copy before it, so each mod's effects are read again once after this update
+- Fixed the mod updater running out of memory on a damaged effect file
+- Fixed Replace file removing another copy at a different priority or using a name already taken by another mod
+- Fixed Replace file removing an update shared by mods with different priorities or names that differ by spaces and underscores
+- Fixed Replace file asking for a new name when you need to delete one of two copies first
+- Fixed a mod splitting into two names when the app closed during a rename, a move, or a Replace
+- Fixed a Restore that replaces another mod mixing the files of both when the app closed before it finished
+- Fixed mods switched off by an older tool losing files when renamed or restored with Keep both
+- Fixed a name that is too long leaving a mod half renamed, so it now says how many characters to remove and changes nothing
+- Changed a rename or move that replaces another mod to keep that mod in Recently deleted
+- Fixed a failed install moving a file another program had changed and discarding files needed for recovery
+- Fixed Quick Organize accepting split or incomplete containers and empty packs
+- Fixed Quick Organize refusing a second complete mod whose name ends in _s1
+- Fixed Change picks replacing a different sound mod with similar sounds or losing saved picks after a failed swap
+- Fixed Change picks making an extra copy of an older sound pack when its files were in a different order
+- Fixed Merge sounds replacing a pack if the game opened while checking it and hiding errors when restoring saved picks
+- Fixed merging sounds into a bank that had none
+- Fixed Strict repair overlooking changes to objects with the same name under different parents
+- Fixed the load check rejecting valid packages and dependencies with version numbers
+- Fixed archives with an uppercase extension, such as Mod.ZIP, installing nothing
+- Fixed a mod being deleted when it was added while an update was being copied
+- Fixed closing the app in the middle of an update leaving loadouts on the old copy
+- Fixed mods being turned off because of a warning about their older files, or after you pressed Cancel
+- Fixed the app running out of memory on a damaged sound bank when making a sound mod in the Sound Editor
+- Removed the bar at the bottom of a playing sound in the Sound Editor
+- Fixed Make a backup failing with Access is denied when a virus scanner or another program was reading one of the files
+- Fixed white pictures of Magik and other heroes whose lobby lights were read far too bright, so Three.js pictures of characters are drawn again once when you look at them
+- Fixed long button labels in messages breaking in the middle of a word
+- Fixed importing a backup failing when a virus scanner or another program was reading one of its files
+- Fixed long messages cutting off the part that says what to do
+- Fixed importing a backup a second time changing the copy imported first when its temporary folder could not be deleted
+- Fixed Storage cleanup leaving half-deleted backups in the list, and unfinished backups being offered for Restore and Export
+- Fixed the Mod Updater list slowing down while it updates many mods
+- Fixed a mod whose .pak file the app cannot read staying locked, so it could not be renamed, turned off, or deleted
+- Fixed old mods that carry a new date taking half a minute to update. The app updates them itself now, usually in a few seconds
+- Changed a mod that is being updated automatically to show Updating everywhere, never that it needs an update

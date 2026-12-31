@@ -304,11 +304,31 @@ export const modsByKey = (mods: Mod[]) => {
   return m
 }
 
+const copiesCache = new WeakMap<Mod[], Map<string, Mod[]>>()
+/** Every copy of each mod by modKey, built once per mods list: a card asks for its own members, not the whole Library. */
+const copiesByKey = (mods: Mod[]) => {
+  let m = copiesCache.get(mods)
+  if (!m) {
+    copiesCache.set(mods, (m = new Map()))
+    for (const x of mods) {
+      const k = modKey(x.path), its = m.get(k)
+      if (its) its.push(x)
+      else m.set(k, [x])
+    }
+  }
+  return m
+}
+
 const LOADER = new RegExp(String.raw`^!?(${MOD_LOADERS.join('|')})(_\d+)?(_p)?$`, 'i')
 /** mods a loadout may hold: not a mod loader, which every mod made for it needs on; Setup manages those */
 export const loadoutable = (key: string) => !LOADER.test(memberName(key))
 /** The one loader check: the mod checker, Smart Loadouts and Find the crashing mod all skip these. */
 export const isModLoader = (path: string) => !loadoutable(modKey(path))
+
+/** The user's mods that are on. A mod loader is no mod of theirs, and the built-ins are never in the list. */
+export const modsOn = (mods: Mod[]) => mods.filter(m => m.enabled && !isModLoader(m.path))
+/** What Loadouts says while there is no loadout. Pure. */
+export const noLoadoutsTitle = (on: number) => (on ? `${on} ${on === 1 ? 'mod is' : 'mods are'} on, not in a loadout` : 'No loadouts yet')
 
 /** stored keys are normalized, so keys saved with a priority suffix still match */
 const keySet = (keys: string[]) => new Set(keys.map(normKey))
@@ -334,9 +354,15 @@ export const changesToTurnOff = (l: Loadout, mods: Mod[]) => {
 
 /** on means every one of its installed mods is on (others may be on too); a loader saved in an older loadout does not count */
 export const isActive = (l: Loadout, mods: Mod[]) => {
-  const on = keySet(l.on)
-  const mine = mods.filter(m => on.has(modKey(m.path)) && loadoutable(modKey(m.path)))
-  return mine.length > 0 && mine.every(m => m.enabled)
+  const copies = copiesByKey(mods)
+  let any = false
+  for (const k of keySet(l.on)) {
+    const mine = loadoutable(k) ? copies.get(k) : undefined
+    if (!mine) continue
+    if (!mine.every(m => m.enabled)) return false
+    any = true
+  }
+  return any
 }
 
 /** The loadout's on list and scope with these mods added (normalized, each once). Pure. */
@@ -587,9 +613,10 @@ if (!localStorage.getItem('repakxtra.hotkeysPinned')) {
 }
 
 /** which main view shows, Home or Library, remembered; mirrored on html data-view so theme.css hides the other */
-export type View = 'home' | 'library' | 'nexus' | 'ko' | 'sounds'
+export type View = 'home' | 'library' | 'nexus' | 'ko' | 'sounds' | 'updater'
 const savedView = savedItem('repakxtra.view')
-let view: View = savedView === 'library' || savedView === 'nexus' || savedView === 'ko' || savedView === 'sounds' ? savedView : 'home'
+export const launchView: View = savedView === 'library' || savedView === 'nexus' || savedView === 'ko' || savedView === 'sounds' || savedView === 'updater' ? savedView : 'home'
+let view = launchView
 const applyView = () => { document.documentElement.dataset.view = view }
 applyView()
 export const setView = (v: View) => { view = v; localStorage.setItem('repakxtra.view', v); applyView(); notify() }
@@ -631,6 +658,16 @@ if (import.meta.env.DEV) {
     const mod = (name: string, enabled: boolean) => ({ path: `C:/g/~mods/${name}.pak`, enabled }) as Mod
     const old: Loadout = { id: 'x', name: 'x', label: 'Other', scope: [], on: [modKey('C:/g/~mods/!ProjectGalacta_9999999_P.pak'), modKey('C:/g/~mods/Skin.pak')] }
     console.assert(isActive(old, [mod('!ProjectGalacta_9999999_P', false), mod('Skin', true)]), 'isActive: a loader saved in an old loadout does not count')
+    const whole = (l: Loadout, mods: Mod[]) => { // the same answer from the whole Library
+      const on = keySet(l.on), mine = mods.filter(m => on.has(modKey(m.path)) && loadoutable(modKey(m.path)))
+      return mine.length > 0 && mine.every(m => m.enabled)
+    }
+    const at = (names: string[]) => ({ ...old, on: names.map(n => modKey(`C:/g/~mods/${n}.pak`)) })
+    const library = [mod('A', true), mod('B', false), mod('C', true), { ...mod('C', false), path: 'D:/g/~mods/C.pak' }, mod('D', true), mod('!ProjectGalacta_9999999_P', true)]
+    for (const names of [[], ['A'], ['B'], ['A', 'B'], ['A', 'A', 'D'], ['C'], ['A', 'Gone'], ['Gone'], ['!ProjectGalacta_9999999_P'], ['!ProjectGalacta_9999999_P', 'A']])
+      for (const mods of [library, []]) console.assert(isActive(at(names), mods) === whole(at(names), mods), `isActive: ${names} reads as the whole Library does`)
+    const a = mod('A', true), live = [a]
+    console.assert(isActive(at(['A']), live) && (a.enabled = false, !isActive(at(['A']), live)), 'isActive: a mod switched in place counts at once')
   }
   const base: Loadout = { id: 'a', name: 'a', label: 'Other', scope: [], on: [] }
   console.assert(byRecent([{ ...base, id: 'old' }, { ...base, id: 'b', edited: 1 }, { ...base, id: 'c', edited: 2 }, { ...base, id: 'old2' }]).map(l => l.id).join() === 'c,b,old,old2',
@@ -745,6 +782,9 @@ if (import.meta.env.DEV) {
 }
 
 if (import.meta.env.DEV) {
+  const mod = (path: string, enabled: boolean) => ({ path, enabled } as Mod)
+  console.assert(modsOn([mod('A_9999999_P.pak', true), mod('B_9999999_P.bak_repak', false), mod('!ProjectGalacta_9999999_P.pak', true)]).length === 1, 'an off mod and the mod loader do not count as on')
+  console.assert([0, 1, 6].map(noLoadoutsTitle).join('|') === 'No loadouts yet|1 mod is on, not in a loadout|6 mods are on, not in a loadout', 'the title counts the mods that are on')
   // The Galacta loader never joins a loadout, whichever way it is added
   console.assert(withMods({ on: [], scope: [] }, ['!ProjectGalacta', 'A']).on.join() === 'A', 'withMods skips the Galacta loader')
 }

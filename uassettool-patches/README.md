@@ -1,8 +1,9 @@
 # UAssetToolRivals patches
 
-repakxtra builds UAssetTool (the in-app `UAssetTool.dll` and `uassettool-cli.exe`) from the `UAssetToolRivals`
+repakxtra builds UAssetTool (the in-app `UAssetTool.dll`) from the `UAssetToolRivals`
 submodule, upstream's code, with these patches on top. `build.ps1` and `dev.ps1` apply them for the .NET publish and
-take them out again (`apply.ps1`), so the submodule itself is never changed or forked.
+take them out again (`apply.ps1`), so the submodule itself is never changed or forked. `uassettool-cli.exe` is a small
+program of this repo (`uasset_toolkit/uasset_app/src/cli.rs`) that runs the same `UAssetTool.dll` in a process of its own (0044).
 
 | Patch | What it fixes | Measured |
 |---|---|---|
@@ -211,3 +212,17 @@ Tested by `uasset_toolkit/uasset_app/tests/package_names.rs` on synthetic contai
 ("MVP_1014001301" is "MVP" with 1014001302). Before, it wrote the whole text with number 0, which reads the same and is another name to the
 game (0035 repairs the same thing in a package's own name). Checked 2026-12-25: read back from a built container, every import equals the
 staged file's. Packaging only, so it is left out of the read id and the scan cache stamps.
+
+`0044-command-line-in-the-library-packaging.patch` adds the export `uat_main` to the library: the command line's own `Main` with
+its arguments as UTF-8, returning its exit code. `uassettool-cli.exe` used to be a second full build of the same source (32 MB).
+It is now a small launcher that loads the `UAssetTool.dll` beside it and calls this export, still in a process of its own, so a
+crash, a stop, or a hang in it never reaches the app. The kept class searches (0028) are keyed on the library, which holds the
+code, not on the launcher. How files are read did not change, so it is left out of the read id.
+The library is published with `-p:FullRuntimeName=Runtime.ServerGC`, which holds both of .NET's collectors: the app keeps the
+workstation one, and `cli.rs` asks for the server one the old program had (without it an extract took 0.5 to 0.6 s longer).
+
+`0045-mod-files-stay-free-memory.patch`: the library reads a mod's `.pak`, `.utoc`, and `.ucas` and still lets others rename or delete them
+(it runs inside the app, which renames a mod's files itself), and a `.pak` it cannot read is closed at once. Before, such a file
+stayed open until .NET's next collection, so the mod could not be renamed, switched, or deleted. Tested by
+`uasset_toolkit/uasset_app/tests/open_files.rs` (`cargo test -p uasset_app --test open_files`, needs a built library). How files are
+read did not change, so it is left out of the read id.

@@ -165,6 +165,47 @@ pub async fn detect_texture_files_async(mod_contents: &[String]) -> bool {
     false
 }
 
+/// Writes to the log whether loose files hold a texture with a .ubulk. No answer reads it, so with native-first on nothing is asked.
+pub async fn log_textures(files: &[String], what: &str, log: impl Fn(String)) {
+    if crate::xtra_native_route::enabled() {
+        return;
+    }
+    log("[Detection] Checking for textures with .ubulk (mesh fixes automatic)...".into());
+    let found = detect_texture_files_async(files).await;
+    log(format!("[Detection] Texture result: {found}"));
+    let summary = format!("[Detection] {what} results: texture={found} (mesh fixes automatic)");
+    info!("{summary}");
+    log(summary);
+}
+
+/// The same for a .pak whose list is `files`: the tool reads files on disk, so the whole .pak is unpacked for it.
+pub async fn log_pak_textures(pak: &std::path::Path, files: &[String], what: &str, log: impl Fn(String)) {
+    if crate::xtra_native_route::enabled() {
+        return;
+    }
+    log("[Detection] Extracting files from PAK for analysis...".into());
+    let mut unpacked: Vec<String> = Vec::new();
+    let temp = tempfile::tempdir().ok();
+    if let Some(temp) = &temp {
+        let _ = crate::xtra_extract::extract_pak_all(
+            pak.to_str().unwrap_or_default(),
+            temp.path().to_str().unwrap_or_default(),
+            Some(crate::install_mod::AES_KEY_HEX),
+        );
+        unpacked.extend(walkdir::WalkDir::new(temp.path()).into_iter().filter_map(Result::ok).filter_map(|e| {
+            let p = e.path();
+            let name = p.file_name()?.to_str()?.to_lowercase();
+            let wanted = p.extension()? == "uasset" && ["sk_", "sm_", "t_"].iter().any(|s| name.starts_with(s));
+            wanted.then(|| p.to_string_lossy().into_owned())
+        }));
+        log(format!("[Detection] Extracted {} uasset files for UAssetAPI", unpacked.len()));
+    }
+    if !unpacked.is_empty() && files.iter().any(|f| f.to_lowercase().ends_with(".ubulk")) {
+        unpacked.push("dummy.ubulk".into());
+    }
+    log_textures(&unpacked, what, log).await;
+}
+
 /// Detects Static Mesh files using UAssetAPI batch detection
 /// Async version for use in Tauri commands
 pub async fn detect_static_mesh_files_async(mod_contents: &[String]) -> bool {
@@ -343,5 +384,60 @@ pub fn detect_static_mesh_files(mod_contents: &[String]) -> bool {
             Err(_) => false,
         },
         Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(pak: Option<&std::path::Path>, files: &[String]) -> Vec<String> {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let log = |l| seen.borrow_mut().push(l);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        match pak {
+            Some(pak) => rt.block_on(log_pak_textures(pak, files, "PAK file", log)),
+            None => rt.block_on(log_textures(files, "Directory", log)),
+        }
+        seen.into_inner()
+    }
+
+    /// With native-first on a drop unpacks nothing and asks nothing, off it still writes the tool's answer to the log.
+    #[test]
+    fn a_drop_looks_for_textures_only_with_native_first_off() {
+        let on = crate::xtra_native_route::enabled();
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(lines(Some(&dir.path().join("none.pak")), &[]).is_empty(), on);
+        assert_eq!(lines(None, &["a/T_A.uasset".into()]).is_empty(), on);
+    }
+
+    /// DROP_BENCH: legacy .pak files and loose folders, split by |. Alternates today's route and ours over everything the dialog waits for.
+    #[test]
+    #[ignore = "times real mods"]
+    fn drop_bench() {
+        let Ok(list) = std::env::var("DROP_BENCH") else { return };
+        for p in list.split('|').map(std::path::Path::new) {
+            let mut took = [Vec::new(), Vec::new()];
+            let mut answers = Vec::new();
+            for i in 0..12 {
+                std::env::set_var(crate::xtra_native_route::SWITCH, (i % 2).to_string());
+                let t = std::time::Instant::now();
+                let files = if p.is_dir() {
+                    walkdir::WalkDir::new(p).into_iter().flatten().filter(|e| e.file_type().is_file()).map(|e| e.path().to_string_lossy().into_owned()).collect()
+                } else {
+                    crate::xtra_details_direct::pak_names(p).unwrap()
+                };
+                let kind = crate::utils::get_pak_characteristics_detailed(files.clone()).mod_type;
+                lines((!p.is_dir()).then_some(p), &files);
+                took[i % 2].push(t.elapsed().as_secs_f64() * 1000.0);
+                answers.push((kind, files));
+            }
+            assert!(answers.windows(2).all(|w| w[0] == w[1]), "the same answer both ways");
+            for (what, t) in ["today", "ours"].iter().zip(&mut took) {
+                println!("{} {what}: first {:.1} ms", p.file_name().unwrap().to_string_lossy(), t.remove(0));
+                t.sort_by(f64::total_cmp);
+                println!("  then median {:.1} ms, {:.1} to {:.1}, {} files, {}", t[t.len() / 2], t[0], t[t.len() - 1], answers[0].1.len(), answers[0].0);
+            }
+        }
     }
 }

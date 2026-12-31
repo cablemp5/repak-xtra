@@ -11,7 +11,7 @@ use super::logging::{vfx_debug, vfx_error, vfx_info, vfx_warn};
 use super::models::VfxPipelineProgress;
 use super::progress::VfxProgressSink;
 
-#[derive(Serialize, Debug, Default)]
+#[derive(Serialize, Debug, Default, Clone)]
 pub struct VfxUatRequest<'a> {
     pub action: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -100,6 +100,7 @@ pub async fn run_vfx_uat_request(
     _tool_path: &Path,
     request: &VfxUatRequest<'_>,
 ) -> Result<VfxUatResponse, String> {
+    crate::xtra_switches::tool_may()?;
     // repakxtra: extracts through the tool's parallel command line when it ships beside the app (xtra_uat_cli.rs). One
     // that fails (another copy starting at the same moment, a locked file) goes to the library below, as before
     match crate::xtra_uat_cli::extract(request).await {
@@ -203,11 +204,60 @@ fn find_json_strings(dir: &Path, files: &mut Vec<String>) -> Result<(), String> 
     Ok(())
 }
 
+/// The extract of a mod whose files name classes the game dropped, without the second run that looks for a lost name: the files left with an unnamed class are counted from the packages first. None for any other mod.
+async fn extract_once(request: &VfxUatRequest<'_>, only: Option<Vec<String>>) -> Option<VfxUatResponse> {
+    if !crate::xtra_native_route::enabled() || !crate::xtra_switches::fallback() {
+        return None;
+    }
+    let (paks, source, out) = (request.game_paks.clone()?, request.mod_path.clone()?, request.output_path.clone()?);
+    let dropped = crate::blocking(move || Ok(crate::xtra_native_route::dropped(Path::new(&paks), Path::new(&source), only.as_deref()))).await.ok()?.filter(|&n| n > 0)?;
+    let done = crate::xtra_uat_cli::extract(&VfxUatRequest { unnamed: true, ..request.clone() }).await?.ok().filter(|r| r.success)?;
+    let written: Vec<_> = done.data.as_ref()?.get("files")?.as_array()?.iter().filter_map(|f| f.as_str()).map(|f| Path::new(&out).join(f)).collect();
+    (crate::xtra_uat_cli::unnamed(&written) <= dropped).then_some(done)
+}
+
+#[cfg(all(test, windows))]
+mod once {
+    use super::*;
+
+    /// A mod naming dropped classes gives the same files in one served extract as in the two it took.
+    #[test]
+    #[ignore = "reads the library (RX_MODS) and the game (RX_PAKS), and needs UAssetTool's command line beside the test"]
+    fn one_extract_gives_the_files_two_did() {
+        std::env::set_var("REPAKXTRA_NATIVE_FIRST", "1");
+        let var = |k: &str| std::path::PathBuf::from(std::env::var(k).expect(k));
+        let (mods, paks) = (var("RX_MODS"), var("RX_PAKS"));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let files = |root: &Path| walkdir::WalkDir::new(root).into_iter().flatten().filter(|e| e.file_type().is_file())
+            .map(|e| (e.path().strip_prefix(root).unwrap().to_owned(), std::fs::read(e.path()).unwrap())).collect::<std::collections::BTreeMap<_, _>>();
+        let (mut mods_seen, mut left) = (0, 0);
+        for m in std::fs::read_dir(mods).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "utoc")) {
+            if mods_seen == 8 { break }
+            let Some(n) = crate::xtra_native_route::dropped(&paks, &m, None).filter(|&n| n > 0) else { continue };
+            let dir = tempfile::tempdir().unwrap();
+            let request = |to: &str| VfxUatRequest { action: "extract_iostore_legacy", game_paks: Some(paks.to_string_lossy().to_string()), mod_path: Some(m.to_string_lossy().to_string()), output_path: Some(dir.path().join(to).to_string_lossy().to_string()), with_deps: Some(false), ..Default::default() };
+            let t = std::time::Instant::now();
+            let once = rt.block_on(extract_once(&request("once"), None));
+            let first = t.elapsed();
+            assert!(rt.block_on(crate::xtra_uat_cli::extract(&request("twice"))).unwrap().unwrap().success);
+            println!("{}: {n} name a dropped class, taken {}, {first:.1?} against {:.1?}", m.display(), once.is_some(), t.elapsed() - first);
+            let (a, b) = (files(&dir.path().join("once")), files(&dir.path().join("twice")));
+            assert!(once.is_none() || a == b, "{}", m.display());
+            mods_seen += usize::from(once.is_some());
+            left += usize::from(once.is_none());
+        }
+        println!("{mods_seen} mods the same, {left} left to two");
+        assert!(mods_seen >= 3);
+    }
+}
+
+/// `only`: just these paths of the mod, as this extract writes them. The tool answers a path it cannot find with every package holding it, the game's too, so the rest of its answer is dropped.
 pub async fn extract_mod_assets(
     tool_path: &Path,
     game_paks: &str,
     mod_path: &str,
     output_dir: &str,
+    only: Option<Vec<String>>,
     progress: &dyn VfxProgressSink,
 ) -> Result<Vec<String>, String> {
     fs::create_dir_all(output_dir).map_err(|e| e.to_string())?;
@@ -232,10 +282,16 @@ pub async fn extract_mod_assets(
         mod_path: Some(mod_path.to_string()),
         output_path: Some(output_dir.to_string()),
         with_deps: Some(false),
+        filter_patterns: only.as_ref().map(|o| o.iter().map(|p| crate::xtra_niagara::filter_of(p.strip_suffix(".uasset").unwrap_or(p))).collect()),
         ..Default::default()
     };
+    let once = extract_once(&request, only.clone()).await;
+    let only: Option<std::collections::HashSet<String>> = only.map(|o| o.iter().map(|p| p.to_ascii_lowercase()).collect());
 
-    let response = run_vfx_uat_request(tool_path, &request).await?;
+    let response = match once {
+        Some(done) => done,
+        None => run_vfx_uat_request(tool_path, &request).await?,
+    };
     if !response.success {
         return Err(format!(
             "[VFX] Extract mod assets failed: {}",
@@ -250,7 +306,7 @@ pub async fn extract_mod_assets(
         if let Some(files) = data.get("files").and_then(|f| f.as_array()) {
             for file in files {
                 if let Some(s) = file.as_str() {
-                    if s.ends_with(".uasset") {
+                    if s.ends_with(".uasset") && only.as_ref().is_none_or(|o| o.contains(&s.replace('\\', "/").to_ascii_lowercase())) {
                         // For uasset_list.txt (relative, no extension)
                         let list_entry = s[..s.len() - 7].to_string();
                         list_lines.push(list_entry);

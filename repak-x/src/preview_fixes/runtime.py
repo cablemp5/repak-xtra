@@ -497,8 +497,8 @@ def _build_patched():
     # idles, no shell outline: cached previews and before pictures render again once. 10003: mesh swaps fitted to another
     # body keep their own proportions in the lobby pose, borrowed_pose.py. Three.js 10009: metal trims reflect as in game,
     # glow loops move every frame. 10010: flow glow masks decode as sRGB, as the game flags them. 10011: glow loop clips
-    # keep the still's shadows and highlights. xtra_previews.rs THREE_REVISION matches it, so older Three.js stills redraw in view)
-    revision = 10011 if draw_three else 10003
+    # keep the still's shadows and highlights. 10012: lobby lamps in the unit the game gives them. xtra_previews.rs THREE_REVISION matches it, so older Three.js stills redraw in view)
+    revision = 10012 if draw_three else 10003
     source = re.sub(r"(?m)^VERSION = (\d+)", lambda m: "VERSION = " + str(int(m[1]) + revision), source, count=1)
     # Phase 1 & 2 pre-draw optimizations: hard-link instead of byte-copy, widen repacked cache,
     # gate kit's import-time self-check, parallelize cold mod listings, share 3d-base for vanilla,

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import packageJson from './package.json'
@@ -20,6 +21,19 @@ export default defineConfig({
     // repakxtra: the browser-preview mock (src/dev) is empty in the app's build, so none of its local fixtures and
     // preview PNGs get bundled
     { name: 'drop-dev-mock', apply: 'build', enforce: 'pre', load: (id: string) => (/[\/]src[\/]dev[\/]mockBackend\.ts$/.test(id) ? 'export {}' : null) },
+    {
+      // Vite builds a worker apart from the app, with a second copy of three.js: as a chunk of the app's own build it shares the first
+      name: 'dance-worker-chunk',
+      apply: 'build',
+      enforce: 'pre',
+      transform(code, id) {
+        if (!/[\\/]viewer3d[\\/]offlineDance\.ts$/.test(id)) return null
+        const url = "new URL('./dance.worker.ts', import.meta.url)"
+        if (!code.includes(url)) this.error('the dance worker is started another way now')
+        const ref = this.emitFile({ type: 'chunk', id: fileURLToPath(new URL('./src/custom/viewer3d/dance.worker.ts', import.meta.url)), name: 'dance.worker' })
+        return { code: code.replace(url, `import.meta.ROLLUP_FILE_URL_${ref}`), map: null }
+      },
+    },
     react(),
   ],
   clearScreen: false,

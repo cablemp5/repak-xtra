@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { RotateCcw, Undo2 } from 'lucide-react'
+import { AudioLines, RotateCcw, Undo2 } from 'lucide-react'
 
 /** The part of an upload that plays, in seconds, and its volume in dB. The saved WAV stays the whole upload. */
 export type Edit = { start: number; end: number; db: number }
@@ -41,8 +41,8 @@ const SLICES = 1200
 type Slice = { loud: number; mid: number }
 /** The loudest point and the middle sample in each of SLICES slices of a 16-bit WAV, 0 to 1. The app saves the plain 44-byte header. */
 function slicesOf(wav: ArrayBuffer): Slice[] {
-  const pcm = new Int16Array(wav.slice(44, wav.byteLength & ~1)), step = pcm.length / SLICES
-  if (!pcm.length) throw new Error('no sound')
+  if (wav.byteLength < 46) throw new Error('no sound')
+  const pcm = new Int16Array(wav, 44, (wav.byteLength - 44) >> 1), step = pcm.length / SLICES
   return Array.from({ length: SLICES }, (_, i) => {
     let p = 0
     const mid = Math.abs(pcm[Math.floor((i + 0.5) * step)] ?? 0) / 32768
@@ -63,10 +63,10 @@ function lineHeights(slices: Slice[], n: number): number[] {
   return all.map(v => v / most)
 }
 /** Thin upright lines that grow and shrink with the volume. `from` and `to` are the kept part and `mark` the original's end, 0 to 1. */
-function waveLines(slices: Slice[], width: number, height: number, db: number, from: number, to: number, mark: number) {
+function waveLines(heights: number[], width: number, height: number, db: number, from: number, to: number, mark: number) {
   const size = 0.72 * 10 ** (db / 50)
   let kept = '', cut = ''
-  lineHeights(slices, Math.max(1, Math.floor(width / STEP))).forEach((v, b) => {
+  heights.forEach((v, b) => {
     const x = b * STEP + THICK / 2, a = from * width, z = to * width
     if (Math.min(Math.abs(x - a), Math.abs(x - z)) < 5 || Math.abs(x - mark * width) < 4) return // clear of the handles' pills and the original's line
     const tall = Math.max(THICK, Math.min(1, v * size) * (height - 8)), line = `M${x.toFixed(2)} ${((height - tall) / 2).toFixed(2)}v${tall.toFixed(2)}`
@@ -77,6 +77,11 @@ function waveLines(slices: Slice[], width: number, height: number, db: number, f
 
 if (import.meta.env?.DEV) {
   const e = { start: 0, end: 2.404, db: 0 }
+  const file = new Uint8Array(44 + 2400 * 2 + 1).fill(255, 0, 44) // an odd last byte is no sample
+  new DataView(file.buffer).setInt16(44 + 1201 * 2, -16384, true)
+  const read = slicesOf(file.buffer)
+  console.assert(read.length === SLICES && read[600]?.loud === 0.5 && read[600].mid === 0.5 && read.filter(s => s.loud).length === 1, 'the waveform reads the samples and never the header')
+  console.assert([44, 45].every(n => { try { slicesOf(new ArrayBuffer(n)); return false } catch { return true } }), 'a file with no samples has no waveform')
   console.assert(lineHeights([{ loud: 1, mid: 1 }, { loud: 1, mid: 0 }, { loud: 0, mid: 0 }], 3).join() === '1,0.5,0', 'a line drops to half its loudest point at most, and silence stays flat')
   console.assert(!isChanged(moveEdge(moveEdge(e, 'end', 1, 2.404), 'end', 2.4, 2.404), 2.404), 'an end dragged back to the end is no trim')
   console.assert(moveEdge(e, 'start', 9, 2.404).start < e.end && moveEdge({ ...e, start: 1 }, 'end', 0, 2.404).end > 1, 'an edge never passes the other')
@@ -101,6 +106,7 @@ export default function SoundTrim({ slot, label, whole, inGame, saved, head, hel
   held: boolean
   onSave: (edit: Edit | null) => void
   onPlay: () => void
+  /** The volume that makes this part as loud as the in-game sound, or null when it could not be told. Left out when the in-game sound cannot be read. */
 }) {
   const [slices, setSlices] = useState<Slice[] | null>(null)
   const [failed, setFailed] = useState(!whole)
@@ -112,14 +118,22 @@ export default function SoundTrim({ slot, label, whole, inGame, saved, head, hel
 
   const [edit, setEdit] = useState<Edit>(saved ? fit(saved, whole) : { start: 0, end: whole, db: 0 })
   const now = useRef(edit) // pointer moves arrive faster than renders
+  const [matching, setMatching] = useState(false)
+  const [matchError, setMatchError] = useState('')
+  const active = useRef(false)
+  useEffect(() => {
+    active.current = !held
+    return () => { active.current = false }
+  }, [held])
   const unsaved = useRef(false)
   const [before, setBefore] = useState<Edit | null>(null) // what Reset trim and volume took away, for its Undo
+  const revert = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!before) return
     // oxlint-disable-next-line no-restricted-globals -- how long Undo is offered, as on the app's toasts
     const t = setTimeout(() => {
       const on = document.activeElement
-      if (on?.matches('.snd-volume .snd-revert')) on.parentElement?.querySelector('input')?.focus({ preventScroll: true }) // the button goes, the keyboard focus stays in the card
+      if (on && on === revert.current) on.parentElement?.querySelector('input')?.focus({ preventScroll: true }) // the button goes, the keyboard focus stays in the card
       setBefore(null)
     }, 10000)
     return () => clearTimeout(t)
@@ -128,6 +142,7 @@ export default function SoundTrim({ slot, label, whole, inGame, saved, head, hel
     const was = now.current
     if (next.start === was.start && next.end === was.end && next.db === was.db) return
     now.current = next
+    setMatchError('')
     unsaved.current = true
     setEdit(next)
     setBefore(null)
@@ -153,7 +168,8 @@ export default function SoundTrim({ slot, label, whole, inGame, saved, head, hel
   const { start, end, db } = edit, from = whole ? start / whole : 0, to = whole ? end / whole : 1
   // where the original would stop if both started together: a line or, past the end of the file, words
   const ends = start + inGame, past = ends > whole + 0.005, mark = past ? 2 : ends / whole
-  const lines = useMemo(() => slices && width ? waveLines(slices, width, height, db, from, to, mark) : null, [slices, width, height, db, from, to, mark])
+  const heights = useMemo(() => slices && width ? lineHeights(slices, Math.max(1, Math.floor(width / STEP))) : null, [slices, width]) // the sound's own: a trim or volume move only draws them again
+  const lines = useMemo(() => heights && waveLines(heights, width, height, db, from, to, mark), [heights, width, height, db, from, to, mark])
 
   const drag = useRef<((seconds: number) => Edit) | null>(null)
   const [moving, setMoving] = useState<Edge | 'part' | null>(null)
@@ -209,6 +225,22 @@ export default function SoundTrim({ slot, label, whole, inGame, saved, head, hel
     setDb(fromSlider(v))
   }
 
+  const match = async () => {
+    const measured = now.current
+    setMatching(true)
+    setMatchError('')
+    try {
+      const { db: to, short } = await invoke<{ db: number; short: boolean }>('sounds_match', { slot, edit: measured })
+      if (!active.current || measured !== now.current) return
+      setDb(to)
+      save()
+      if (short) setMatchError(`This is as ${to > 0 ? 'loud' : 'quiet'} as it goes. The original is still ${to > 0 ? 'louder' : 'quieter'}.`) // after setDb, which clears it
+    } catch (e) {
+      if (active.current && measured === now.current) setMatchError(String(e))
+    } finally {
+      setMatching(false)
+    }
+  }
   const edited = isChanged(edit, whole), undo = !edited && before
   const reset = () => {
     const was = now.current
@@ -250,10 +282,15 @@ export default function SoundTrim({ slot, label, whole, inGame, saved, head, hel
             onPointerDown={pressVolume} onChange={e => slideVolume(Number(e.target.value))} onKeyDown={volumeKey} />
         </span>
         <span className="snd-db" aria-hidden>{dbText(db)}</span>
-        <button type="button" className={`snd-revert${edited || undo ? '' : ' is-off'}`} disabled={failed || held} onClick={reset} title={undo ? 'Bring back your trim and volume' : 'Use the whole file at its own volume'}>
+        <button type="button" className="snd-revert snd-match" onClick={() => void match()} disabled={held || failed || matching}
+          title="Match the volume of this trim to the in-game sound">
+          <AudioLines size={14} aria-hidden />{matching ? 'Matching…' : 'Match original'}
+        </button>
+        <button ref={revert} type="button" className={`snd-revert${edited || undo ? '' : ' is-off'}`} disabled={failed || held} onClick={reset} title={undo ? 'Bring back your trim and volume' : 'Use the whole file at its own volume'}>
           {undo ? <Undo2 size={14} aria-hidden /> : <RotateCcw size={14} aria-hidden />}{undo ? 'Undo' : 'Reset trim and volume'}
         </button>
       </div>
+      {matchError && <p role="alert">{matchError}</p>}
     </div>
   )
 }

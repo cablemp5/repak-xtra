@@ -6,15 +6,16 @@
 //! after the last one move nothing. Read from the files alone (zstd and parsing, no UAssetTool), kept in memory per
 //! folder listing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Each struct: its parent, its property count, and its serialized properties (index, array size, name, type).
-pub(crate) type Structs = HashMap<String, (Option<String>, u16, Vec<(u16, u8, String, String)>)>;
+pub(crate) type Structs = HashMap<Arc<str>, Struct>;
+type Struct = (Option<Arc<str>>, u16, Vec<(u16, u8, Arc<str>, Arc<str>)>);
 
 const TYPES: [&str; 31] = [
     "Byte", "Bool", "Int", "Float", "Object", "Name", "Delegate", "Double", "Array", "Struct", "Str", "Text", "Interface", "MulticastDelegate", "WeakObject", "LazyObject",
@@ -59,6 +60,10 @@ fn body(raw: &[u8]) -> Result<(u8, Vec<u8>), String> {
     }
     let (method, size, full) = (r.u8()?, r.u32()? as usize, r.u32()? as usize);
     let data = r.take(size)?;
+    // hundreds of times a mapping's size: a damaged one, before any memory is asked for
+    if full > 1 << 30 {
+        return Err("the USMAP's size is damaged".into());
+    }
     let out = match method {
         0 => data.to_vec(),
         3 => zstd::bulk::decompress(data, full).map_err(|e| format!("zstd: {e}"))?,
@@ -71,133 +76,274 @@ fn body(raw: &[u8]) -> Result<(u8, Vec<u8>), String> {
 }
 
 /// Each enum: its members in order, with their values where the file has them.
-pub(crate) type Enums = HashMap<String, Vec<(u64, String)>>;
+pub(crate) type Enums = HashMap<Arc<str>, Vec<(u64, Arc<str>)>>;
+
+/// Each of `all` by `one`, in order, over every core, at least `least` to a thread.
+pub(crate) fn side_by_side<T: Sync, R: Send>(all: &[T], least: usize, one: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let each = all.len().div_ceil(std::thread::available_parallelism().map_or(1, |n| n.get())).max(least);
+    // plain threads: a caller inside a once-only answer must not take up a job that asks for the same one
+    std::thread::scope(|s| {
+        let parts: Vec<_> = all.chunks(each).map(|part| s.spawn(|| part.iter().map(&one).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|p| p.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    })
+}
 
 fn parse_all(raw: &[u8]) -> Result<(Structs, Enums), String> {
-    let (ver, b) = body(raw)?;
-    let mut r = Reader { b: &b, o: 0 };
-    let n = r.u32()? as usize;
-    let mut names = Vec::with_capacity(n);
-    for _ in 0..n {
-        let len = if ver >= 3 { r.u16()? as usize } else { r.u8()? as usize };
-        names.push(String::from_utf8_lossy(r.take(len)?).to_string());
-    }
-    let name = |r: &mut Reader| -> Result<Option<String>, String> {
-        let i = r.u32()?;
-        Ok((i != u32::MAX).then(|| names.get(i as usize).cloned().unwrap_or_default()))
-    };
-    let mut enums = Enums::new();
-    for _ in 0..r.u32()? {
-        let e = name(&mut r)?.unwrap_or_default();
-        let count = if ver >= 2 { r.u16()? as usize } else { r.u8()? as usize };
-        let mut members = Vec::with_capacity(count);
-        for i in 0..count {
-            let value = if ver >= 4 { u64::from_le_bytes(r.take(8)?.try_into().unwrap()) } else { i as u64 };
-            members.push((value, name(&mut r)?.unwrap_or_default()));
+    Unpacked::new(raw)?.all()
+}
+
+/// The text of a name by its number.
+type Named<'a> = &'a (dyn Fn(u32) -> Arc<str> + Sync);
+
+/// A mapping unpacked, with where everything in it starts: some of its classes are read without a copy of the rest.
+pub(crate) struct Unpacked {
+    ver: u8,
+    b: Vec<u8>,
+    names: Vec<std::ops::Range<usize>>,
+    enums: HashMap<Arc<str>, usize>,
+    structs: Vec<usize>,
+    /// `structs` by name in lower case, made when a class is asked for
+    named: OnceLock<HashMap<String, Vec<usize>>>,
+}
+
+impl Unpacked {
+    fn new(raw: &[u8]) -> Result<Self, String> {
+        let (ver, b) = body(raw)?;
+        let mut u = Unpacked { ver, b, names: Vec::new(), enums: HashMap::new(), structs: Vec::new(), named: OnceLock::new() };
+        let mut r = Reader { b: &u.b, o: 0 };
+        for _ in 0..r.u32()? {
+            let len = if ver >= 3 { r.u16()? as usize } else { r.u8()? as usize };
+            r.take(len)?;
+            u.names.push(r.o - len..r.o);
         }
-        enums.insert(e, members);
-    }
-    fn ptype(r: &mut Reader, name: &dyn Fn(&mut Reader) -> Result<Option<String>, String>) -> Result<String, String> {
-        let t = *TYPES.get(r.u8()? as usize).ok_or("an unknown property type")?;
-        Ok(match t {
-            "Enum" => {
-                ptype(r, name)?;
-                format!("Enum<{}>", name(r)?.unwrap_or_default())
+        for _ in 0..r.u32()? {
+            let e = name(&mut r, &|i| u.text(i))?.unwrap_or_default();
+            u.enums.insert(e, r.o);
+            let count = u.size(&mut r)?;
+            r.take(count * if ver >= 4 { 12 } else { 4 })?;
+        }
+        for _ in 0..r.u32()? {
+            u.structs.push(r.o);
+            r.take(10)?;
+            for _ in 0..r.u16()? {
+                r.take(7)?;
+                past(&mut r)?;
             }
-            "Struct" => format!("Struct<{}>", name(r)?.unwrap_or_default()),
-            "Array" | "Set" | "OptionalProperty" => format!("{t}<{}>", ptype(r, name)?),
-            "Map" => format!("Map<{},{}>", ptype(r, name)?, ptype(r, name)?),
-            t => t.to_string(),
-        })
+        }
+        Ok(u)
     }
-    let mut out = Structs::new();
-    for _ in 0..r.u32()? {
-        let s = name(&mut r)?.unwrap_or_default();
-        let parent = name(&mut r)?;
+
+    fn text(&self, i: u32) -> Arc<str> {
+        self.names.get(i as usize).map(|n| String::from_utf8_lossy(&self.b[n.clone()]).into()).unwrap_or_default()
+    }
+
+    fn size(&self, r: &mut Reader) -> Result<usize, String> {
+        Ok(if self.ver >= 2 { r.u16()? as usize } else { r.u8()? as usize })
+    }
+
+    fn members(&self, at: usize, names: Named) -> Result<Vec<(u64, Arc<str>)>, String> {
+        let mut r = Reader { b: &self.b, o: at };
+        (0..self.size(&mut r)? as u64)
+            .map(|i| {
+                let value = if self.ver >= 4 { u64::from_le_bytes(r.take(8)?.try_into().unwrap()) } else { i };
+                Ok((value, name(&mut r, names)?.unwrap_or_default()))
+            })
+            .collect()
+    }
+
+    /// `types`: the same few over and over, by their bytes
+    fn one<'a>(&'a self, at: usize, names: Named, types: &mut HashMap<&'a [u8], Arc<str>>) -> Result<(Arc<str>, Struct), String> {
+        let mut r = Reader { b: &self.b, o: at };
+        let s = name(&mut r, names)?.unwrap_or_default();
+        let parent = name(&mut r, names)?;
         let (count, serial) = (r.u16()?, r.u16()?);
         let mut props = Vec::with_capacity(serial as usize);
         for _ in 0..serial {
             let (idx, arr) = (r.u16()?, r.u8()?);
-            let p = name(&mut r)?.unwrap_or_default();
-            props.push((idx, arr, p, ptype(&mut r, &name)?));
+            let p = name(&mut r, names)?.unwrap_or_default();
+            let from = r.o;
+            past(&mut r)?;
+            let raw = &self.b[from..r.o];
+            let t = if let Some(t) = types.get(raw) { t.clone() } else {
+                let t: Arc<str> = ptype(&mut Reader { b: raw, o: 0 }, names)?.into();
+                types.insert(raw, t.clone());
+                t
+            };
+            props.push((idx, arr, p, t));
         }
-        out.insert(s, (parent, count, props));
+        Ok((s, (parent, count, props)))
     }
-    Ok((out, enums))
+
+    fn all(&self) -> Result<(Structs, Enums), String> {
+        // every struct, property, and type shares the text of its name, so a build takes a tenth of the memory and time
+        let texts: Vec<Arc<str>> = side_by_side(&self.names, 4096, |n| String::from_utf8_lossy(&self.b[n.clone()]).into());
+        let names = |i: u32| texts.get(i as usize).cloned().unwrap_or_default();
+        let enums = self.enums.iter().map(|(e, at)| Ok((e.clone(), self.members(*at, &names)?))).collect::<Result<_, String>>()?;
+        let parts: Vec<&[usize]> = self.structs.chunks(1024).collect();
+        let mut out = Structs::with_capacity(self.structs.len());
+        for part in side_by_side(&parts, 1, |part| {
+            let mut types = HashMap::new();
+            part.iter().map(|at| self.one(*at, &names, &mut types)).collect::<Result<Vec<_>, _>>()
+        }) {
+            out.extend(part?);
+        }
+        Ok((out, enums))
+    }
+
+    /// `classes`, their parents, the structs inside, and any of those names in another case. An enum none of these holds has no members.
+    pub(crate) fn of(&self, classes: &[&str]) -> Result<(Structs, Enums), String> {
+        let names = |i: u32| self.text(i);
+        let named = self.named.get_or_init(|| {
+            let mut named = HashMap::<String, Vec<usize>>::new();
+            for o in &self.structs {
+                let s = name(&mut Reader { b: &self.b, o: *o }, &names).ok().flatten().unwrap_or_default();
+                named.entry(s.to_lowercase()).or_default().push(*o);
+            }
+            named
+        });
+        let (mut out, mut types) = (Structs::new(), HashMap::new());
+        let mut todo: Vec<String> = classes.iter().map(|c| c.to_lowercase()).collect();
+        let mut seen = HashSet::new();
+        while let Some(class) = todo.pop() {
+            // each is taken once, so structs that hold each other end
+            for o in named.get(&class).into_iter().flatten().filter(|o| seen.insert(**o)) {
+                let (name, s) = self.one(*o, &names, &mut types)?;
+                let inside = s.2.iter().flat_map(|p| p.3.split("Struct<").skip(1)).filter_map(|t| t.split(['>', ',']).next());
+                todo.extend(s.0.as_deref().into_iter().chain(inside).map(str::to_lowercase));
+                out.insert(name, s);
+            }
+        }
+        let held: HashSet<&str> = out.values().flat_map(|s| &s.2).flat_map(|p| p.3.split("Enum<").skip(1)).filter_map(|t| t.split(['>', ',']).next()).collect();
+        let enums = self.enums.iter().map(|(e, at)| Ok((e.clone(), if held.contains(&**e) { self.members(*at, &names)? } else { Vec::new() }))).collect::<Result<_, String>>()?;
+        Ok((out, enums))
+    }
+}
+
+fn name(r: &mut Reader, names: Named) -> Result<Option<Arc<str>>, String> {
+    let i = r.u32()?;
+    Ok((i != u32::MAX).then(|| names(i)))
+}
+
+fn ptype(r: &mut Reader, names: Named) -> Result<String, String> {
+    let t = *TYPES.get(r.u8()? as usize).ok_or("an unknown property type")?;
+    Ok(match t {
+        "Enum" => {
+            // stored as a byte unless named: "Enum<E,Int>" still reads as E wherever an enum's name is split off
+            let storage = ptype(r, names)?;
+            let e = name(r, names)?.unwrap_or_default();
+            if storage == "Byte" { format!("Enum<{e}>") } else { format!("Enum<{e},{storage}>") }
+        }
+        "Struct" => format!("Struct<{}>", name(r, names)?.unwrap_or_default()),
+        "Array" | "Set" | "OptionalProperty" => format!("{t}<{}>", ptype(r, names)?),
+        "Map" => format!("Map<{},{}>", ptype(r, names)?, ptype(r, names)?),
+        t => t.to_string(),
+    })
+}
+
+/// Passes a property's type without reading it.
+fn past(r: &mut Reader) -> Result<(), String> {
+    let t = *TYPES.get(r.u8()? as usize).ok_or("an unknown property type")?;
+    match t {
+        "Enum" => { past(r)?; r.take(4)?; }
+        "Struct" => { r.take(4)?; }
+        "Array" | "Set" | "OptionalProperty" => past(r)?,
+        "Map" => { past(r)?; past(r)?; }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// A struct's properties by their index in the whole chain, as unversioned files number them: its own first, then its
 /// parent's, and so on (4042190 checked: an AnimSequence's own three come before AnimSequenceBase's SequenceLength).
-fn flat(structs: &Structs, name: &str) -> HashMap<u32, (String, String)> {
-    let mut chain = Vec::new();
-    let mut at = Some(name.to_string());
-    while let Some(n) = at.filter(|n| structs.contains_key(n) && !chain.contains(n)) {
-        at = structs[&n].0.clone();
-        chain.push(n);
-    }
+pub(crate) fn flat(structs: &Structs, name: &str) -> HashMap<u32, (String, String)> {
+    placed(structs, name).into_iter().map(|(i, (p, k, t))| (i, (k.map_or_else(|| p.to_string(), |k| format!("{p}[{k}]")), t.to_string()))).collect()
+}
+
+/// flat without copying a name: each property's name, its place in a fixed array, and its type.
+fn placed<'a>(structs: &'a Structs, name: &str) -> HashMap<u32, (&'a str, Option<u32>, &'a str)> {
+    let mut chain: Vec<&str> = Vec::new();
     let mut out = HashMap::new();
     let mut base = 0u32;
-    for s in chain.iter() {
-        let (_, count, props) = &structs[s];
+    let mut at = Some(name);
+    while let Some((n, (parent, count, props))) = at.and_then(|n| structs.get_key_value(n)).filter(|(n, _)| !chain.contains(&&***n)) {
         for (idx, arr, p, t) in props {
             for k in 0..*arr as u32 {
-                out.insert(base + *idx as u32 + k, (if *arr == 1 { p.clone() } else { format!("{p}[{k}]") }, t.clone()));
+                out.insert(base + *idx as u32 + k, (&**p, (*arr != 1).then_some(k), &**t));
             }
         }
         base += *count as u32;
+        chain.push(n);
+        at = parent.as_deref();
     }
     out
 }
 
 /// The structs whose own layout moved: an index that held a property now holds another, or none. A struct that only
 /// holds one of these keeps its header (its own indices did not move), and the tool's new one would be wrong for some.
-fn moved_itself(old: &Structs, new: &Structs) -> std::collections::HashSet<String> {
-    old.keys()
-        .filter(|n| new.contains_key(*n))
-        .filter(|n| {
-            // Skip identical declarations and parents. Deep or cyclic chains fall back to comparing property indices.
-            let mut name = n.as_str();
-            for _ in 0..32 {
-                let Some(def) = old.get(name) else { break };
-                if new.get(name) != Some(def) {
-                    break;
-                }
-                let Some(parent) = def.0.as_deref() else { return false };
-                name = parent;
+pub(crate) fn moved_itself(old: &Structs, new: &Structs) -> HashSet<String> {
+    let compared = |n: &str| {
+        let (a, b) = (placed(old, n), placed(new, n));
+        a.iter().any(|(i, p)| b.get(i) != Some(p))
+    };
+    // one declared the same way in both, its parent known to both, moved when its parent did: only the others are compared by index
+    let plain = |(parent, count, props): &(Option<Arc<str>>, u16, Vec<(u16, u8, Arc<str>, Arc<str>)>)| {
+        parent.as_ref().is_none_or(|p| old.contains_key(p) && new.contains_key(p)) && props.iter().all(|p| p.0.checked_add(u16::from(p.1)).is_some_and(|end| end <= *count))
+    };
+    let both: Vec<_> = old.iter().filter(|(n, _)| new.contains_key(*n)).collect();
+    let own: Vec<Option<bool>> = side_by_side(&both, 256, |(n, def)| (new.get(*n) != Some(*def) || !plain(def)).then(|| compared(n)));
+    // a chain that comes back to itself reads differently from each struct on it, so a child cannot take that answer
+    let ends = |all: &Structs, n: &str| {
+        let mut at = all.get(n);
+        (0..64).any(|_| { at = at.and_then(|d| d.0.as_ref()).and_then(|p| all.get(p)); at.is_none() })
+    };
+    let own: HashMap<&str, (bool, bool)> = both.iter().zip(own).filter_map(|((n, _), m)| Some((&***n, (m?, ends(old, n) && ends(new, n))))).collect();
+    let moved = side_by_side(&both, 256, |(name, def)| {
+        let (mut n, mut def) = (&***name, *def);
+        for _ in 0..64 {
+            match own.get(n) {
+                Some((m, ends)) if *ends || n == &***name => return *m,
+                Some(_) => break,
+                None => {}
             }
-            let (a, b) = (flat(old, n), flat(new, n));
-            a.iter().any(|(i, p)| b.get(i) != Some(p))
-        })
-        .cloned()
-        .collect()
+            let Some((p, above)) = def.0.as_ref().and_then(|p| old.get_key_value(p)) else { return false };
+            (n, def) = (p, above);
+        }
+        compared(name)
+    });
+    both.iter().zip(moved).filter(|(_, m)| *m).map(|((n, _), _)| n.to_string()).collect()
 }
 
 /// The structs whose older layout `old` reads wrong in `new`: an index that held a property now holds another, or none,
 /// and every struct that holds one of those (a property of its type, in an array, set, map, or optional), since a
 /// file stores the inner struct's properties inside the outer one's.
-fn moved(old: &Structs, new: &Structs) -> Vec<String> {
-    let mut set = moved_itself(old, new);
-    // who holds whom, in today's layout: the struct names inside each property type ("Array<Struct<X>>" holds X)
-    let mut holders: HashMap<&str, Vec<&str>> = HashMap::new();
-    for (name, (_, _, props)) in new.iter().filter(|(n, _)| old.contains_key(*n)) {
-        for (_, _, _, t) in props {
-            for inner in t.split("Struct<").skip(1).filter_map(|s| s.split(['>', ',']).next()) {
-                holders.entry(inner).or_default().push(name);
-            }
-        }
-    }
-    // a child class reads its parent's properties first: flat() already moved it with the parent
-    let mut todo: Vec<String> = set.iter().cloned().collect();
-    while let Some(n) = todo.pop() {
-        for h in holders.get(n.as_str()).into_iter().flatten() {
-            if set.insert(h.to_string()) {
-                todo.push(h.to_string());
-            }
-        }
-    }
-    let mut out: Vec<String> = set.into_iter().collect();
+pub(crate) fn moved(old: &Structs, new: &Structs) -> Vec<String> {
+    let mut out: Vec<String> = and_holders(&moved_itself(old, new), old, new).into_iter().collect();
     out.sort();
     out
+}
+
+pub(crate) fn and_holders(moved: &HashSet<String>, old: &Structs, new: &Structs) -> HashSet<String> {
+    let all: Vec<_> = new.iter().collect();
+    // who holds whom, in today's layout: the struct names inside each property type ("Array<Struct<X>>" holds X), and the parent, whose properties a child stores with its own
+    let mut held: Vec<(&str, &str)> = side_by_side(&all, 256, |(name, (parent, _, props))| {
+        let inner: Vec<(&str, &str)> = props.iter().filter(|p| p.3.ends_with('>')).flat_map(|p| p.3.split("Struct<").skip(1)).filter_map(|s| s.split(['>', ',']).next())
+            .chain(parent.as_deref()).map(|held| (held, &***name)).collect();
+        if inner.is_empty() || !old.contains_key(*name) { Vec::new() } else { inner }
+    }).into_iter().flatten().collect();
+    let mut set = moved.clone();
+    loop {
+        let before = held.len();
+        held.retain(|(inner, holder)| {
+            let hit = set.contains(*inner);
+            if hit {
+                set.insert((*holder).to_string());
+            }
+            !hit
+        });
+        if held.len() == before {
+            return set;
+        }
+    }
 }
 
 type Id = [u8; 32];
@@ -219,18 +365,35 @@ impl Mapping {
         std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 1);
         let mut bytes = Vec::new();
         options.open(path).and_then(|mut f| f.read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
-        let mut recent = RECENT.lock().unwrap();
-        if let Some(i) = recent.iter().position(|m| *m.bytes == bytes) {
-            let mapping = recent.remove(i);
-            recent.push(mapping.clone());
-            return Ok(mapping);
+        {
+            let mut recent = RECENT.lock().unwrap();
+            if let Some(i) = recent.iter().rposition(|m| *m.bytes == bytes) {
+                let mapping = recent.remove(i);
+                recent.push(mapping.clone());
+                return Ok(mapping);
+            }
         }
         let mapping = Self { id: Sha256::digest(&bytes).into(), bytes: Arc::new(bytes) };
-        if recent.len() >= 8 {
-            recent.remove(0);
+        // Leave room for today's file, the eight older ones and the latest comparisons.
+        const LIMIT: usize = 48 << 20;
+        if mapping.bytes.capacity() <= LIMIT {
+            let mut recent = RECENT.lock().unwrap();
+            recent.retain(|m| m.id != mapping.id);
+            let mut held = recent.iter().map(|m| m.bytes.capacity()).sum::<usize>() + mapping.bytes.capacity();
+            while recent.len() >= 16 || held > LIMIT {
+                held -= recent.remove(0).bytes.capacity();
+            }
+            recent.push(mapping.clone());
         }
-        recent.push(mapping.clone());
         Ok(mapping)
+    }
+}
+
+impl Mapping { pub(crate) fn id(&self) -> Id { self.id } } // stamp:skip
+
+impl Mapping {
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.bytes
     }
 }
 
@@ -238,23 +401,43 @@ pub(crate) fn content_id(path: &Path) -> Option<Id> {
     Mapping::load(path).ok().map(|m| m.id)
 }
 
-type Kept = (Id, Arc<Structs>, Arc<Enums>);
-static LAYOUTS: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+/// The last `N` answers. Threads that ask the same thing at once share one search.
+struct Once<K, V, const N: usize>(Mutex<Vec<(K, Arc<OnceLock<V>>)>>);
 
-fn layout_all(mapping: &Mapping) -> Result<(Arc<Structs>, Arc<Enums>), String> {
-    let id = mapping.id;
-    if let Some((_, s, e)) = LAYOUTS.lock().unwrap().iter().find(|(k, ..)| *k == id) {
-        return Ok((s.clone(), e.clone()));
+impl<K: PartialEq, V: Clone, const N: usize> Once<K, V, N> {
+    const fn new() -> Self {
+        Once(Mutex::new(Vec::new()))
     }
-    let (s, e) = parse_all(&mapping.bytes)?;
-    let (s, e) = (Arc::new(s), Arc::new(e));
-    let mut kept = LAYOUTS.lock().unwrap();
-    kept.retain(|(k, ..)| *k != id);
-    if kept.len() >= 3 {
-        kept.remove(0);
+
+    fn get(&self, key: K, find: impl FnOnce() -> V) -> V {
+        let slot = {
+            let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((_, slot)) = kept.iter().find(|(k, _)| *k == key) {
+                slot.clone()
+            } else {
+                if kept.len() >= N {
+                    kept.remove(0);
+                }
+                let slot = Arc::new(OnceLock::new());
+                kept.push((key, slot.clone()));
+                slot
+            }
+        };
+        slot.get_or_init(find).clone()
     }
-    kept.push((id, s.clone(), e.clone()));
-    Ok((s, e))
+}
+
+type Layout = Result<(Arc<Structs>, Arc<Enums>), String>;
+
+pub(crate) fn layout_all(mapping: &Mapping) -> Result<(Arc<Structs>, Arc<Enums>), String> {
+    // a list of mods asks for today's and the eight before it in turn, and parsing one takes longer than the search it serves
+    static LAYOUTS: Once<Id, Layout, 9> = Once::new();
+    LAYOUTS.get(mapping.id, || parse_all(&mapping.bytes).map(|(s, e)| (Arc::new(s), Arc::new(e))))
+}
+
+/// The mapping for who asks it for some classes: layout_all copies all of it.
+pub(crate) fn unpacked(mapping: &Mapping) -> Result<Unpacked, String> {
+    Unpacked::new(&mapping.bytes)
 }
 
 pub(crate) fn layout(mapping: &Mapping) -> Result<Arc<Structs>, String> {
@@ -291,9 +474,9 @@ fn alike_in(a: &Structs, b: &Structs, ea: &Enums, eb: &Enums, names: &[&str]) ->
     }
     // the struct and every parent it names are in the map (flat() stops quietly at a missing one)
     let whole = |m: &Structs, n: &str| {
-        let mut chain = vec![n.to_string()];
+        let mut chain: Vec<Arc<str>> = vec![n.into()];
         loop {
-            match m.get(chain.last().unwrap()) {
+            match m.get(&chain[chain.len() - 1]) {
                 None => return false,
                 Some((None, ..)) => return true,
                 Some((Some(p), ..)) if chain.contains(p) => return false,
@@ -302,8 +485,8 @@ fn alike_in(a: &Structs, b: &Structs, ea: &Enums, eb: &Enums, names: &[&str]) ->
         }
     };
     // the same structs as any_moved_in reaches, each the same in both: the enums their properties name
-    let mut todo: Vec<String> = a.keys().chain(b.keys()).filter(|n| names.iter().any(|s| n.starts_with(s))).cloned().collect();
-    let mut seen: std::collections::HashSet<String> = todo.iter().cloned().collect();
+    let mut todo: Vec<Arc<str>> = a.keys().chain(b.keys()).filter(|n| names.iter().any(|s| n.starts_with(s))).cloned().collect();
+    let mut seen: HashSet<Arc<str>> = todo.iter().cloned().collect();
     while let Some(n) = todo.pop() {
         if !whole(a, &n) || !whole(b, &n) {
             return false;
@@ -313,8 +496,8 @@ fn alike_in(a: &Structs, b: &Structs, ea: &Enums, eb: &Enums, names: &[&str]) ->
                 return false;
             }
             for inner in t.split("Struct<").skip(1).filter_map(|s| s.split(['>', ',']).next()) {
-                if seen.insert(inner.to_string()) {
-                    todo.push(inner.to_string());
+                if seen.insert(inner.into()) {
+                    todo.push(inner.into());
                 }
             }
         }
@@ -341,16 +524,16 @@ pub(crate) fn any_moved(a: &Mapping, b: &Mapping, names: &'static [&'static str]
 }
 
 fn any_moved_in(a: &Structs, b: &Structs, names: &[&str]) -> bool {
-    let mut todo: Vec<String> = a.keys().chain(b.keys()).filter(|n| names.iter().any(|s| n.starts_with(s))).cloned().collect();
-    let mut seen: std::collections::HashSet<String> = todo.iter().cloned().collect();
+    let mut todo: Vec<Arc<str>> = a.keys().chain(b.keys()).filter(|n| names.iter().any(|s| n.starts_with(s))).cloned().collect();
+    let mut seen: HashSet<Arc<str>> = todo.iter().cloned().collect();
     while let Some(n) = todo.pop() {
         let (was, now) = (flat(a, &n), flat(b, &n));
         if was != now {
             return true;
         }
         for inner in now.values().flat_map(|(_, t)| t.split("Struct<").skip(1).filter_map(|s| s.split(['>', ',']).next())) {
-            if seen.insert(inner.to_string()) {
-                todo.push(inner.to_string());
+            if seen.insert(inner.into()) {
+                todo.push(inner.into());
             }
         }
     }
@@ -358,39 +541,50 @@ fn any_moved_in(a: &Structs, b: &Structs, names: &[&str]) -> bool {
 }
 
 /// The structs whose own layout moved between the USMAPs at `old` and `new`: the ones a rewrite gives new headers.
-pub(crate) fn moved_between(old: &Mapping, new: &Mapping) -> Result<std::collections::HashSet<String>, String> {
-    type Pair = (Id, Id);
-    static MOVED: Mutex<Vec<(Pair, std::collections::HashSet<String>)>> = Mutex::new(Vec::new());
-    let pair = (old.id, new.id);
-    if let Some((_, m)) = MOVED.lock().unwrap().iter().find(|(p, _)| *p == pair) {
-        return Ok(m.clone());
-    }
-    let m = moved_itself(&layout_all(old)?.0, &layout_all(new)?.0);
-    let mut kept = MOVED.lock().unwrap();
-    if kept.len() >= 4 {
-        kept.remove(0);
-    }
-    kept.push((pair, m.clone()));
-    Ok(m)
+pub(crate) fn moved_between(old: &Mapping, new: &Mapping) -> Result<Arc<HashSet<String>>, String> {
+    static MOVED: Once<(Id, Id), Result<Arc<HashSet<String>>, String>, 32> = Once::new();
+    MOVED.get((old.id, new.id), || Ok(Arc::new(moved_itself(&layout_all(old)?.0, &layout_all(new)?.0))))
+}
+
+/// The same, with every struct that holds one of them.
+pub(crate) fn moved_around(old: &Mapping, new: &Mapping) -> Result<Arc<HashSet<String>>, String> {
+    static AROUND: Once<(Id, Id), Result<Arc<HashSet<String>>, String>, 32> = Once::new();
+    AROUND.get((old.id, new.id), || Ok(Arc::new(and_holders(&*moved_between(old, new)?, &layout_all(old)?.0, &layout_all(new)?.0))))
 }
 
 /// Each export's own unversioned header (`OriginalUnversionedHeader`, the class's property indices the file was cooked
 /// with), rewritten from `old`'s layout to `new`'s: each index is the property it named in `old` (its name, array slot,
 /// and type), found again in `new`. Its zero bits go with it, and the fragments are built again (runs and skips of at
-/// most 127). An export whose class is not a native one both layouts know, or whose layout did not move, keeps its
+/// most 127). An object of a class the package declares holds that class's own properties first, then its native
+/// parent's: only the parent's move. An export with no native class both layouts know, or whose layout did not move, keeps its
 /// header. Letting the tool write a new header from the USMAP is wrong for some classes (2026-11-13: a material's
 /// ScalarParameterValue stops reading), so the cooked one is carried. Err names the first property `new` lacks or
 /// changed the type of, or an order the new indices do not keep: such a file is not rewritten. Ok: how many changed.
 pub(crate) fn remap_headers(j: &mut serde_json::Value, old: &Structs, new: &Structs) -> Result<usize, String> {
     use serde_json::{json, Value};
     let imports: Vec<String> = j.get("Imports").and_then(Value::as_array).map_or_else(Vec::new, |a| a.iter().map(|i| i.get("ObjectName").and_then(Value::as_str).unwrap_or_default().to_string()).collect());
+    // of each class the package declares: its parent, and how many properties it adds (None: one takes more than a slot)
+    let declared: Vec<(i64, Option<u32>)> = j.get("Exports").and_then(Value::as_array).map_or_else(Vec::new, |a| {
+        a.iter()
+            .map(|e| {
+                let props = e.get("LoadedProperties").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+                // the tool's name for a size of 1
+                let single = props.iter().all(|p| p.get("ArrayDim").and_then(Value::as_str) == Some("TArray"));
+                (e.get("SuperStruct").and_then(Value::as_i64).unwrap_or(0), single.then_some(props.len() as u32))
+            })
+            .collect()
+    });
     let mut changed = 0;
     for e in j.get_mut("Exports").and_then(Value::as_array_mut).into_iter().flatten() {
-        let class = match e.get("ClassIndex").and_then(Value::as_i64) {
-            Some(i) if i < 0 => imports.get((-i - 1) as usize).cloned().unwrap_or_default(),
-            _ => continue,
-        };
-        if !old.contains_key(&class) || !new.contains_key(&class) {
+        let (mut of, mut own) = (e.get("ClassIndex").and_then(Value::as_i64).unwrap_or(0), Some(0));
+        for _ in 0..declared.len() {
+            let Some((parent, adds)) = usize::try_from(of - 1).ok().and_then(|i| declared.get(i)) else { break };
+            own = own.zip(*adds).map(|(a, b)| a + b);
+            of = *parent;
+        }
+        let Some(class) = usize::try_from(-of - 1).ok().and_then(|i| imports.get(i)) else { continue };
+        let class = class.clone();
+        if !old.contains_key(&*class) || !new.contains_key(&*class) {
             continue;
         }
         let (a, b) = (flat(old, &class), flat(new, &class));
@@ -412,12 +606,17 @@ pub(crate) fn remap_headers(j: &mut serde_json::Value, old: &Structs, new: &Stru
             }
             at += n("ValueNum");
         }
+        let own = own.ok_or_else(|| format!("a class under {class} has a property of more than one slot"))?;
         let inv: HashMap<&(String, String), u32> = b.iter().map(|(i, p)| (p, *i)).collect();
         let mut out = Vec::with_capacity(items.len());
         for (i, z) in &items {
-            let p = a.get(i).ok_or_else(|| format!("{class} index {i} is not in the older layout"))?;
+            let Some(i) = i.checked_sub(own) else {
+                out.push((*i, *z));
+                continue;
+            };
+            let p = a.get(&i).ok_or_else(|| format!("{class} index {i} is not in the older layout"))?;
             let to = inv.get(p).ok_or_else(|| format!("{class}.{} is gone or changed type", p.0))?;
-            out.push((*to, *z));
+            out.push((*to + own, *z));
         }
         if out.windows(2).any(|w| w[0].0 >= w[1].0) {
             return Err(format!("{class}: its properties change order"));
@@ -458,7 +657,7 @@ pub(crate) fn remap_headers(j: &mut serde_json::Value, old: &Structs, new: &Stru
     Ok(changed)
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Moved {
     /// the newer game build
@@ -470,8 +669,8 @@ pub struct Moved {
 
 static SEEN: Mutex<Option<(Vec<(u64, Option<Id>)>, Vec<Moved>)>> = Mutex::new(None);
 
-/// What each game build moved since the one before it, for the USMAPs in `dir`, oldest first.
-fn moves_in(dir: &Path) -> Vec<Moved> {
+/// What each game build moved since the one before it, for the USMAPs in `dir`, oldest first. `file` keeps the answer for the next start.
+fn moves_in(dir: &Path, file: Option<&Path>) -> Vec<Moved> {
     let mut have: Vec<(u64, PathBuf)> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -493,6 +692,13 @@ fn moves_in(dir: &Path) -> Vec<Moved> {
             return m.clone();
         }
     }
+    // reading four mappings to compare them takes about a second
+    let logic = env!("REPAKXTRA_LAYOUT_MOVES_LOGIC");
+    let saved = file.and_then(|f| serde_json::from_slice::<(String, Vec<(u64, Option<Id>)>, Vec<Moved>)>(&std::fs::read(f).ok()?).ok());
+    if let Some((_, _, m)) = saved.filter(|(l, k, _)| l == logic && *k == key) {
+        *SEEN.lock().unwrap() = Some((key, m.clone()));
+        return m;
+    }
     let mut out = Vec::new();
     let mut prev: Option<(u64, Arc<Structs>)> = None;
     let mut complete = true;
@@ -512,6 +718,10 @@ fn moves_in(dir: &Path) -> Vec<Moved> {
         }
     }
     if complete {
+        if let Some(f) = file {
+            let kept = serde_json::to_string(&(logic, &key, &out)).map_err(std::io::Error::other).and_then(|t| crate::xtra_datadir::write_atomic(f, &t));
+            kept.unwrap_or_else(|e| log::warn!("[usmap diff] {}: {e}", f.display()));
+        }
         *SEEN.lock().unwrap() = Some((key, out.clone()));
     }
     out
@@ -519,7 +729,7 @@ fn moves_in(dir: &Path) -> Vec<Moved> {
 
 /// What each game build moved, from the managed USMAP folder.
 pub(crate) fn moves() -> Vec<Moved> {
-    moves_in(&crate::vfx_updater::commands::managed_usmap_dir())
+    moves_in(&crate::vfx_updater::commands::managed_usmap_dir(), crate::xtra_datadir::saved("repakxtra-layout-moves.json").as_deref())
 }
 
 /// Every layout the game builds on disk moved (moves(), the newest few USMAPs).
@@ -540,6 +750,31 @@ const KNOWN_MOVES: &[(&str, u64, u64, u64)] = &[
 /// move whose date cannot be had leaves it unknown.
 /// Also whether it is all there is to know: not while a date or mappings that could tell are missing (offline, an unreadable file).
 pub(crate) async fn age(names: &[&str], made: u64) -> (crate::xtra_mi_layout::Age, bool) {
+    ages(names).await.of(made)
+}
+
+/// What `age` goes by, the same whenever a file was made.
+pub(crate) struct Ages {
+    /// when the build before each move and the move itself were out
+    builds: Vec<(Option<u64>, Option<u64>)>,
+    /// from when on every move is known, None: from no time on
+    known_from: Option<u64>,
+}
+
+impl Ages {
+    pub(crate) fn of(&self, made: u64) -> (crate::xtra_mi_layout::Age, bool) {
+        use crate::xtra_mi_layout::Age;
+        let told = self.known_from.is_some_and(|at| at <= made);
+        let dated = self.builds.iter().all(|(before, at)| before.is_some() && at.is_some());
+        match age_among(made, &self.builds) {
+            Age::Newer if !told => (Age::Unknown, false),
+            Age::Unknown => (Age::Unknown, told && dated),
+            age => (age, true),
+        }
+    }
+}
+
+pub(crate) async fn ages(names: &[&str]) -> Ages {
     // the newest few mappings first, so what moved is the same for every mod of a scan, whichever one's search downloaded them
     if let Some(n) = newest_on_disk() {
         crate::xtra_niagara::fetch_newest_before(n, 3).await;
@@ -551,23 +786,18 @@ pub(crate) async fn age(names: &[&str], made: u64) -> (crate::xtra_mi_layout::Ag
     let newest = newest_on_disk();
     // a file that cannot be read is in no comparison: what it or a later one moved is not known
     let whole = chained(&seen) && seen.last().map(|m| m.build) == newest;
-    let told = newest.is_some_and(|n| n <= KNOWN_UP_TO) || (whole && match reach {
-        Some(r) if r <= KNOWN_UP_TO => true,
-        Some(r) => crate::xtra_niagara::usmap_out(r).await.is_some_and(|at| at + 86_400 < made),
-        None => false,
-    });
+    let known_from = match reach {
+        _ if newest.is_some_and(|n| n <= KNOWN_UP_TO) => Some(0),
+        Some(r) if whole && r <= KNOWN_UP_TO => Some(0),
+        Some(r) if whole => crate::xtra_niagara::usmap_out(r).await.map(|at| at + 86_401),
+        _ => None,
+    };
     let mut builds: Vec<(Option<u64>, Option<u64>)> = KNOWN_MOVES.iter().filter(|(n, ..)| names.contains(n)).map(|(_, _, before, at)| (Some(*before), Some(*at))).collect();
     let known = |m: &Moved| KNOWN_MOVES.iter().any(|(n, b, ..)| names.contains(n) && *b == m.build);
     for m in seen.into_iter().filter(|m| m.structs.iter().any(|s| names.contains(&s.as_str())) && !known(m)) {
         builds.push((crate::xtra_niagara::usmap_out(m.from).await, crate::xtra_niagara::usmap_out(m.build).await));
     }
-    use crate::xtra_mi_layout::Age;
-    let dated = builds.iter().all(|(before, at)| before.is_some() && at.is_some());
-    match age_among(made, &builds) {
-        Age::Newer if !told => (Age::Unknown, false),
-        Age::Unknown => (Age::Unknown, told && dated),
-        age => (age, true),
-    }
+    Ages { builds, known_from }
 }
 
 /// KNOWN_MOVES has every move up to this build (every mapping from 3006564 on was compared).
@@ -631,6 +861,37 @@ pub(crate) mod tests {
         [b"\xc4\x30\0\0".as_slice(), &size, &size, &body].concat()
     }
 
+    #[test]
+    fn parallel_layout_reads_match_the_bytes_after_eviction() {
+        let dir = tempfile::tempdir().unwrap();
+        let files: Vec<_> = (0..20).map(|n| {
+            let path = dir.path().join(format!("{n}.usmap"));
+            let bytes = mapping(n);
+            std::fs::write(&path, &bytes).unwrap();
+            (path, bytes)
+        }).collect();
+        std::thread::scope(|s| {
+            for start in [0, 10, 15] {
+                let files = &files;
+                s.spawn(move || {
+                    for (path, bytes) in files.iter().cycle().skip(start).take(40) {
+                        let read = Mapping::load(path).unwrap();
+                        assert_eq!(read.bytes(), bytes);
+                        assert_eq!(read.id(), Id::from(Sha256::digest(bytes)));
+                    }
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn a_damaged_mapping_size_asks_for_no_memory() {
+        let packed = zstd::bulk::compress(b"body", 1).unwrap();
+        let file = |full: u32| [b"\xc4\x30\0\x03".as_slice(), &(packed.len() as u32).to_le_bytes(), &full.to_le_bytes(), &packed].concat();
+        assert_eq!(body(&file(4)).unwrap().1, b"body");
+        assert!(body(&file(u32::MAX)).unwrap_err().contains("damaged"));
+    }
+
     fn check_mapping_replacement(warm: bool) {
         use crate::xtra_iostore_read::tests::rewrite;
         let dir = tempfile::tempdir().unwrap();
@@ -639,7 +900,7 @@ pub(crate) mod tests {
         let class = "AnimMontage";
         let answers = || {
             let (a, b) = (Mapping::load(&a).unwrap(), Mapping::load(&b).unwrap());
-            (layout(&b).unwrap()[class].2[0].0, reads_alike(&a, &b, &[class.to_string()]), moved_between(&a, &b).unwrap().contains(class), moves_in(dir.path()))
+            (layout(&b).unwrap()[class].2[0].0, reads_alike(&a, &b, &[class.to_string()]), moved_between(&a, &b).unwrap().contains(class), moves_in(dir.path(), None))
         };
         let expected = |structs| vec![Moved { from: 200001, build: 200002, structs }];
         rewrite(&a, &mapping(0), 100);
@@ -656,9 +917,59 @@ pub(crate) mod tests {
         assert!(layout(&bad).is_err());
         assert!(!reads_alike(&first, &bad, &[class.to_string()]));
         assert!(moved_between(&first, &bad).is_err());
-        assert!(moves_in(dir.path()).is_empty());
+        assert!(moves_in(dir.path(), None).is_empty());
         rewrite(&b, &mapping(0), 100);
         assert_eq!(answers(), (0, true, false, expected(vec![])));
+    }
+
+    #[test]
+    fn what_a_build_moved_is_kept_for_the_next_start_until_a_mapping_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new, file) = (dir.path().join("5.3.2-300001+++test.usmap"), dir.path().join("5.3.2-300002+++test.usmap"), dir.path().join("moves.json"));
+        std::fs::write(&old, mapping(0)).unwrap();
+        std::fs::write(&new, mapping(1)).unwrap();
+        let first = moves_in(dir.path(), Some(&file));
+        assert_eq!(first[0].structs, ["AnimMontage"]);
+        // the next start reads it: a file that says otherwise shows it was not compared again
+        let said = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, said.replace("AnimMontage", "Kept")).unwrap();
+        *SEEN.lock().unwrap() = None;
+        assert_eq!(moves_in(dir.path(), Some(&file))[0].structs, ["Kept"]);
+        std::fs::write(&new, mapping(0)).unwrap();
+        assert!(moves_in(dir.path(), Some(&file))[0].structs.is_empty(), "another mapping is compared");
+    }
+
+    #[test]
+    fn a_mapping_read_in_parts_is_the_one_read_in_turn() {
+        // more structs than one part holds, the first named again at the end
+        let n = 5000u32;
+        let mut body = n.to_le_bytes().to_vec();
+        (0..n).map(|i| format!("S{i}")).for_each(|s| { body.push(s.len() as u8); body.extend(s.as_bytes()); });
+        // S8 is an enum of S1 and S2, S9 one of S3
+        body.extend([&2u32.to_le_bytes()[..], &8u32.to_le_bytes(), &[2], &1u32.to_le_bytes(), &2u32.to_le_bytes(), &9u32.to_le_bytes(), &[1], &3u32.to_le_bytes()].concat());
+        body.extend((n + 1).to_le_bytes());
+        for (s, parent) in (0..n).map(|i| (i, i.checked_sub(1).unwrap_or(u32::MAX))).chain([(0, 1)]) {
+            body.extend([s, parent].into_iter().flat_map(u32::to_le_bytes));
+            body.extend([4u16, 1, 2].into_iter().flat_map(u16::to_le_bytes));
+            // Map<Enum<S9>,Array<Struct<its own>>>
+            body.extend([&[2][..], &7u32.to_le_bytes(), &[24, 26, 0], &9u32.to_le_bytes(), &[8, 9], &s.to_le_bytes()].concat());
+        }
+        let size = (body.len() as u32).to_le_bytes();
+        let (read, enums) = parse_all(&[b"\xc4\x30\0\0".as_slice(), &size, &size, &body].concat()).unwrap();
+        assert_eq!(read.len(), n as usize);
+        assert_eq!(enums, [("S8".into(), vec![(0, "S1".into()), (1, "S2".into())]), ("S9".into(), vec![(0, "S3".into())])].into());
+        for i in 0..n {
+            let parent = if i == 0 { 1 } else { i - 1 };
+            assert_eq!(read[&*format!("S{i}")], (Some(format!("S{parent}").into()), 4, vec![(2, 2, "S7".into(), format!("Map<Enum<S9>,Array<Struct<S{i}>>>").into())]));
+        }
+        // S7's properties reach itself alone, and its parents every one before it
+        let (some, held) = Unpacked::new(&[b"\xc4\x30\0\0".as_slice(), &size, &size, &body].concat()).unwrap().of(&["s7"]).unwrap();
+        assert_eq!(some.len(), 8);
+        assert_eq!(held, [("S8".into(), vec![]), ("S9".into(), enums["S9"].clone())].into(), "an enum none of them holds is there by name alone");
+        assert!(some.iter().all(|(k, v)| read[k] == *v));
+        body.pop();
+        let size = (body.len() as u32).to_le_bytes();
+        assert_eq!(parse_all(&[b"\xc4\x30\0\0".as_slice(), &size, &size, &body].concat()).unwrap_err(), "the USMAP ends early");
     }
 
     #[test]
@@ -682,7 +993,7 @@ pub(crate) mod tests {
         let base = mi("Struct<MaterialInstanceBasePropertyOverrides>", "Enum<EBlendMode>");
         let mut later = base.clone();
         later.insert("Other".into(), (None, 2, vec![(0, 1, "X".into(), "Int".into()), (1, 1, "Y".into(), "Int".into())]));
-        let e = |m: &[&str]| -> Enums { [("EBlendMode".to_string(), m.iter().enumerate().map(|(i, n)| (i as u64, n.to_string())).collect())].into() };
+        let e = |m: &[&str]| -> Enums { [("EBlendMode".into(), m.iter().enumerate().map(|(i, n)| (i as u64, (*n).into())).collect())].into() };
         let (two, three) = (e(&["Opaque", "Masked"]), e(&["Opaque", "Translucent", "Masked"]));
         let mic = ["MaterialInstanceConstant"];
         assert!(alike_in(&base, &later, &two, &two, &mic), "a struct the materials do not reach moved");
@@ -723,7 +1034,7 @@ pub(crate) mod tests {
     fn s(entries: &[(&str, Option<&str>, u16, &[(u16, &str, &str)])]) -> Structs {
         entries
             .iter()
-            .map(|(n, parent, count, props)| (n.to_string(), (parent.map(String::from), *count, props.iter().map(|(i, p, t)| (*i, 1, p.to_string(), t.to_string())).collect())))
+            .map(|(n, parent, count, props)| ((*n).into(), (parent.map(Arc::from), *count, props.iter().map(|(i, p, t)| (*i, 1, (*p).into(), (*t).into())).collect())))
             .collect()
     }
 
@@ -740,6 +1051,10 @@ pub(crate) mod tests {
         assert_eq!(age_among(at + day + 1, &[moves[0], (None, None)]), Unknown, "another move, whose date is not known");
         assert_eq!(age_among(before - day - 1, &[moves[0], (None, None)]), Older);
         assert_eq!(age_among(at, &[]), Newer, "nothing moved");
+        let known = |known_from| Ages { builds: moves.to_vec(), known_from };
+        let new = at + day + 1;
+        assert_eq!((known(Some(new)).of(new), known(Some(new + 1)).of(new), known(None).of(new)), ((Newer, true), (Unknown, false), (Unknown, false)), "a move after what is known could be newer than it");
+        assert_eq!((known(None).of(before - day - 1), known(Some(0)).of(at)), ((Older, true), (Unknown, true)));
         let m = |from, build| Moved { from, build, structs: Vec::new() };
         assert!(chained(&[m(1, 2), m(2, 3)]) && !chained(&[m(1, 2), m(3, 4)]) && chained(&[]));
     }
@@ -770,6 +1085,45 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn what_moved_is_what_the_numbered_properties_say() {
+        let mut seed = 7u32;
+        let mut roll = |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) % n
+        };
+        let mut found = 0;
+        for _ in 0..200 {
+            let old: Structs = (0..8u32).map(|i| {
+                let props = (0..roll(4)).map(|k| (k as u16 * 2, 1 + (roll(5) / 4) as u8, format!("P{}", roll(6)).into(), ["Int", "Bool"][roll(2) as usize].into())).collect();
+                (format!("S{i}").into(), ((roll(3) > 0).then(|| format!("S{}", roll(9)).into()), roll(9) as u16, props))
+            }).collect();
+            let mut new = old.clone();
+            let changed = format!("S{}", roll(8));
+            match (roll(4), new.get_mut(&*changed).unwrap()) {
+                (0, s) => s.0 = Some(format!("S{}", roll(9)).into()),
+                (1, s) => s.1 += 1,
+                (2, s) => s.2.insert(0, (1, 2, "New".into(), "Int".into())),
+                _ => { new.remove(&*changed); }
+            }
+            let by_flat: std::collections::HashSet<String> = old.keys().filter(|n| new.contains_key(&***n) && { let b = flat(&new, n); flat(&old, n).iter().any(|(i, p)| b.get(i) != Some(p)) }).map(|n| n.to_string()).collect();
+            assert_eq!(moved_itself(&old, &new), by_flat);
+            found += by_flat.len();
+        }
+        assert!(found > 100, "{found}");
+    }
+
+    #[test]
+    fn threads_that_ask_at_once_share_one_search() {
+        static KEPT: Once<u32, u32, 2> = Once::new();
+        let runs = std::sync::atomic::AtomicUsize::new(0);
+        let ask = |k: u32| KEPT.get(k, || { runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed); std::thread::sleep(std::time::Duration::from_millis(30)); k * 2 });
+        std::thread::scope(|s| (0..4).for_each(|_| { s.spawn(|| assert_eq!(ask(1), 2)); }));
+        assert_eq!(runs.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!((ask(2), ask(3), ask(1)), (4, 6, 2), "the oldest leaves first");
+        assert_eq!(runs.load(std::sync::atomic::Ordering::Relaxed), 4);
+    }
+
+    #[test]
     fn one_class_is_compared_without_the_rest() {
         let anim = |base: &[(u16, &str, &str)], event: &[(u16, &str, &str)]| s(&[("AnimSequenceBase", None, base.len() as u16, base), ("AnimMontage", Some("AnimSequenceBase"), 1, &[(0, "Events", "Array<Struct<AnimNotifyEvent>>")]), ("AnimNotifyEvent", None, event.len() as u16, event), ("Other", None, 1, &[(0, "A", "Int")])]);
         let old = anim(&[(0, "Notifies", "Array"), (1, "SequenceLength", "Float")], &[(0, "Trigger", "Float")]);
@@ -786,6 +1140,14 @@ pub(crate) mod tests {
         let old = s(&[("Inner", None, 1, &[(0, "A", "Int")]), ("Outer", None, 1, &[(0, "Items", "Array<Struct<Inner>>")]), ("Other", None, 1, &[(0, "B", "Struct<InnerX>")])]);
         let new = s(&[("Inner", None, 2, &[(0, "N", "Int"), (1, "A", "Int")]), ("Outer", None, 1, &[(0, "Items", "Array<Struct<Inner>>")]), ("Other", None, 1, &[(0, "B", "Struct<InnerX>")])]);
         assert_eq!(moved(&old, &new), vec!["Inner".to_string(), "Outer".to_string()], "held in an array moves; a longer name does not match");
+    }
+
+    #[test]
+    fn a_child_moves_with_a_struct_its_parent_holds() {
+        let with = |inner: &[(u16, &str, &str)]| s(&[("Inner", None, inner.len() as u16, inner), ("Base", None, 1, &[(0, "Items", "Array<Struct<Inner>>")]),
+            ("Child", Some("Base"), 1, &[(0, "Extra", "Int")]), ("Grandchild", Some("Child"), 0, &[]), ("Other", None, 1, &[(0, "B", "Int")]), ("OtherChild", Some("Other"), 0, &[])]);
+        let (old, new) = (with(&[(0, "A", "Int")]), with(&[(0, "N", "Int"), (1, "A", "Int")]));
+        assert_eq!(moved(&old, &new), ["Base", "Child", "Grandchild", "Inner"].map(String::from), "each stores the array's structs, by the old numbers");
     }
 
     fn header(indices: &[(u32, bool)]) -> serde_json::Value {
@@ -847,14 +1209,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_blueprints_own_object_follows_its_native_parent() {
+        // 4265000: MarvelCharacterChildActor gained a property, and every hero's ChildBP holds its values in an object of its own class
+        let old = s(&[("Actor", None, 2, &[(0, "A", "Int"), (1, "B", "Int")])]);
+        let new = s(&[("Actor", None, 3, &[(0, "A", "Int"), (1, "New", "Int"), (2, "B", "Int")])]);
+        let file = |dim: &str| {
+            let prop = serde_json::json!({ "ArrayDim": dim });
+            serde_json::json!({ "Imports": [{ "ObjectName": "Actor" }, { "ObjectName": "BlueprintGeneratedClass" }],
+                "Exports": [{ "ClassIndex": 2, "OriginalUnversionedHeader": header(&[(0, false), (3, false), (4, true)]) },
+                            { "ClassIndex": -2, "SuperStruct": 3, "LoadedProperties": [prop] },
+                            { "ClassIndex": -2, "SuperStruct": -1, "LoadedProperties": [prop, prop] }] })
+        };
+        let mut j = file("TArray");
+        assert_eq!(remap_headers(&mut j, &old, &new), Ok(1));
+        assert_eq!(indices(&j["Exports"][0]["OriginalUnversionedHeader"]), vec![(0, false), (3, false), (5, true)], "three of its own come first and stay");
+        assert_eq!(remap_headers(&mut file("TArray"), &old, &old), Ok(0));
+        assert!(remap_headers(&mut file("CArray"), &old, &new).is_err(), "how many slots it takes is not known");
+    }
+
+    #[test]
     fn a_remapped_header_splits_runs_and_skips_at_127() {
         let props = |n: u16, at: u16| (0..n).map(|i| (i + if i >= at { 1 } else { 0 }, format!("P{i}"), "Int".to_string())).collect::<Vec<_>>();
         let build = |n: u16, insert: Option<u16>| -> Structs {
-            let mut p: Vec<(u16, u8, String, String)> = props(n, insert.unwrap_or(u16::MAX)).into_iter().map(|(i, name, t)| (i, 1, name, t)).collect();
+            let mut p: Vec<(u16, u8, Arc<str>, Arc<str>)> = props(n, insert.unwrap_or(u16::MAX)).into_iter().map(|(i, name, t)| (i, 1, name.into(), t.into())).collect();
             if let Some(at) = insert {
                 p.push((at, 1, "New".into(), "Int".into()));
             }
-            [("C".to_string(), (None, n + insert.is_some() as u16, p))].into_iter().collect()
+            [("C".into(), (None, n + insert.is_some() as u16, p))].into_iter().collect()
         };
         let (old, new) = (build(300, None), build(300, Some(0)));
         let want: Vec<(u32, bool)> = (0..130).map(|i| (i, i % 2 == 0)).chain([(299, false)]).collect();

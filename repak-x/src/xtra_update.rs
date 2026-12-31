@@ -64,6 +64,58 @@ pub fn download_client() -> reqwest::Client {
         .unwrap_or_default()
 }
 
+pub const CANCELLED: &str = "The download was cancelled.";
+
+/// One update download at a time. A cancelled one has let go of its file before anything else touches the folder.
+pub struct Downloads {
+    stop: std::sync::Mutex<Option<std::sync::Arc<tokio::sync::Notify>>>,
+    going: tokio::sync::Mutex<()>,
+}
+
+pub static DOWNLOADS: Downloads = Downloads::new();
+
+impl Downloads {
+    pub const fn new() -> Self {
+        Self { stop: std::sync::Mutex::new(None), going: tokio::sync::Mutex::const_new(()) }
+    }
+
+    fn tell(&self, next: Option<std::sync::Arc<tokio::sync::Notify>>) {
+        if let Some(before) = std::mem::replace(&mut *self.stop.lock().unwrap_or_else(|e| e.into_inner()), next) { before.notify_one() }
+    }
+
+    /// Runs `work` after the download before it was stopped and has ended.
+    pub async fn run<T>(&self, work: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+        let mine = std::sync::Arc::new(tokio::sync::Notify::new());
+        self.tell(Some(mine.clone()));
+        let _turn = self.going.lock().await;
+        tokio::select! {
+            biased;
+            () = mine.notified() => Err(CANCELLED.into()),
+            out = work => out,
+        }
+    }
+
+    /// Stops the running download and waits until it has ended. None starts while the answer is held.
+    pub async fn stop(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.tell(None);
+        self.going.lock().await
+    }
+}
+
+/// A download's file, removed when this is dropped before `keep`: failed, cut off, or cancelled.
+pub struct Partial(Option<std::path::PathBuf>);
+
+impl Partial {
+    pub fn new(path: &std::path::Path) -> Self { Self(Some(path.to_path_buf())) }
+    pub fn keep(mut self) { self.0 = None }
+}
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        if let Some(p) = &self.0 { let _ = std::fs::remove_file(p); }
+    }
+}
+
 /// The release an update asset URL belongs to (".../releases/download/v0.81.3/<zip>"), when its tag is this edition's.
 pub fn asset_version(asset_url: &str, prefix: &str) -> Option<semver::Version> {
     semver::Version::parse(asset_url.strip_prefix(prefix)?.split('/').next()?.strip_prefix(crate::xtra_edition::TAG_PREFIX)?).ok()
@@ -241,6 +293,42 @@ pub fn parse_sha256(text: &str, file_name: &str) -> Result<String, String> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn a_cancelled_or_replaced_download_has_ended_and_left_no_file() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        static OPEN: AtomicUsize = AtomicUsize::new(0);
+        struct Going;
+        impl Drop for Going { fn drop(&mut self) { OPEN.fetch_sub(1, SeqCst); } }
+        async fn download(path: std::path::PathBuf, ends: bool) -> Result<u8, String> {
+            assert_eq!(OPEN.fetch_add(1, SeqCst), 0, "never two at once");
+            let _going = Going;
+            let partial = Partial::new(&path);
+            std::fs::write(&path, b"half").unwrap();
+            if !ends { std::future::pending::<()>().await }
+            partial.keep();
+            Ok(1)
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        let all: &'static Downloads = Box::leak(Box::new(Downloads::new()));
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let begun = |n: &'static str| { let p = at(n); async move { while !p.exists() { tokio::task::yield_now().await } } };
+            let first = tokio::spawn(all.run(download(at("first"), false)));
+            begun("first").await;
+            let second = tokio::spawn(all.run(download(at("second"), false)));
+            begun("second").await;
+            assert_eq!(first.await.unwrap(), Err(CANCELLED.to_string()));
+            assert!(!at("first").exists() && at("second").exists());
+            let held = all.stop().await;
+            assert!(!at("second").exists(), "gone by the time the cancel answers");
+            assert_eq!(second.await.unwrap(), Err(CANCELLED.to_string()));
+            drop(held);
+            assert_eq!(all.run(download(at("third"), true)).await, Ok(1), "a cancel never reaches the next one");
+            drop(all.stop().await);
+            assert!(at("third").exists(), "a finished one is not its to remove");
+        });
+    }
 
     mod legacy {
         include!("../tests/fixtures/legacy_update.rs");

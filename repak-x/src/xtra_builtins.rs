@@ -21,7 +21,10 @@ const LOGO_FLAGS: [&str; 4] = ["bUsedInCn", "bUsedInHkMoTw", "bUsedInJpKr", "bUs
 /// the warning moves on once its 4.75 s progress bar fills; the skip hides its root and shortens the bar to a tick
 const WARN: &str = "Marvel/Content/Marvel/UI/Blueprints/Login/WBP_Login_Panel_Warn";
 pub const SKIP_INTRO: &str = "skip-intro-movies";
-const IDS: [&str; 4] = [SKIP_INTRO, crate::xtra_attack_defend::ID, crate::xtra_mvp::ID, crate::xtra_stretch_hud::ID];
+#[path = "xtra_builtins_native.rs"]
+pub(crate) mod native;
+
+const IDS: [&str; 5] = [SKIP_INTRO, crate::xtra_attack_defend::ID, crate::xtra_mvp::ID, crate::xtra_stretch_hud::ID, crate::xtra_stretch_view::ID];
 
 /// One build at a time: they share the work folder root and UAssetTool.
 static BUILDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -56,8 +59,9 @@ fn take_waited(id: &str) -> (Option<String>, usize) {
     found.map(|(_, u, n)| (u, n)).unwrap_or((None, 0))
 }
 
+/// The setting is in it: a build refused without UAssetTool is tried again once UAssetTool may help.
 fn failed_key(id: &str, build: &str) -> String {
-    format!("{id}|{}", made_for(id, build))
+    format!("{id}|{}|{}", crate::xtra_switches::fallback(), made_for(id, build))
 }
 
 /// Clears IN_FLIGHT when a build ends, whichever way.
@@ -80,7 +84,8 @@ struct Saved {
     last_built_for: Option<String>,
     #[serde(default)]
     built_at: Option<u64>,
-    #[serde(default)]
+    // Timings from the previous build pipeline cannot describe the current one.
+    #[serde(default, rename = "build_seconds_v2")]
     build_seconds: Option<u64>,
     /// What the last build changed, for the card
     #[serde(default)]
@@ -96,9 +101,57 @@ struct Saved {
     /// repakxtra: the recipe its files were made with (`recipe`): an app update that changes how one is built rebuilds it
     #[serde(default)]
     built_recipe: u32,
+    /// What its last build put in each mods folder (`folder_key`). The fields above are the newest build's, wherever it went.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    folders: std::collections::BTreeMap<String, Installed>,
     /// Anything else saved here (another edition shares this file): kept as it is when the state is saved again
     #[serde(flatten)]
     other: serde_json::Map<String, Value>,
+}
+
+/// All default: its files were seen in the folder, but not which build they are.
+#[derive(Serialize, Deserialize, Default, Clone, Debug)]
+#[serde(default)]
+struct Installed {
+    built_for: Option<String>,
+    built_recipe: u32,
+    waited_usmap: Option<String>,
+    waiting_files: usize,
+    /// .pak, .utoc, and .ucas
+    sizes: [u64; 3],
+    /// Anything else another edition saved about its build
+    #[serde(flatten)]
+    other: serde_json::Map<String, Value>,
+}
+
+/// The mods folder that holds `dir`, spelled one way: uninstall.ps1 reads these, and Windows PowerShell refuses keys that differ only in case.
+fn folder_key(dir: &Path) -> String {
+    dir.parent().unwrap_or(dir).to_string_lossy().replace('/', "\\").to_ascii_lowercase()
+}
+
+/// The sizes of its set, the .pak also while it is parked. 0 is a missing file.
+fn sizes(dir: &Path, id: &str) -> [u64; 3] {
+    let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
+    let [pak, utoc, ucas] = files_of(dir, id);
+    [if pak.is_file() { size(&pak) } else { size(&parked(dir, id)) }, size(&utoc), size(&ucas)]
+}
+
+/// The state with the build of the files in `dir`: none when this folder has no record or a file is not the size that build made.
+fn here(id: &str, s: &Saved, dir: &Path) -> Saved {
+    let files = s.folders.get(&folder_key(dir)).filter(|f| f.sizes == sizes(dir, id)).cloned().unwrap_or_default();
+    Saved {
+        last_built_for: s.built_for.clone().or_else(|| s.last_built_for.clone()),
+        built_for: files.built_for,
+        built_recipe: files.built_recipe,
+        waited_usmap: files.waited_usmap,
+        waiting_files: files.waiting_files,
+        ..s.clone()
+    }
+}
+
+/// Puts a folder on record for the uninstaller when files of an unknown build are in it.
+fn seen(s: &mut Saved, dir: &Path) {
+    s.folders.entry(folder_key(dir)).or_default();
 }
 
 /// bumped when an app update changes what a built-in makes, so it rebuilds once after the update and the others do not
@@ -106,6 +159,10 @@ fn recipe(id: &str) -> u32 {
     match id {
         // 3: the warning widget hidden as well as shortened. 4: its texts, images, and bar blacked out and collapsed too
         SKIP_INTRO => 4,
+        // 1: the hidden overlays carry the whole data of the game's own hidden material
+        crate::xtra_mvp::ID => 1,
+        // 1: every step of a goal and its announcement, not only the main goal
+        crate::xtra_attack_defend::ID => 1,
         _ => 0,
     }
 }
@@ -154,7 +211,61 @@ fn store_path() -> PathBuf {
 }
 
 fn load() -> HashMap<String, Saved> {
-    std::fs::read_to_string(store_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    let last = || LAST.lock().unwrap_or_else(|e| e.into_inner());
+    match read_state(&store_path()) {
+        Ok(all) => { *last() = Some(all.clone()); all }
+        Err(e) => { log::warn!("[builtins] {e}"); last().clone().unwrap_or_default() }
+    }
+}
+
+/// The state as last read, for load() while another program holds the file.
+static LAST: Mutex<Option<HashMap<String, Saved>>> = Mutex::new(None);
+/// The saved state was damaged and set aside: the built-ins found in the game are turned back on at the next list.
+static DAMAGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static NOTICE: Mutex<Option<&str>> = Mutex::new(None);
+
+/// What the app says once after the saved state was damaged.
+#[tauri::command]
+pub fn xtra_builtins_notice() -> Option<&'static str> {
+    NOTICE.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// Only a missing file is no state: one that stays locked is an error, and a damaged one is set aside first.
+fn read_state(p: &Path) -> Result<HashMap<String, Saved>, String> {
+    static ASIDE: Mutex<()> = Mutex::new(());
+    let read = || match std::fs::read(p) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("The built-in mods' saved settings could not be read. Another program may have the file open. Try again ({e})")),
+    };
+    let name = p.file_name().unwrap_or_default().to_string_lossy();
+    let aside = |n: u32| p.with_file_name(if n == 1 { format!("{name}.damaged") } else { format!("{name}.damaged-{n}") });
+    let parse = |b: Option<Vec<u8>>| b.map_or(Ok(HashMap::new()), |b| serde_json::from_slice(&b));
+    let now = read()?;
+    // set aside in an earlier start that could not look in the game
+    if now.is_none() && aside(1).exists() { DAMAGED.store(true, std::sync::atomic::Ordering::SeqCst); }
+    if let Ok(all) = parse(now) { return Ok(all); }
+    let _held = ASIDE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Ok(all) = parse(read()?) { return Ok(all); } // another reader set it aside
+    let free = (1..).map(aside).find(|to| !to.exists()).unwrap();
+    crate::xtra_bundle::move_new(p, &free).map_err(|e| format!("The built-in mods' saved settings are damaged and could not be set aside: {e}"))?;
+    log::warn!("[builtins] the saved settings were damaged and are kept as {}", free.display());
+    DAMAGED.store(true, std::sync::atomic::Ordering::SeqCst);
+    *NOTICE.lock().unwrap_or_else(|e| e.into_inner()) = Some("Their saved settings were damaged. The ones found in the game stay on. Check their switches. The damaged file was kept.");
+    Ok(HashMap::new())
+}
+
+/// After a damaged state: a built-in whose .pak is in the game is on, and the next check rebuilds it. Waits while the game's folder is away or cannot be looked in.
+fn turn_back_on(store: &Path, dir: &Path, paks: &Path) {
+    if !paks.is_dir() { return; }
+    let there: Result<Vec<_>, _> = IDS.iter().map(|id| files_of(dir, id)[0].try_exists().map(|on| (id, on))).collect();
+    let done = there.map_err(|e| e.to_string()).and_then(|there| update_in(store, |all| for (id, _) in there.iter().filter(|(_, on)| *on) {
+        all.entry(id.to_string()).or_insert_with(|| Saved { on: true, ..Default::default() });
+    }));
+    match done {
+        Ok(()) => DAMAGED.store(false, std::sync::atomic::Ordering::SeqCst),
+        Err(e) => log::warn!("[builtins] could not turn the built-ins in the game back on: {e}"),
+    }
 }
 
 /// another app's built-ins here show as ordinary mods in the Library, under the name and place that app looks for
@@ -164,7 +275,7 @@ pub(crate) fn in_folder(path: &Path) -> bool {
 
 /// A file of this app's own built-ins (its built-in rows), not another app's in the same folder.
 pub(crate) fn is_own(path: &Path) -> bool {
-    in_folder(path) && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| IDS.iter().any(|id| n.starts_with(&format!("{}.", stem(id)))))
+    in_folder(path) && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| IDS.iter().any(|id| stems(id).iter().any(|s| n.starts_with(&format!("{s}.")))))
 }
 
 /// Refuses a rename, move or replacement of a file in the built-ins folder: the app that made it would build it again.
@@ -181,7 +292,12 @@ pub(crate) fn outdated_elsewhere(path: &Path, paks: &Path) -> Option<String> {
         return None;
     }
     let id = path.file_stem()?.to_str()?.strip_prefix("repakxtra-")?.split('_').next()?.to_string();
-    stale_reason(load().get(&id), &game_build(paks))
+    let mut all = load();
+    // without a record of this folder its last build is all there is to go by
+    if let Some(s) = all.get_mut(&id) {
+        if let Some(f) = s.folders.get(&folder_key(path.parent()?)) { s.built_for = f.built_for.clone(); }
+    }
+    stale_reason(all.get(&id), &game_build(paks))
 }
 
 fn stale_reason(saved: Option<&Saved>, build: &str) -> Option<String> {
@@ -201,13 +317,30 @@ pub(crate) fn shown_name(path: &Path) -> Option<String> {
 /// Held for every read-change-save of the state, never across a build: two commands never write over each other.
 static STATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Nothing is saved while a damaged state waits for the game's drive: a new file would end the wait, and what is on in the game would be lost.
+fn settled(p: &Path) -> Result<(), String> {
+    read_state(p)?;
+    if DAMAGED.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("The built-in mods' saved settings were damaged, and the game's folder cannot be read now. If it is on another drive, connect it, then try again.".into());
+    }
+    Ok(())
+}
+
 /// Reads the state, changes it and saves it, as one step.
 fn update<R>(f: impl FnOnce(&mut HashMap<String, Saved>) -> R) -> Result<R, String> {
+    settled(&store_path())?;
+    let mut now = None;
+    let r = update_in(&store_path(), |all| { let r = f(all); now = Some(all.clone()); r })?;
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = now;
+    Ok(r)
+}
+
+fn update_in<R>(p: &Path, f: impl FnOnce(&mut HashMap<String, Saved>) -> R) -> Result<R, String> {
     let _held = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = load();
+    let mut all = read_state(p)?;
     let r = f(&mut all);
     compat(&mut all);
-    save(&all)?;
+    save(p, &all)?;
     Ok(r)
 }
 
@@ -220,16 +353,14 @@ fn compat(all: &mut HashMap<String, Saved>) {
     }
 }
 
-fn save(all: &HashMap<String, Saved>) -> Result<(), String> {
-    let p = store_path();
-    let tmp = p.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+fn save(p: &Path, all: &HashMap<String, Saved>) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(all).map_err(|e| e.to_string())?;
+    crate::xtra_datadir::write_atomic(p, &text).map_err(|e| e.to_string())
 }
 
 fn stem(id: &str) -> String {
-    // the MVP scenes load after the game's patches and before mods, so an installed MVP mod wins
-    let rank = if id == crate::xtra_mvp::ID { "9999998" } else { "9999999" };
+    // these load after the game's patches and before mods, so an installed mod of the same MVP or hero wins
+    let rank = if id == crate::xtra_mvp::ID || id == crate::xtra_stretch_view::ID { "9999998" } else { "9999999" };
     format!("repakxtra-{id}_{rank}_P")
 }
 
@@ -246,14 +377,32 @@ fn game_build(paks: &Path) -> String {
     crate::xtra_broken::build_key(&crate::xtra_broken::game_containers(paks))
 }
 
+/// Its own name, then the lower rank another app sharing this folder may have installed it under.
+fn stems(id: &str) -> [String; 2] {
+    [stem(id), format!("repakxtra-{id}_0000001_P")]
+}
+
+/// .pak, .utoc, .ucas, and the set-aside .pak of each name.
+fn sets(dir: &Path, id: &str) -> [[PathBuf; 4]; 2] {
+    stems(id).map(|s| ["pak", "utoc", "ucas", "bak_repak"].map(|e| dir.join(format!("{s}.{e}"))))
+}
+
+/// The .paks the game loads.
+fn active(dir: &Path, id: &str) -> Vec<PathBuf> {
+    sets(dir, id).into_iter().map(|[pak, ..]| pak).filter(|p| p.is_file()).collect()
+}
+
+/// The set the game loads, else the one set aside, else where its own goes.
 fn files_of(dir: &Path, id: &str) -> [PathBuf; 3] {
-    let s = stem(id);
-    ["pak", "utoc", "ucas"].map(|e| dir.join(format!("{s}.{e}")))
+    let [own, other] = sets(dir, id);
+    let left = |s: &[PathBuf; 4]| s.iter().any(|f| f.is_file());
+    let [pak, utoc, ucas, _] = if !own[0].is_file() && (other[0].is_file() || !left(&own) && left(&other)) { other } else { own };
+    [pak, utoc, ucas]
 }
 
 /// Its .pak while it is off: set aside the way any mod is turned off, its .utoc and .ucas stay.
 fn parked(dir: &Path, id: &str) -> PathBuf {
-    dir.join(format!("{}.bak_repak", stem(id)))
+    files_of(dir, id)[0].with_extension("bak_repak")
 }
 
 /// fits when made for this game build at this recipe or newer, so two editions sharing the folder do not rebuild on each switch
@@ -263,13 +412,14 @@ fn fits(id: &str, s: &Saved, build: &str) -> bool {
 
 /// Off: the .pak goes aside, the rest stays, so turning it on again needs no rebuild.
 fn park(dir: &Path, id: &str) -> Result<(), String> {
-    let pak = &files_of(dir, id)[0];
-    if pak.exists() {
-        crate::xtra_lock::change(&[pak]).map_err(crate::xtra_lock::plain)?;
-        let _ = std::fs::remove_file(parked(dir, id));
-        std::fs::rename(pak, parked(dir, id)).map_err(|e| format!("{}: {e}. Close the game and try again", pak.display()))?;
-    }
-    Ok(())
+    let paks = active(dir, id);
+    if paks.is_empty() { return Ok(()); }
+    crate::xtra_lock::change(&paks).map_err(crate::xtra_lock::plain)?;
+    paks.iter().try_for_each(|pak| {
+        let off = pak.with_extension("bak_repak");
+        let _ = std::fs::remove_file(&off);
+        std::fs::rename(pak, off).map_err(|e| format!("{}: {e}. Close the game and try again", pak.display()))
+    })
 }
 
 /// On again: the set-aside .pak goes back when the rest of its set is still there. Whether it still fits is the caller's.
@@ -284,10 +434,11 @@ fn unpark(dir: &Path, id: &str) -> Result<(), String> {
 }
 
 fn view(id: &str, s: &Saved, dir: &Path, build: &str) -> BuiltinView {
+    let s = &here(id, s, dir);
     let [pak, utoc, ucas] = files_of(dir, id);
     let companions = utoc.is_file() && ucas.is_file();
     let present = companions && pak.is_file();
-    let compatible = fits(id, s, build);
+    let compatible = fits(id, s, build) && active(dir, id).len() < 2;
     let for_build = s.built_for.as_deref() == Some(build);
     let last_build = s.built_for.as_deref().or(s.last_built_for.as_deref());
     BuiltinView {
@@ -318,7 +469,7 @@ fn left_on(saved: Option<&Saved>, dir: &Path, id: &str) -> bool {
 fn park_off(dir: &Path, id: &str) -> Result<(), String> {
     let _gate = crate::xtra_mutation::edit()?;
     let _moving = INSTALL.lock().unwrap_or_else(|e| e.into_inner());
-    if load().get(id).is_some_and(|s| s.on) { return Ok(()); }
+    if read_state(&store_path())?.get(id).is_some_and(|s| s.on) { return Ok(()); }
     park(dir, id)
 }
 
@@ -328,11 +479,18 @@ fn dirs_of(state: &Arc<Mutex<AppState>>) -> Result<(PathBuf, PathBuf), String> {
     Ok((mods_root(&game_path).join(FOLDER), paks))
 }
 
-fn views(state: &Arc<Mutex<AppState>>) -> Vec<BuiltinView> {
+/// load(), with the ones found in the game turned back on first after a damaged state.
+fn load_for(dir: &Path, paks: &Path) -> HashMap<String, Saved> {
     let all = load();
-    let (dir, build) = match dirs_of(state) {
-        Ok((dir, paks)) => (dir, game_build(&paks)),
-        Err(_) => (PathBuf::new(), String::new()),
+    if !DAMAGED.load(std::sync::atomic::Ordering::SeqCst) { return all; }
+    turn_back_on(&store_path(), dir, paks);
+    load()
+}
+
+fn views(state: &Arc<Mutex<AppState>>) -> Vec<BuiltinView> {
+    let (all, dir, build) = match dirs_of(state) {
+        Ok((dir, paks)) => (load_for(&dir, &paks), dir, game_build(&paks)),
+        Err(_) => (load(), PathBuf::new(), String::new()),
     };
     IDS.iter().map(|id| BuiltinView { left_on: left_on(all.get(*id), &dir, id), ..view(id, &all.get(*id).cloned().unwrap_or_default(), &dir, &build) }).collect()
 }
@@ -626,30 +784,53 @@ pub(crate) fn usmap_ready(paks: &Path, usmap: &str, inputs: &[String]) -> Result
 const WAITING: &str = "Not active yet.";
 
 /// Extracts, edits, checks and packs one built-in into `out_dir`. Returns the summary.
-async fn make(tool: &Path, id: &str, paks: &Path, work: &Path, out_base: &Path) -> Result<String, String> {
+async fn make(tool: Result<PathBuf, String>, id: &str, paks: &Path, work: &Path, out_base: &Path) -> Result<String, String> {
     if !IDS.contains(&id) { return Err(format!("No built-in mod called {id}")); }
-    let s = |p: &Path| p.to_string_lossy().to_string();
-    let tool = tool.to_path_buf();
-    let (session, mappings) = tokio::join!(ensure_vfx_uat_session(&tool), usmap());
+    let mut early = None;
+    if crate::xtra_native_route::enabled() {
+        let usmap = usmap().await?;
+        let job = (id.to_string(), paks.to_path_buf(), usmap.clone(), out_base.to_path_buf());
+        if let Some(made) = crate::xtra_ko::natively(&format!("The built-in {id}"), move || native::make(&job.0, &job.1, &job.2, &job.3)).await? {
+            return made;
+        }
+        early = Some(usmap);
+    }
+    let tool = tool?;
+    let (session, mappings) = tokio::join!(ensure_vfx_uat_session(&tool), async { match early { Some(u) => Ok(u), None => usmap().await } });
     session?;
     let usmap = mappings?;
+    let summary = make_with_tool(&tool, &usmap, id, paks, work, out_base).await?;
+    let (from, toc) = (paks.to_path_buf(), out_base.with_extension("utoc"));
+    tauri::async_runtime::spawn_blocking(move || {
+        let key = crate::xtra_iostore_read::aes_key();
+        let game = crate::xtra_iostore_read::Index::stock(&from, &key)?;
+        crate::xtra_container_write::all_load(&crate::xtra_container_write::read(&toc)?, &game, &key)
+    }).await.map_err(|e| e.to_string())??;
+    Ok(summary)
+}
+
+async fn make_with_tool(tool: &Path, usmap: &str, id: &str, paks: &Path, work: &Path, out_base: &Path) -> Result<String, String> {
+    let s = |p: &Path| p.to_string_lossy().to_string();
     if id == crate::xtra_stretch_hud::ID {
-        return crate::xtra_stretch_hud::make(&tool, &usmap, paks, work, out_base).await;
+        return crate::xtra_stretch_hud::make(tool, usmap, paks, work, out_base).await;
+    }
+    if id == crate::xtra_stretch_view::ID {
+        return crate::xtra_stretch_view::make(&tool, &usmap, paks, work, out_base).await;
     }
     if id == crate::xtra_attack_defend::ID {
-        return crate::xtra_attack_defend::make(&tool, &usmap, paks, work, out_base).await;
+        return crate::xtra_attack_defend::make(tool, usmap, paks, work, out_base).await;
     }
     if id == crate::xtra_mvp::ID {
-        return crate::xtra_mvp::make(&tool, &usmap, paks, work, out_base).await;
+        return crate::xtra_mvp::make(tool, usmap, paks, work, out_base).await;
     }
     // repakxtra: the game files it reads must be ones no patch newer than the USMAP rewrote
-    usmap_ready(paks, &usmap, &[LOGO.to_string(), WARN.to_string()])?;
+    usmap_ready(paks, usmap, &[LOGO.to_string(), WARN.to_string()])?;
     let tables: &[&str] = &[LOGO];
     let (legacy, json, edited, rt, staged) = (work.join("legacy"), work.join("json"), work.join("edited"), work.join("rt"), work.join("mod"));
     let sink = NoOpProgressSink;
     let filters = [LOGO.to_string(), WARN.to_string()];
-    extract_vanilla_assets(&tool, &s(paks), &s(&legacy), &filters, &sink).await?;
-    convert_uassets_to_json(&tool, &usmap, &s(&legacy), &s(&json), &sink).await?;
+    extract_vanilla_assets(tool, &s(paks), &s(&legacy), &filters, &sink).await?;
+    convert_uassets_to_json(tool, usmap, &s(&legacy), &s(&json), &sink).await?;
 
     let (summary, flipped);
     let mut blackened = Vec::new(); // the warning's widgets blacken_warning edited, checked again once rebuilt
@@ -658,7 +839,7 @@ async fn make(tool: &Path, id: &str, paks: &Path, work: &Path, out_base: &Path) 
         let mut logo = read_json(&json.join(format!("{LOGO}.json")))?;
         flipped = edit_logo_table(&mut logo)?;
         if flipped == 0 {
-            return Err("No startup logo video was on: the game changed how they are listed".to_string());
+            return Err(native::NO_LOGO.to_string());
         }
         // Shorten the animation in place, then rebuild only the root widget to hide its contents.
         let warned = has_warn && match read_json(&json.join(format!("{WARN}.json"))) {
@@ -672,13 +853,13 @@ async fn make(tool: &Path, id: &str, paks: &Path, work: &Path, out_base: &Path) 
             }
             Err(e) => return Err(format!("The warning screen could not be read: {e}")),
         };
-        summary = format!("{flipped} startup logo videos turned off{}", if warned { ", and the photosensitivity warning skipped" } else { "" });
+        summary = intro_summary(flipped, warned);
         write_json(&edited.join(format!("{LOGO}.json")), &logo)?;
     }
 
-    convert_json_to_uassets(&tool, &usmap, &s(&edited), &s(&rt), &sink).await?;
+    convert_json_to_uassets(tool, usmap, &s(&edited), &s(&rt), &sink).await?;
     let checked = work.join("checked");
-    convert_uassets_to_json(&tool, &usmap, &s(&rt), &s(&checked), &sink).await?;
+    convert_uassets_to_json(tool, usmap, &s(&rt), &s(&checked), &sink).await?;
     if has_warn {
         let rebuilt = read_json(&checked.join(format!("{WARN}.json")))?;
         let original = read_json(&json.join(format!("{WARN}.json")))?;
@@ -710,8 +891,12 @@ async fn make(tool: &Path, id: &str, paks: &Path, work: &Path, out_base: &Path) 
         let name = rel.rsplit('/').next().unwrap_or(rel);
         check_flags(&a, &b, flipped).map_err(|e| format!("{name} did not rebuild cleanly ({e}), so nothing was installed"))?;
     }
-    pack_to_iostore(&tool, &usmap, &s(&staged), &s(out_base), None, &sink).await?;
+    pack_to_iostore(tool, usmap, &s(&staged), &s(out_base), None, &sink).await?;
     Ok(summary)
+}
+
+fn intro_summary(flipped: usize, warned: bool) -> String {
+    format!("{flipped} startup logo videos turned off{}", if warned { ", and the photosensitivity warning skipped" } else { "" })
 }
 
 /// Builds `id` into the built-in folder, replacing the old files only once the new ones exist.
@@ -738,7 +923,7 @@ async fn build(app: &tauri::AppHandle, id: &str, dir: &Path, paks: &Path) -> Res
         Some(summary) => (Ok(summary), pending.join(stem(id)), None),
         None => {
             let start = std::time::Instant::now();
-            let result = async { make(&get_uasset_tool_path(app)?, id, paks, &work, &out_base).await }.await;
+            let result = make(get_uasset_tool_path(app), id, paks, &work, &out_base).await;
             let elapsed = result.as_ref().ok().map(|_| start.elapsed().as_secs());
             (result, out_base.clone(), elapsed)
         }
@@ -798,6 +983,7 @@ async fn build(app: &tauri::AppHandle, id: &str, dir: &Path, paks: &Path) -> Res
                 s.last_built_for = None;
                 s.built_recipe = recipe(id);
                 (s.waited_usmap, s.waiting_files) = waited.clone();
+                s.folders.insert(folder_key(dir), Installed { built_for: s.built_for.clone(), built_recipe: s.built_recipe, waited_usmap: waited.0.clone(), waiting_files: waited.1, sizes: sizes(dir, id), ..Default::default() });
                 s.built_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
                 s.summary = Some(summary.clone());
                 s.error = None;
@@ -806,7 +992,8 @@ async fn build(app: &tauri::AppHandle, id: &str, dir: &Path, paks: &Path) -> Res
                 log::warn!("[builtins] {id}: {e}");
                 s.error = Some(e.clone());
                 // files made for an older game build come out: an old table on a new patch can crash the game
-                if blocked.is_none() && s.built_for.as_deref() != Some(game_build(paks).as_str()) && remove(dir, id).is_ok() {
+                if blocked.is_none() && here(id, s, dir).built_for.as_deref() != Some(game_build(paks).as_str()) && remove(dir, id).is_ok() {
+                    s.folders.remove(&folder_key(dir));
                     if let Some(previous) = s.built_for.take() {
                         s.last_built_for = Some(previous);
                     }
@@ -882,7 +1069,7 @@ fn place(out_base: &Path, dir: &Path, id: &str) -> Result<(), String> {
         return Err("UAssetTool made no IoStore files".to_string());
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let targets = files_of(dir, id);
+    let targets = ["pak", "utoc", "ucas"].map(|e| dir.join(format!("{}.{e}", stem(id))));
     let tmps: Vec<PathBuf> = targets.iter().map(|t| with_ext(t, "tmp")).collect();
     let drop_tmps = || tmps.iter().for_each(|t| { let _ = std::fs::remove_file(t); });
     for (from, tmp) in made.iter().zip(&tmps) {
@@ -891,8 +1078,8 @@ fn place(out_base: &Path, dir: &Path, id: &str) -> Result<(), String> {
             return Err(format!("{}: {e}. Nothing was changed", tmp.display()));
         }
     }
-    let moved = set_aside(&targets).inspect_err(|_| drop_tmps())?;
-    // the .pak (first in files_of) goes in last: the game mounts the set by it
+    let moved = set_aside(&sets(dir, id).concat()).inspect_err(|_| drop_tmps())?;
+    // the .pak (first in targets) goes in last: the game mounts the set by it
     for (n, i) in [1, 2, 0].into_iter().enumerate() {
         let (tmp, to) = (&tmps[i], &targets[i]);
         if let Err(e) = std::fs::rename(tmp, to) {
@@ -905,14 +1092,12 @@ fn place(out_base: &Path, dir: &Path, id: &str) -> Result<(), String> {
         }
     }
     moved.iter().for_each(|(_, old)| { let _ = std::fs::remove_file(old); });
-    let _ = std::fs::remove_file(parked(dir, id)); // an older set's .pak, set aside while it was off
     Ok(())
 }
 
 /// Removes the files as one set (set aside first), so a locked file never leaves half of them.
 fn remove(dir: &Path, id: &str) -> Result<(), String> {
-    let [pak, utoc, ucas] = files_of(dir, id);
-    for (_, old) in set_aside(&[pak, utoc, ucas, parked(dir, id)])? {
+    for (_, old) in set_aside(&sets(dir, id).concat())? {
         let _ = std::fs::remove_file(old);
     }
     Ok(())
@@ -926,7 +1111,7 @@ pub fn xtra_builtins_list(state: State<'_, Arc<Mutex<AppState>>>) -> Vec<Builtin
 /// built-ins change files the game loads, so they wait while any is locked, as every mod change does
 fn game_guard(state: &Arc<Mutex<AppState>>, ids: &[&str]) -> Result<(), String> {
     let Ok((dir, _)) = dirs_of(state) else { return Ok(()) }; // no mods folder: the caller says so
-    crate::xtra_lock::change(&ids.iter().map(|id| files_of(&dir, id)[0].clone()).collect::<Vec<_>>()).map_err(crate::xtra_lock::plain)
+    crate::xtra_lock::change(&ids.iter().flat_map(|id| sets(&dir, id).map(|[pak, ..]| pak)).collect::<Vec<_>>()).map_err(crate::xtra_lock::plain)
 }
 
 /// Turns a built-in on or off, building or removing its files to match.
@@ -961,7 +1146,7 @@ pub async fn xtra_builtins_set(app: tauri::AppHandle, id: String, on: Option<boo
     } else {
         let build_now = game_build(&paks);
         // back on with the same game build: the set-aside files go back in, no rebuild
-        if fits(&id, &load()[&id], &build_now) {
+        if fits(&id, &here(&id, &load()[&id], &dir), &build_now) {
             wait_for_build(&id).await;
             let _gate = crate::xtra_mutation::edit()?; // repakxtra: never mid snapshot, restore, or cleanup
             let _moving = INSTALL.lock().unwrap_or_else(|e| e.into_inner());
@@ -978,6 +1163,11 @@ pub async fn xtra_builtins_set(app: tauri::AppHandle, id: String, on: Option<boo
 #[tauri::command]
 pub async fn xtra_builtins_refresh(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Vec<BuiltinView>, String> {
     let (dir, paks) = dirs_of(&state)?;
+    let unrecorded = |id: &str, s: &Saved| !s.folders.contains_key(&folder_key(&dir)) && sizes(&dir, id) != [0; 3];
+    if load().iter().any(|(id, s)| IDS.contains(&id.as_str()) && unrecorded(id, s)) {
+        let noted = update(|all| all.iter_mut().filter(|(id, s)| IDS.contains(&id.as_str()) && unrecorded(id, s)).for_each(|(_, s)| seen(s, &dir)));
+        if let Err(e) = noted { log::warn!("[builtins] could not put this install on record: {e}"); }
+    }
     if crate::xtra_identity::upstream_guard().is_err() || game_guard(state.inner(), &IDS).is_err() {
         return Ok(views(&state)); // Repak X or the game is open: wait for the next check
     }
@@ -992,6 +1182,30 @@ pub async fn xtra_builtins_refresh(app: tauri::AppHandle, state: State<'_, Arc<M
         }
     }
     Ok(views(&state))
+}
+
+/// Right before Rivals starts, since an old table on a new patch can crash the game: one not known to fit this build, switched off, or `unwanted` by the page's settings, which a refused switch-off leaves saved as on, goes out.
+pub(crate) fn ready_for_launch(state: &Arc<Mutex<AppState>>, unwanted: &[String]) -> Result<(), String> {
+    let Ok((dir, paks)) = dirs_of(state) else { return Ok(()) };
+    let _moving = INSTALL.lock().unwrap_or_else(|e| e.into_inner());
+    leave_out(&dir, &load_for(&dir, &paks), &game_build(&paks), unwanted, crate::xtra_identity::upstream_guard)
+}
+
+fn outdated(dir: &Path, all: &HashMap<String, Saved>, build: &str, unwanted: &[String]) -> Vec<&'static str> {
+    IDS.into_iter().filter(|id| !active(dir, id).is_empty() && (unwanted.iter().any(|u| u == id) || all.get(*id).is_none_or(|s| !s.on || active(dir, id).len() > 1 || here(id, s, dir).built_for.as_deref() != Some(build)))).collect()
+}
+
+/// Asks whether files may move only when one has to, so nothing else running holds up a launch with every built-in current.
+fn leave_out(dir: &Path, all: &HashMap<String, Saved>, build: &str, unwanted: &[String], other_app: impl Fn() -> Result<(), String>) -> Result<(), String> {
+    let out = outdated(dir, all, build, unwanted);
+    if out.is_empty() { return Ok(()); }
+    let refused = |step: &str, e: String| {
+        log::warn!("[builtins] not started, {out:?} could not be set aside: {e}");
+        format!("{step}, then launch again, because a built-in mod that is switched off or may not fit this game version would still load")
+    };
+    other_app().map_err(|e| refused("Close Repak X", e))?;
+    let _gate = crate::xtra_mutation::edit().map_err(|e| refused("Wait for the backup or cleanup to finish", e))?;
+    out.iter().try_for_each(|id| park(dir, id)).map_err(|e| refused("Close Marvel Rivals and any program using its mods folder", e))
 }
 
 /// The heroes whose rows differ between a mod's skin table and the game's (rows only one side has count too).
@@ -1046,6 +1260,25 @@ mod only_hero_folder_tests {
     }
 }
 
+/// The heroes whose rows a mod's skin table changes, none when it has another table. An error leaves it to UAssetTool.
+fn heroes_of(utoc: &Path, paks: &Path, usmap: &Path) -> Result<Vec<String>, String> {
+    let key = crate::xtra_iostore_read::aes_key();
+    let package = crate::xtra_ko::game_path(SKIN);
+    let own = crate::xtra_iostore_read::Container::open(utoc, &key)?;
+    if own.is_encrypted() {
+        return Err("a protected mod".into());
+    }
+    let files = own.files().ok_or("its file list could not be read")?;
+    let Some(file) = files.iter().find(|f| f.raw.to_ascii_lowercase().ends_with(&format!("/{}.uasset", SKIN.rsplit('/').next().unwrap_or(SKIN)).to_ascii_lowercase())) else { return Ok(Vec::new()) };
+    let ours = own.read_entry(file.entry, &key).ok_or("its table could not be read")?;
+    if !crate::xtra_asset_read::Pkg::head(&ours).ok_or("a package header of no known shape")?.name.eq_ignore_ascii_case(&package) {
+        return Err("a table under another name".into());
+    }
+    let game = crate::xtra_iostore_read::Index::stock(paks, &key)?.package(&package, &key).ok_or("the game's table could not be read")?;
+    let now = crate::xtra_update_types::Layouts::load(usmap, &crate::xtra_native_route::natives(paks, &key)?)?;
+    crate::xtra_update_tables::changed_rows(&ours, &game, &now)
+}
+
 pub(crate) async fn table_hero(mod_path: &str, paks: &Path) -> Result<Option<String>, String> {
     let mod_path = mod_path.to_string();
     let utoc = PathBuf::from(&mod_path).with_extension("utoc");
@@ -1059,6 +1292,10 @@ pub(crate) async fn table_hero(mod_path: &str, paks: &Path) -> Result<Option<Str
         return Ok(None);
     }
     let Some(usmap) = crate::vfx_updater::commands::saved_usmap_path().filter(|u| Path::new(u).is_file() && crate::xtra_niagara::usmap_matches(u, paks)) else { return Ok(None) };
+    let job = (utoc.clone(), paks.to_path_buf(), PathBuf::from(&usmap));
+    if let Some(heroes) = crate::xtra_ko::natively(&format!("The hero of {mod_path}"), move || heroes_of(&job.0, &job.1, &job.2)).await? {
+        return Ok((heroes.len() == 1).then(|| heroes[0].clone()));
+    }
     let s = |p: &Path| p.to_string_lossy().to_string();
     let tool = PathBuf::new();
     let sink = NoOpProgressSink;
@@ -1108,8 +1345,61 @@ pub(crate) async fn table_hero(mod_path: &str, paks: &Path) -> Result<Option<Str
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_current_build_times_are_shown() {
+        let mut old = serde_json::to_value(super::Saved::default()).unwrap();
+        old["build_seconds"] = 600.into();
+        let mut saved: super::Saved = serde_json::from_value(old).unwrap();
+        assert_eq!(saved.build_seconds, None);
+        saved.build_seconds = Some(4);
+        let current = serde_json::to_value(saved).unwrap();
+        assert_eq!(serde_json::from_value::<super::Saved>(current).unwrap().build_seconds, Some(4));
+    }
+
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_damaged_state_file_is_kept_and_what_is_in_the_game_stays_on() {
+        let t = tempfile::tempdir().unwrap();
+        let (store, dir) = (t.path().join("repakxtra-builtins.json"), t.path().join("mods"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&files_of(&dir, SKIP_INTRO)[0], b"x").unwrap();
+        for (n, cut) in [&br#"{"skip-intro-movies":{"on":true,"built"#[..], b"", b"\0\0\0\0"].into_iter().enumerate() {
+            std::fs::write(&store, cut).unwrap();
+            assert!(read_state(&store).unwrap().is_empty());
+            let kept = t.path().join(if n == 0 { "repakxtra-builtins.json.damaged".into() } else { format!("repakxtra-builtins.json.damaged-{}", n + 1) });
+            assert_eq!(std::fs::read(kept).unwrap(), cut, "the damaged file is kept, never over an earlier one");
+            DAMAGED.store(false, std::sync::atomic::Ordering::SeqCst); // the app was closed meanwhile
+            turn_back_on(&store, &t.path().join("unplugged/mods"), &t.path().join("unplugged"));
+            turn_back_on(&store, &t.path().join("not|readable"), t.path());
+            assert!(read_state(&store).unwrap().is_empty() && !store.exists(), "the game's drive is away, or its folder cannot be read: nothing is decided");
+            assert!(DAMAGED.load(std::sync::atomic::Ordering::SeqCst), "still to do after a restart");
+            assert!(settled(&store).is_err(), "no switch is saved meanwhile");
+            turn_back_on(&store, &dir, t.path());
+            settled(&store).unwrap();
+            let all = read_state(&store).unwrap();
+            assert!(all[SKIP_INTRO].on && !all.contains_key(crate::xtra_mvp::ID));
+        }
+        assert!(xtra_builtins_notice().is_some(), "the user is told");
+        assert!(xtra_builtins_notice().is_none(), "once");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_state_file_is_never_saved_over() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let store = t.path().join("repakxtra-builtins.json");
+        update_in(&store, |all| all.entry(SKIP_INTRO.into()).or_default().on = true).unwrap();
+        // others may still delete or replace it, only reading is refused
+        let held = std::fs::File::options().read(true).share_mode(4).open(&store).unwrap();
+        assert!(update_in(&store, |all| all.entry(crate::xtra_mvp::ID.into()).or_default().on = true).is_err());
+        drop(held);
+        let all = read_state(&store).unwrap();
+        assert!(all[SKIP_INTRO].on && !all.contains_key(crate::xtra_mvp::ID));
+        assert_eq!(std::fs::read_dir(t.path()).unwrap().count(), 1, "no copy: it was not damaged");
+    }
 
     fn soft(pkg: &str, asset: &str) -> Value {
         json!({ "Value": { "AssetPath": { "PackageName": pkg, "AssetName": asset } } })
@@ -1221,7 +1511,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         files_of(&dir, SKIP_INTRO).iter().for_each(|f| std::fs::write(f, b"x").unwrap());
-        let mut s = Saved { on: false, built_for: Some("b1".into()), built_recipe: recipe(SKIP_INTRO), ..Default::default() };
+        let mut s = known(&dir, SKIP_INTRO, false, "b1");
         assert!(left_on(Some(&s), &dir, SKIP_INTRO), "off with its .pak in this install: turned off in another one");
         assert!(!left_on(None, &dir, SKIP_INTRO) && !left_on(Some(&Saved { on: true, ..s.clone() }), &dir, SKIP_INTRO));
         park(&dir, SKIP_INTRO).unwrap();
@@ -1342,6 +1632,198 @@ mod tests {
         assert!(check_flags(&[1, 1, 5], &[0, 1, 6], 1).is_err());
     }
 
+    /// One built for `build` whose files in `dir` are the ones it made.
+    fn known(dir: &Path, id: &str, on: bool, build: &str) -> Saved {
+        let sizes = files_of(dir, id).map(|f| std::fs::metadata(f).map_or(0, |m| m.len()));
+        let mut folders = serde_json::Map::new();
+        folders.insert(folder_key(dir), json!({ "built_for": build, "built_recipe": recipe(id), "sizes": sizes }));
+        serde_json::from_value(json!({ "on": on, "built_for": build, "built_recipe": recipe(id), "folders": folders })).unwrap()
+    }
+
+    #[test]
+    fn each_game_folder_knows_its_own_build_and_file_sizes() {
+        let t = tempfile::tempdir().unwrap();
+        let (one, two) = (t.path().join("One/~mods").join(FOLDER), t.path().join("Two/~mods").join(FOLDER));
+        for dir in [&one, &two] {
+            std::fs::create_dir_all(dir).unwrap();
+            files_of(dir, SKIP_INTRO).iter().for_each(|f| std::fs::write(f, "whole").unwrap());
+        }
+        let s = known(&two, SKIP_INTRO, true, "b1");
+        assert!(view(SKIP_INTRO, &s, &two, "b1").current);
+        let v = view(SKIP_INTRO, &s, &one, "b1");
+        assert!(v.on && !v.current && !v.ready, "built in the other install: this one's files are rebuilt once");
+        for torn in [1, 2] {
+            park(&two, SKIP_INTRO).unwrap();
+            assert!(view(SKIP_INTRO, &s, &two, "b1").ready, "parked and whole");
+            let f = &files_of(&two, SKIP_INTRO)[torn];
+            std::fs::write(f, "cut").unwrap();
+            assert!(!view(SKIP_INTRO, &s, &two, "b1").ready, "a cut off file is never put back");
+            unpark(&two, SKIP_INTRO).unwrap();
+            assert!(!view(SKIP_INTRO, &s, &two, "b1").current);
+            std::fs::write(f, "whole").unwrap();
+            assert!(view(SKIP_INTRO, &s, &two, "b1").current);
+        }
+        leave_out(&one, &[(SKIP_INTRO.to_string(), s)].into(), "b1", &[], || Ok(())).unwrap();
+        assert!(!files_of(&one, SKIP_INTRO)[0].exists() && files_of(&two, SKIP_INTRO)[0].exists());
+    }
+
+    #[test]
+    fn every_choice_stays_from_and_to_an_older_version() {
+        let old = r#"{"skip-intro-movies":{"on":true,"built_for":"b1","built_at":5,"summary":"done"},"attack-or-defend":{"on":false,"built_for":"b1"}}"#;
+        let mut all: HashMap<String, Saved> = serde_json::from_str(old).unwrap();
+        seen(all.get_mut(SKIP_INTRO).unwrap(), Path::new("C:/G/~mods/.repakxtra-builtin"));
+        let back: Value = serde_json::from_str(&serde_json::to_string(&all).unwrap()).unwrap();
+        assert_eq!((&back[SKIP_INTRO]["on"], &back[SKIP_INTRO]["built_for"], &back[SKIP_INTRO]["built_at"]), (&json!(true), &json!("b1"), &json!(5)));
+        assert_eq!(back["attack-or-defend"]["on"], json!(false));
+        assert!(back[SKIP_INTRO]["folders"][r"c:\g\~mods"].is_object(), "the uninstaller goes here");
+    }
+
+    #[test]
+    fn launching_without_the_wait_leaves_out_only_the_stale_ones() {
+        let d = tempfile::tempdir().unwrap();
+        for id in IDS {
+            files_of(d.path(), id).iter().for_each(|f| std::fs::write(f, id).unwrap());
+        }
+        let all: HashMap<String, Saved> = [(IDS[0], true, "old"), (IDS[1], true, "now"), (IDS[2], false, "now")].map(|(id, on, built)| (id.to_string(), known(d.path(), id, on, built))).into();
+        let open = || Err("Repak X is open too".to_string());
+        assert_eq!(leave_out(d.path(), &all, "now", &[], open).unwrap_err(), "Close Repak X, then launch again, because a built-in mod that is switched off or may not fit this game version would still load");
+        assert!(IDS.iter().all(|id| files_of(d.path(), id)[0].exists()), "nothing moves while another app may change the same files");
+        leave_out(d.path(), &all, "now", &[], || Ok(())).unwrap();
+        leave_out(d.path(), &all, "now", &[], open).unwrap(); // all current: nothing holds up the launch
+        let there = IDS.map(|id| files_of(d.path(), id)[0].exists());
+        assert_eq!(there, [false, true, false, false, false], "only the one known to fit this game stays, one with no record may be from any game version");
+        let v = view(IDS[0], &all[IDS[0]], d.path(), "now");
+        assert!(v.on && !v.current && !v.active, "still on, so the next check makes it again");
+        assert_eq!(std::fs::read_to_string(parked(d.path(), IDS[0])).unwrap(), IDS[0]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_launch_leaves_out_one_whose_record_cannot_be_read_or_is_gone() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let (store, dir) = (d.path().join("repakxtra-builtins.json"), d.path().join("mods"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let [pak, utoc, ucas] = files_of(&dir, SKIP_INTRO);
+        [&pak, &utoc, &ucas].iter().for_each(|f| std::fs::write(f, "made").unwrap());
+        update_in(&store, |all| { all.insert(SKIP_INTRO.into(), known(&dir, SKIP_INTRO, true, "now")); }).unwrap();
+        let launch = |all: HashMap<String, Saved>| leave_out(&dir, &all, "now", &[], || Ok(()));
+        launch(read_state(&store).unwrap()).unwrap();
+        assert!(pak.exists(), "one known to fit stays");
+
+        let saved = std::fs::read(&store).unwrap();
+        let held = std::fs::File::options().read(true).share_mode(4).open(&store).unwrap();
+        let playing = std::fs::File::options().read(true).share_mode(1).open(&pak).unwrap();
+        assert!(launch(read_state(&store).unwrap_or_default()).unwrap_err().starts_with("Close Marvel Rivals and any program using its mods folder, then launch again"));
+        drop(playing);
+        launch(read_state(&store).unwrap_or_default()).unwrap();
+        drop(held);
+        assert_eq!(std::fs::read(&store).unwrap(), saved, "settings that cannot be read are left as they are");
+        assert!(!pak.exists() && std::fs::read(parked(&dir, SKIP_INTRO)).unwrap() == b"made");
+        unpark(&dir, SKIP_INTRO).unwrap();
+        launch(read_state(&store).unwrap()).unwrap();
+        assert!(pak.exists(), "it comes back once they can be read");
+
+        update_in(&store, |all| all.clear()).unwrap();
+        launch(read_state(&store).unwrap()).unwrap();
+        assert!(!pak.exists(), "no entry");
+        unpark(&dir, SKIP_INTRO).unwrap();
+        std::fs::remove_file(&store).unwrap();
+        launch(read_state(&store).unwrap()).unwrap();
+        assert!(!pak.exists() && !store.exists(), "no settings file");
+    }
+
+    #[test]
+    fn one_another_app_installed_under_its_own_rank_is_known_and_never_loads_twice() {
+        let d = tempfile::tempdir().unwrap();
+        let (dir, new) = (d.path().join(FOLDER), d.path().join("new"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let named = |s: String| ["pak", "utoc", "ucas"].map(|x| dir.join(format!("{s}.{x}")));
+        let put = |set: &[PathBuf; 3], text: &str| set.iter().for_each(|f| std::fs::write(f, text).unwrap());
+        for id in IDS {
+            let (own, other) = (named(stem(id)), named(format!("repakxtra-{id}_0000001_P")));
+            let launch = |s: &Saved| leave_out(&dir, &[(id.to_string(), s.clone())].into(), "now", &[], || Ok(())).unwrap();
+            put(&other, "other");
+            assert!(is_own(&other[0]) && is_own(&other[0].with_extension("bak_repak")));
+            let s = known(&dir, id, true, "now");
+            launch(&s);
+            assert!(view(id, &s, &dir, "now").current && other[0].exists(), "{id}: one that fits is not made again");
+            launch(&known(&dir, id, true, "old"));
+            assert!(!other[0].exists() && other[0].with_extension("bak_repak").exists(), "{id}: a game update");
+            unpark(&dir, id).unwrap();
+            assert!(other[0].exists(), "{id}: back in");
+
+            put(&own, "own");
+            let s = known(&dir, id, true, "now");
+            assert!(!view(id, &s, &dir, "now").current, "{id}: one of the two has to go");
+            launch(&s);
+            assert!(!own[0].exists() && !other[0].exists(), "{id}: neither loads");
+            put(&own, "own");
+            put(&other, "other");
+            park(&dir, id).unwrap();
+            assert!(!own[0].exists() && !other[0].exists(), "{id}: off is both");
+
+            put(&other, "other");
+            ["pak", "utoc", "ucas"].iter().for_each(|x| std::fs::write(new.with_extension(x), "new").unwrap());
+            place(&new, &dir, id).unwrap();
+            assert!(own.iter().all(|f| std::fs::read(f).unwrap() == b"new") && std::fs::read_dir(&dir).unwrap().count() == 3, "{id}: a new build replaces every copy");
+            put(&other, "other");
+            remove(&dir, id).unwrap();
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "{id}: taken out");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_launch_leaves_out_one_its_setting_no_longer_wants_on_every_click() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let ids = [crate::xtra_stretch_hud::ID, crate::xtra_stretch_view::ID];
+        for id in ids { files_of(d.path(), id).iter().for_each(|f| std::fs::write(f, id).unwrap()); }
+        // the switch went back on by itself, because its file could not be moved
+        let all: HashMap<String, Saved> = ids.map(|id| (id.to_string(), known(d.path(), id, true, "now"))).into();
+        let paks = ids.map(|id| files_of(d.path(), id)[0].clone());
+        let unwanted = [ids[1].to_string()];
+        let held = std::fs::File::options().read(true).share_mode(1).open(&paks[1]).unwrap();
+        for _ in 0..2 {
+            assert!(leave_out(d.path(), &all, "now", &unwanted, || Ok(())).is_err() && paks[1].exists(), "Rivals never starts with it in");
+        }
+        drop(held);
+        leave_out(d.path(), &all, "now", &unwanted, || Ok(())).unwrap();
+        assert!(paks[0].exists() && !paks[1].exists(), "the wanted one stays");
+    }
+
+    #[test]
+    fn every_built_in_comes_out_again_and_the_game_is_as_it_was() {
+        let d = tempfile::tempdir().unwrap();
+        let (paks, new) = (d.path().join("Paks"), d.path().join("new"));
+        let dir = paks.join("~mods").join(FOLDER);
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["pakchunk0-Windows.pak", "pakchunk0-Windows.utoc", "~mods/mine_9999999_P.pak"] { std::fs::write(paks.join(f), f).unwrap(); }
+        let tree = || walkdir::WalkDir::new(&paks).into_iter().flatten().filter(|e| e.file_type().is_file()).map(|e| (e.path().to_path_buf(), std::fs::read(e.path()).unwrap())).collect::<std::collections::BTreeMap<_, _>>();
+        let before = tree();
+        let loads = |id: &str| files_of(&dir, id)[0].exists();
+        for id in IDS {
+            let make = || ["pak", "utoc", "ucas"].iter().for_each(|x| std::fs::write(new.with_extension(x), id).unwrap());
+            // a failed build has nothing to put in
+            assert!(place(&d.path().join("never-made"), &dir, id).is_err());
+            assert_eq!(tree(), before, "{id}: a failed build");
+
+            make();
+            place(&new, &dir, id).unwrap();
+            let on = tree();
+            assert!(loads(id) && on.len() == before.len() + 3 && before.iter().all(|(p, b)| on.get(p) == Some(b)), "{id}: on adds its three files and changes none");
+            park(&dir, id).unwrap();
+            assert!(!loads(id), "{id}: off");
+            unpark(&dir, id).unwrap();
+            let saved = [(id.to_string(), Saved { on: true, built_for: Some("old".into()), ..Default::default() })].into();
+            leave_out(&dir, &saved, "new", &[], || Ok(())).unwrap();
+            assert!(!loads(id), "{id}: a game update");
+            remove(&dir, id).unwrap();
+            assert_eq!(tree(), before, "{id}: taken out");
+        }
+    }
+
     #[test]
     fn a_kept_build_waits_for_the_next_try() {
         let d = tempfile::tempdir().unwrap();
@@ -1371,6 +1853,40 @@ mod tests {
         assert!(!view(SKIP_INTRO, &s, dir, "b1").gave_up, "switched on again (the error is cleared): it builds");
     }
 
+    /// Every mod in RX_MODS with the hero skin table names the same hero by both routes, and the game's table has the tool's rows, alike where the tool's are.
+    #[test]
+    #[ignore = "reads RX_MODS and RX_PAKS with RX_MI_USMAP, and needs UAssetTool and the settings of a profile"]
+    fn the_hero_of_a_skin_table_mod_is_the_tools() {
+        let var = |k: &str| PathBuf::from(std::env::var(k).expect(k));
+        let (paks, usmap) = (var("RX_PAKS"), var("RX_MI_USMAP"));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut count = 0;
+        for utoc in std::fs::read_dir(var("RX_MODS")).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "utoc")) {
+            if !crate::utoc_utils::try_read_utoc(&utoc).is_ok_and(|l| l.iter().any(|f| f.file_path.contains("MarvelHeroSkinTable"))) { continue }
+            std::env::set_var(crate::xtra_native_route::SWITCH, "0");
+            let tool = rt.block_on(table_hero(&utoc.to_string_lossy(), &paks)).unwrap();
+            let t = std::time::Instant::now();
+            let here = heroes_of(&utoc, &paks, &usmap).unwrap();
+            eprintln!("{}: the tool {tool:?}, here {here:?} in {:.2} s", utoc.display(), t.elapsed().as_secs_f32());
+            assert_eq!(tool.as_deref(), (here.len() == 1).then(|| here[0].as_str()));
+            count += 1;
+        }
+        assert!(count > 0);
+        let json = std::fs::read_dir(std::env::temp_dir().join("repak-x").join("xskinhero")).unwrap().flatten().map(|e| e.path().join("json").join(format!("{SKIN}.json"))).find(|p| p.is_file()).unwrap();
+        let json = read_json(&json).unwrap();
+        let tool: HashMap<String, Value> = json["Exports"][0]["Table"]["Data"].as_array().unwrap().iter().map(|r| (r["Name"].as_str().unwrap().into(), r["Value"].clone())).collect();
+        let key = crate::xtra_iostore_read::aes_key();
+        let bytes = crate::xtra_iostore_read::Index::stock(&paks, &key).unwrap().package(&crate::xtra_ko::game_path(SKIN), &key).unwrap();
+        let now = crate::xtra_update_types::Layouts::load(&usmap, &crate::xtra_native_route::natives(&paks, &key).unwrap()).unwrap();
+        let here = crate::xtra_update_tables::rows_of(&bytes, &now).unwrap();
+        let sorted = |mut k: Vec<String>| { k.sort(); k };
+        assert_eq!(sorted(here.keys().cloned().collect()), sorted(tool.keys().cloned().collect()));
+        for a in here.keys() {
+            for b in here.keys() { assert_eq!(here[a] == here[b], tool[a] == tool[b], "{a} and {b}") }
+        }
+        eprintln!("{count} mods, {} rows of the game's", here.len());
+    }
+
     /// builds the built-ins from the installed game into temp: needs UAssetTool.dll beside the test binary and REPAKXTRA_PAKS set
     #[test]
     #[ignore]
@@ -1384,8 +1900,8 @@ mod tests {
             std::fs::create_dir_all(work.join("out")).unwrap();
             let out = work.join("out").join(stem(id));
             let started = std::time::Instant::now();
-            let made = rt.block_on(make(Path::new("."), id, &paks, &work, &out));
-            println!("{id}: {made:?} in {:.1}s -> {}", started.elapsed().as_secs_f32(), out.display());
+            let made = rt.block_on(make(Ok(PathBuf::from(".")), id, &paks, &work, &out));
+            println!("{id}: {made:?} in {:.3}s -> {}", started.elapsed().as_secs_f32(), out.display());
             assert!(made.is_ok() && out.with_extension("utoc").exists());
         }
     }
