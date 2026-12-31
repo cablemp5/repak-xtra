@@ -24,6 +24,8 @@ fn listed(raw: &str) -> bool {
 
 // ---- Blueprints and tables ----
 
+pub(crate) const OLDER_MAPPING_UNREAD: &str = "Older game mapping unreadable:";
+
 /// What the game's copies of a mod's Blueprints and tables have that the mod's lack, by xtra_layout.rs's rules.
 pub(crate) struct Blueprints<'a> {
     pub(crate) game: &'a Game,
@@ -104,7 +106,7 @@ impl Blueprints<'_> {
                 let (told, passed) = layout((theirs, &games), (ours, &mine), &self.schema)?;
                 let build = if passed.is_empty() || told != Layout::Found(Vec::new()) { None } else {
                     // mappings that do not read could be those of its build
-                    self.older_mappings().as_ref().map_err(Clone::clone)?;
+                    self.older_mappings().as_ref().map_err(|error| format!("{OLDER_MAPPING_UNREAD} {error}"))?;
                     built_for((theirs, &games), ours, &passed, &self.schema, past())
                 };
                 Ok::<_, String>((told, build))

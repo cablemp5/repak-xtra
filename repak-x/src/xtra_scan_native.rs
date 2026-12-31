@@ -78,6 +78,14 @@ fn ask_blueprints(said: Option<Option<String>>, same_older: bool) -> bool {
 }
 
 impl Own {
+    fn remember_fallback(&mut self, check: &str, why: &str) {
+        if check == "blueprints" && why.starts_with(crate::xtra_scan_checks::OLDER_MAPPING_UNREAD) {
+            self.left.remove(check);
+        } else {
+            self.left.insert(check.to_string());
+        }
+    }
+
     fn told_with(&self, older: &[u64]) -> bool {
         self.older.as_deref() == Some(older)
     }
@@ -429,7 +437,11 @@ impl Told {
 
 /// Why the pass did not tell: what it could not read, or that it found the mod old, which it never says alone.
 fn untold(a: &HashMap<&'static str, Answer>, check: &str) -> String {
-    a.get(check).map_or("not looked at".into(), |m| m.asks.keys().next().cloned().unwrap_or_else(|| if m.old == Some(true) { format!("found old, {:?}", m.said) } else { "not told".into() }))
+    a.get(check).map_or("not looked at".into(), |m| {
+        m.asks.keys().find(|why| why.starts_with(crate::xtra_scan_checks::OLDER_MAPPING_UNREAD))
+            .or_else(|| m.asks.keys().next()).cloned()
+            .unwrap_or_else(|| if m.old == Some(true) { format!("found old, {:?}", m.said) } else { "not told".into() })
+    })
 }
 
 fn tell(now: &Now, builds: Option<&crate::xtra_broken::AssetBuilds>, state: &(impl Fn(&str) -> Option<(u64, u64)> + Sync), j: &Job, a: &HashMap<&'static str, Answer>) -> Told {
@@ -646,7 +658,7 @@ fn save(now: &Now, older: &[u64], jobs: Vec<Job>, found: &HashMap<PathBuf, HashM
         }
         for (check, why) in &t.left {
             *left.entry(format!("{check}: {why}")).or_default() += 1;
-            o.left.insert((*check).to_string());
+            o.remember_fallback(check, why);
         }
         own.mods.insert(key, o);
         mods.push((utoc, stamps, t));
@@ -1034,6 +1046,15 @@ mod tests {
         let left = |key: &str| { let o = &kept.mods[key]; (o.left.iter().map(String::as_str).collect::<Vec<_>>(), o.disputed) };
         assert_eq!(left("c:/m/a_p.utoc"), (vec![MARKS_AGAIN], true), "its classes are asked over a listing the tool saved");
         assert_eq!(left("c:/m/b_p.utoc"), (vec!["marks", "meshes"], true), "the other mod's stay");
+    }
+
+    #[test]
+    fn an_unreadable_older_mapping_does_not_make_blueprint_fallback_permanent() {
+        let mut own: Own = serde_json::from_str(r#"{"utoc":"u","files":"f","build":"b","mapping":"m","left":[],"disputed":false}"#).unwrap();
+        own.remember_fallback("blueprints", "Older game mapping unreadable: ended early");
+        assert!(!own.left.contains("blueprints"));
+        own.remember_fallback("blueprints", "unsupported package");
+        assert!(own.left.contains("blueprints"));
     }
 
     #[test]

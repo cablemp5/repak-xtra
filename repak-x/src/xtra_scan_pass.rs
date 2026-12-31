@@ -17,7 +17,7 @@ use crate::xtra_zen::{Name, Package};
 
 const SWITCH: &str = "REPAKXTRA_SCAN_PASS";
 /// Raised whenever a reader or a rule here changes what it answers: part of every answer's key.
-pub(crate) const READER: u32 = 6;
+pub(crate) const READER: u32 = 7;
 /// The most package bytes held at once, whatever the number of workers.
 const BYTES: usize = 256 << 20;
 /// The most bytes kept for later, of the game's packages and as much again of packages waiting for a name.

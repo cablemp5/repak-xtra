@@ -151,8 +151,10 @@ export type FixOptions = {
 
 /** A newer mapping always waits. With an older mapping, changed counts the files a newer patch rewrote. */
 export type UsmapWait = { usmap: number; game: number; changed: number }
+export const compareMappingBuild = (mapping?: number | null, game?: number | null) =>
+  mapping && game ? Math.sign(mapping - game) : null
 /** an older USMAP reads every property after an inserted one under the wrong name, silently; only changed files make a mod wait */
-export const usmapWaitText = (w: UsmapWait) => w.usmap > w.game
+export const usmapWaitText = (w: UsmapWait) => compareMappingBuild(w.usmap, w.game) === 1
   ? `The saved USMAP is for game build ${w.usmap}. Select the USMAP for the installed game build ${w.game} to update it.`
   : `The game update changed ${plural(w.changed, 'file')} it rebuilds, and the saved USMAP (game build ${w.usmap}) would read ${w.changed === 1 ? 'it' : 'them'} wrong. It can be updated once the USMAP for game build ${w.game} is out.`
 
