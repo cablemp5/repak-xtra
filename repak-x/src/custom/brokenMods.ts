@@ -136,12 +136,13 @@ export const VERDICTS_CHANGED = 'xtra-verdicts-changed'
 export const verdictsChanged = () => emit(VERDICTS_CHANGED).catch(() => {})
 export const mappingsChanged = async () => {
   await emit(VERDICTS_CHANGED, 'mappings').catch(() => {})
-  await rescanVerdicts('mappings')
+  await rescanAfterMappings()
 }
 
 /** Scan sends it: the Library runs every check again; force names the mods whose records were dropped and must be read fresh */
 export const VERDICTS_RESCAN = 'xtra-verdicts-rescan'
-export const rescanVerdicts = (reason?: 'mappings') => emit(VERDICTS_RESCAN, reason ?? []).catch(() => {})
+export const rescanVerdicts = () => emit(VERDICTS_RESCAN, []).catch(() => {})
+export const rescanAfterMappings = () => emit(VERDICTS_RESCAN, 'mappings').catch(() => {})
 export const rescanForced = (force: string[]) => emit(VERDICTS_RESCAN, force)
 export const SCAN_FINDINGS = 'repakxtra-scan-findings'
 /** a Mod Updater Scan that stopped with mods left: Resume scans those again; any other run scans every mod and drops them */
