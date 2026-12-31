@@ -1429,7 +1429,9 @@ impl Mappings {
     /// `paths`: today's mappings first, then the older ones in any order.
     fn load(paths: &[PathBuf]) -> Result<Mappings, String> {
         let read = spread(paths, |p| stored_by(p));
-        let (read, beside): (Vec<_>, Vec<_>) = read.into_iter().collect::<Result<Vec<_>, _>>()?.into_iter().unzip();
+        let (read, beside): (Vec<_>, Vec<_>) = read.into_iter().enumerate()
+            .map(|(index, layout)| if index == TODAY { layout } else { Ok(layout.unwrap_or_default()) })
+            .collect::<Result<Vec<_>, _>>()?.into_iter().unzip();
         let steady = stored_alike(&beside) && !crate::xtra_usmap_diff::moved_lately().contains(USER_DATA);
         let (mut maps, mut layouts) = (Vec::new(), Vec::<Layout>::new());
         for (path, read) in paths.iter().zip(read) {
@@ -2061,6 +2063,20 @@ mod tests {
         assert_ne!(one.values, two.values, "the material it names");
         assert_eq!(r(&[head(0, 1), word(2), zeros]), Err(Stop::Raw), "a flag of 2");
         assert_eq!(r(&[head(0, 1), word(0), head(0, 1), vec![0; 40]]), Err(Stop::Unsure("a value read only by the tool")), "a stored path");
+    }
+
+    #[test]
+    fn a_cut_off_older_mapping_leaves_the_current_file_available() {
+        let temp = tempfile::tempdir().unwrap();
+        let current = temp.path().join("5.3.2-4300021+++x.usmap");
+        let older = temp.path().join("5.3.2-4265000+++x.usmap");
+        let minimal = [&[0xc4, 0x30, 0, 0][..], &12u32.to_le_bytes(), &12u32.to_le_bytes(), &[0; 12]].concat();
+        std::fs::write(&current, minimal).unwrap();
+        std::fs::write(&older, [0xc4, 0x30]).unwrap();
+        let mappings = Mappings::load(&[current, older]).unwrap();
+        assert_eq!(mappings.maps.len(), 2);
+        assert_eq!(mappings.maps[0].build, 4300021);
+        assert!(mappings.maps[1].layout.is_none());
     }
 
     #[test]
