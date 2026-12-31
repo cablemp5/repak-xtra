@@ -159,8 +159,8 @@ fn recipe(id: &str) -> u32 {
     match id {
         // 3: the warning widget hidden as well as shortened. 4: its texts, images, and bar blacked out and collapsed too
         SKIP_INTRO => 4,
-        // 1: the hidden overlays carry the whole data of the game's own hidden material
-        crate::xtra_mvp::ID => 1,
+        // 1: the hidden overlays carry the whole data of the game's own hidden material. 2: no white flash where the still was
+        crate::xtra_mvp::ID => 2,
         // 1: every step of a goal and its announcement, not only the main goal
         crate::xtra_attack_defend::ID => 1,
         _ => 0,
