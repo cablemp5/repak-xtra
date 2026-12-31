@@ -574,6 +574,27 @@ fn saved_depot_list() -> Option<Vec<(u64, String, String)>> {
     serde_json::from_str(&std::fs::read_to_string(saved_list_store()).ok()?).ok()
 }
 
+pub(crate) fn retry_mappings(usmap: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let Some(build) = usmap_build(usmap) else { return String::new() };
+    let mut id = std::collections::hash_map::DefaultHasher::new();
+    crate::xtra_vfx::usmap_hash(usmap).hash(&mut id);
+    let mut local: Vec<_> = std::fs::read_dir(crate::vfx_updater::commands::managed_usmap_dir()).into_iter().flatten().flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            if !name.ends_with(".usmap") || usmap_build(&name)? >= build { return None }
+            let meta = entry.metadata().ok()?;
+            Some((name, meta.len(), meta.modified().ok()?))
+        }).collect();
+    local.sort_unstable();
+    local.hash(&mut id);
+    let mut catalog = saved_depot_list().unwrap_or_default();
+    catalog.retain(|(b, ..)| *b < build);
+    catalog.sort_unstable();
+    catalog.hash(&mut id);
+    format!("{:016x}", id.finish())
+}
+
 /// Where the depot's files download from: its listing's download URL is this and the file name.
 const DEPOT_FILES: &str = "https://raw.githubusercontent.com/SpaceDepot/rivals-depot/main/usmap/";
 
@@ -1325,16 +1346,18 @@ struct EffectFolders {
 type EffectOutcome = Result<usize, (String, bool)>;
 
 async fn rebuild_effects(
-    rels: &[String], dirs: EffectFolders, current: Option<&str>, candidates: Vec<OlderUsmap>,
+    rels: &[String], dirs: EffectFolders, current: Option<&str>, candidates: Option<Vec<OlderUsmap>>,
     native: Option<(PathBuf, PathBuf, PathBuf)>, emit: &(impl Fn(usize, String) + Sync), progress: &dyn VfxProgressSink,
 ) -> Result<Vec<EffectResult>, String> {
     let mut results: Vec<_> = rels.iter().map(|r| {
         let have = dirs.game_json.join(format!("{r}.json")).is_file() && dirs.game.join(format!("{r}.uasset")).is_file();
-        EffectResult { outcome: (!have).then(|| Err(("The game's copy could not be read".into(), true))), ..Default::default() }
+        let why = if !have { Some("The game's copy could not be read") } else if candidates.is_none() { Some("The list of older game mappings could not be read") } else { None };
+        EffectResult { outcome: why.map(|why| Err((why.into(), true))), ..Default::default() }
     }).collect();
     let mut read_any = false;
     std::fs::create_dir_all(&dirs.work).map_err(|e| e.to_string())?;
     let staged = tempfile::tempdir_in(&dirs.work).map_err(|e| e.to_string())?;
+    let candidates = candidates.unwrap_or_default();
     let count = candidates.len() + usize::from(current.is_some());
     let maps = current.into_iter().map(|_| None).chain(candidates.into_iter().map(Some));
     for (n, candidate) in maps.enumerate() {
@@ -1369,16 +1392,22 @@ async fn rebuild_effects(
         let temp = tempfile::tempdir_in(&dirs.work).map_err(|e| e.to_string())?;
         let (input, json) = (temp.path().join("mod"), temp.path().join("mod_json"));
         stage_links(&dirs.source, &input, &left)?;
-        let interrupted = crate::vfx_updater::uasset_tool::convert_json_batch(&PathBuf::new(), &map, &input.to_string_lossy(), &json.to_string_lossy(), progress)
-            .await.is_err_and(|e| !e.finished);
+        let error = crate::vfx_updater::uasset_tool::convert_json_batch(&PathBuf::new(), &map, &input.to_string_lossy(), &json.to_string_lossy(), progress).await.err();
+        let mut names = HashMap::new();
+        for rel in &left { *names.entry(rel.rsplit('/').next().unwrap_or(rel).to_lowercase()).or_insert(0) += 1; }
         let (batch, rels, stage) = (dirs.clone(), rels.to_vec(), staged.path().to_path_buf());
         let left: std::collections::HashSet<String> = left.into_iter().collect();
         results = tauri::async_runtime::spawn_blocking(move || {
             use rayon::prelude::*;
             let mut results = results;
             rels.par_iter().zip(&mut results).enumerate().filter(|(_, (r, _))| left.contains(*r)).for_each(|(i, (r, result))| {
-                let Ok(m) = read_json(&json.join(format!("{r}.json"))) else {
-                    result.unavailable |= interrupted;
+                let path = json.join(format!("{r}.json"));
+                let m = read_json(&path).ok().filter(|json| json["Exports"].is_array());
+                let Some(m) = m else {
+                    let name = r.rsplit('/').next().unwrap_or(r);
+                    let unique = names.get(&name.to_lowercase()) == Some(&1);
+                    let absent = path.try_exists().is_ok_and(|exists| !exists);
+                    result.unavailable |= !(absent && error.as_ref().is_some_and(|e| e.rejected(&format!("{name}.uasset"), unique)));
                     return;
                 };
                 let read = || -> Result<_, String> {
@@ -1458,7 +1487,10 @@ pub(crate) async fn run(game_paks: &str, usmap: &str, mod_extract: &Path, files:
     let (gx, gj) = game_copies(game_paks, usmap, &rels, work, vanilla, progress).await?;
     lap("game copies", &mut since);
     let current = usmap_behind(usmap, Path::new(game_paks)).is_some().then_some(usmap);
-    let candidates = older_usmaps(build, None).await;
+    let candidates = match mappings_before(build).await {
+        Some(all) => Some(older_among(&all, None, OLDER_DEPTH).await),
+        None => None,
+    };
     let native = mod_utoc.filter(|_| crate::xtra_native_route::enabled()).map(|p| (PathBuf::from(game_paks), PathBuf::from(usmap), p.to_path_buf()));
     let dirs = EffectFolders { source: mod_extract.into(), out: out.into(), work: work.into(), game: gx, game_json: gj };
     let done = rebuild_effects(&rels, dirs, current, candidates, native, &emit, progress).await?;
@@ -1491,6 +1523,20 @@ pub async fn xtra_vfx_niagara(window: Window, game_paks: String, usmap_path: Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn unavailable_mapping_list_is_not_a_completed_search() {
+        let root = tempfile::tempdir().unwrap();
+        let p = root.path();
+        std::fs::write(p.join("effect.json"), "{}").unwrap();
+        std::fs::write(p.join("effect.uasset"), "stock").unwrap();
+        let dirs = EffectFolders { source: p.into(), out: p.join("out"), work: p.join("work"), game: p.into(), game_json: p.into() };
+        let outcome = |r: Vec<EffectResult>| r.into_iter().next().unwrap().outcome.unwrap().unwrap_err().1;
+        let progress = crate::vfx_updater::progress::NoOpProgressSink;
+        let effects = ["effect".into()];
+        assert!(outcome(rebuild_effects(&effects, dirs.clone(), None, None, None, &|_, _| {}, &progress).await.unwrap()));
+        assert!(!outcome(rebuild_effects(&effects, dirs, None, Some(vec![]), None, &|_, _| {}, &progress).await.unwrap()));
+    }
 
     #[test]
     fn only_a_whole_path_that_brought_nothing_is_asked_again_by_name() {
@@ -1733,7 +1779,7 @@ mod tests {
             let candidates = mappings.iter().filter(|(build, _)| *build < now).take(OLDER_DEPTH)
                 .map(|(_, path)| OlderUsmap { path: path.clone(), url: None }).collect();
             tauri::async_runtime::block_on(async {
-                let results = rebuild_effects(&rels, dirs.clone(), None, candidates, None, &|_, _| {}, &progress).await.unwrap();
+                let results = rebuild_effects(&rels, dirs.clone(), None, Some(candidates), None, &|_, _| {}, &progress).await.unwrap();
                 let mut by_build: std::collections::BTreeMap<u64, Vec<String>> = Default::default();
                 let mut left: HashMap<&str, usize> = HashMap::new();
                 for ((r, rel), old) in results.iter().zip(&rels).zip(before) {

@@ -12,7 +12,15 @@ export const needLine = (n: number, updated: number, turnsOff: boolean) =>
     !turnsOff ? '' : n === 1 ? ' If it cannot be repaired, it is turned off.' : ' Any that cannot be repaired are turned off.'}`
 
 export const WAITS = "The game's new files are not out yet. They usually arrive within a day."
-export const PARTLY = 'Some effects look like the normal game.'
+export const PARTLY = 'Some mod files were left out.'
+
+export function omittedText({ left, ownGame, animations }: { left: number; ownGame: number; animations: number }): string {
+  return [
+    left && `Left out ${plural(left, 'Niagara file')} made for an older game build. The game uses its own effects for those files for now.`,
+    ownGame && `Could not carry ${plural(ownGame, 'Niagara file')}. The game uses its own effects for those files.`,
+    animations && `Left out ${plural(animations, 'Animation Blueprint')} made for an older game build. The game uses its own for those files.`,
+  ].filter(Boolean).join(' ')
+}
 
 /** What became of `n` mods that can't be updated, and the one thing to do about them. */
 export function cantText(n: number, off = 0, risky = 0): string {
@@ -63,10 +71,11 @@ if (import.meta.env.DEV) {
   is(needLine(1, 0, true), 'It may crash the game. If it cannot be repaired, it is turned off.')
   is(say({ phase: 'running', at: 3, name: 'Lime' }), 'Updating 3 of 5 | Lime')
   is(say({ fixed: 5 }), '5 mods updated | You are ready to play.')
-  is(say({ fixed: 2, total: 2, partial: 1 }), '1 mod updated, 1 partially updated | Some effects look like the normal game.')
-  is(say({ fixed: 1, total: 2, partial: 1, waiting: 1 }), "1 mod partially updated | Some effects look like the normal game. 1 waits for the game's new files.")
+  is(say({ fixed: 2, total: 2, partial: 1 }), '1 mod updated, 1 partially updated | Some mod files were left out.')
+  is(say({ fixed: 1, total: 2, partial: 1, waiting: 1 }), "1 mod partially updated | Some mod files were left out. 1 waits for the game's new files.")
   is(say({ fixed: 1, total: 1 }), 'Your mod is updated | You are ready to play.')
-  is(say({ fixed: 1, total: 1, partial: 1 }), 'Your mod is partially updated | Some effects look like the normal game.')
+  is(say({ fixed: 1, total: 1, partial: 1 }), 'Your mod is partially updated | Some mod files were left out.')
+  is(omittedText({ left: 0, ownGame: 0, animations: 2 }), 'Left out 2 Animation Blueprints made for an older game build. The game uses its own for those files.')
   is(say({}), 'All 5 mods are up to date | You are ready to play.')
   is(say({ total: 2, waiting: 2 }), "No mods were changed | They wait for the game's new files.")
   const fails = (p: Partial<Progress>) => say({ phase: 'failed', ...p })

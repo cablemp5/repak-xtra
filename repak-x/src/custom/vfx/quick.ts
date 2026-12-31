@@ -11,6 +11,7 @@ import { readFilter } from './filter'
 import { fixInUpdater, openUpdater, sendReport, utocOf } from './handoff'
 import { NEVER_TOUCH, NEVER_UNSURE, plainToastError, readAhead, readAheadDone, STEPS, fixVfxMod, isPartialRepair, repairOutcome, type VfxReport } from './pipeline'
 import { failText } from './failureText'
+import { omittedText } from './updaterText'
 import { claimRun, newRunToken, readKeepEncrypted, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, runLock, updateFree } from './prefs'
 import { modStem } from '../loadoutIdentity'
 import { markOwn } from '../ownChanges'
@@ -161,14 +162,13 @@ export function resultToast(r: VfxReport, name: string, alert: Alert, path: stri
   if (r.decrypted) {
     alert.showAlert({ color: 'success', duration: 6000, title: `Decrypted: ${name}`, description: "The game's Season 11 check can read it now. The encrypted copy is kept for 7 days in", link: RECENTLY_DELETED })
   } else if (r.status === 'fixed' && r.placed) {
-    const warned = r.warnings.length, left = r.counts.left, partial = isPartialRepair(r)
-    const where = left ? 'The original is off and kept for a full update later.' : r.placed.trashed ? 'The original is in Recently deleted.' : r.placed.turnedOff ? 'The original is off.' : ''
+    const warned = r.warnings.length, partial = isPartialRepair(r)
+    const where = r.counts.left ? 'The original is off and kept for a full update later.' : r.placed.trashed ? 'The original is in Recently deleted.' : r.placed.turnedOff ? 'The original is off.' : ''
     alert.showAlert({
-      color: warned || partial ? 'warning' : 'success', duration: warned || partial ? 0 : 6000, title: `${repairOutcome(r)}: ${name}`, action: show, link: !left && r.placed.trashed ? RECENTLY_DELETED : undefined,
+      color: warned || partial ? 'warning' : 'success', duration: warned || partial ? 0 : 6000, title: `${repairOutcome(r)}: ${name}`, action: show, link: r.placed.trashed ? RECENTLY_DELETED : undefined,
       description: [
         r.counts.updated ? `Rebuilt ${plural(r.counts.updated, 'asset')}.` : '',
-        left ? `Left out ${plural(left, 'Niagara file')} made for an older game build, so those effects show their usual colors.` : '',
-        r.counts.ownGame ? `${plural(r.counts.ownGame, 'Niagara file')} could not be carried and ${r.counts.ownGame === 1 ? 'shows' : 'show'} the game's own colors.` : '',
+        omittedText(r.counts),
         r.gray ? `${plural(r.gray, 'material')} may show gray in the game.` : '',
         where, warned ? `${plural(warned, 'warning')} in the report.` : '',
       ].filter(Boolean).join(' '),

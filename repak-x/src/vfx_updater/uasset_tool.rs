@@ -365,11 +365,22 @@ pub async fn convert_uassets_to_json(
 
 pub(crate) struct JsonBatchError {
     pub(crate) why: String,
-    pub(crate) finished: bool,
+    errors: Vec<String>,
 }
 
 impl From<String> for JsonBatchError {
-    fn from(why: String) -> Self { Self { why, finished: false } }
+    fn from(why: String) -> Self { Self { why, errors: Vec::new() } }
+}
+
+impl JsonBatchError {
+    pub(crate) fn rejected(&self, file: &str, unique_name: bool) -> bool {
+        // The converter reports both decode and output errors using only the file's base name.
+        unique_name && self.errors.iter().filter_map(|error| error.strip_prefix(file)?.strip_prefix(": ")).any(|reason| {
+            reason.starts_with("Failed to find a valid property for schema index ")
+                || reason.starts_with("Failed to find a valid schema for parent name ")
+                || reason.starts_with("Unknown property type: ")
+        })
+    }
 }
 
 pub(crate) async fn convert_json_batch(
@@ -480,8 +491,9 @@ pub(crate) async fn convert_json_batch(
                 } else {
                     format!("Batch conversion failed: {} (first errors: {})", response.message, sample)
                 };
-                let finished = response.data.as_ref().and_then(|d| d.get("fail_count")).and_then(serde_json::Value::as_u64).is_some();
-                return Err(JsonBatchError { why, finished });
+                let errors = response.data.as_ref().and_then(|d| d.get("errors")).and_then(|e| e.as_array())
+                    .into_iter().flatten().filter_map(|e| e.as_str().map(str::to_owned)).collect();
+                return Err(JsonBatchError { why, errors });
             }
         }
         Err(e) => {
@@ -1340,6 +1352,18 @@ pub fn is_updatable_class(class_name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_converter_write_failure_does_not_prove_the_mapping_cannot_read() {
+        let e = JsonBatchError { why: String::new(), errors: vec![
+            "NS_A.uasset: Access to the path 'NS_A.json' is denied.".into(),
+            "NS_B.uasset: Failed to find a valid property for schema index 47 in the class NiagaraSystem".into(),
+        ] };
+        assert!(!e.rejected("NS_A.uasset", true));
+        assert!(e.rejected("NS_B.uasset", true));
+        assert!(!e.rejected("NS_B.uasset", false));
+        assert!(!e.rejected("NS_C.uasset", true));
+    }
 
     #[test]
     fn pack_stage_keeps_mixed_packages_and_map_sidecars() {

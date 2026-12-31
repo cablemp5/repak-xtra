@@ -2237,15 +2237,16 @@ pub(crate) async fn broken_mods(updater_list: Option<bool>, judged: Option<bool>
                     installed_mods.contains(&base(&newer)) && crate::xtra_stamp::of_in(&stamps, &newer).is_some_and(|s| s.current(game_updated, &build))
                 })
         };
-        // A stable refusal needs changed game files or mappings before the kept original is useful again.
+        // A stable refusal needs a change to the game, decoder or mappings before the kept original is useful again.
         let full_possible = crate::xtra_niagara::saved_usmap_matches(&paks);
-        let current_mappings = usmap_name();
+        let current_mappings = std::sync::OnceLock::new();
         let can_finish = |path: &Path| {
             let stem = crate::xtra_bundle::stem_of(path);
             full_possible
                 && crate::xtra_vfx::partial_stem(&stem).eq_ignore_ascii_case(&stem)
                 && installed_mods.contains(&base(&path.with_file_name(format!("{}.pak", crate::xtra_vfx::original_stem(&stem)))))
-                && crate::xtra_stamp::of_in(&stamps, path).is_none_or(|s| s.can_retry_effects(game_updated, &build, &current_mappings))
+                && crate::xtra_stamp::of_in(&stamps, path).is_none_or(|s| s.can_retry_effects(game_updated, &build,
+                    current_mappings.get_or_init(|| crate::vfx_updater::commands::saved_usmap_path().map(|u| crate::xtra_niagara::retry_mappings(&u)).unwrap_or_default())))
         };
         // every mod that has a container has it listed for class marks (class_marks_of)
         use rayon::prelude::*;
@@ -2310,7 +2311,7 @@ pub(crate) async fn broken_mods(updater_list: Option<bool>, judged: Option<bool>
                 let never = || never_update_at(&path, &build) == Some(true);
                 // and its original is judged itself, off too: no update of it will take its place, and a switch starts no new check
                 let fixed = || has_fix(&path) && !never();
-                if can_finish(&path) && !never() {
+                if can_finish(&path) && never_update_at(&path, &build) == Some(false) {
                     return Some(Verdict {
                         path: p.clone(),
                         kind: "vfx",

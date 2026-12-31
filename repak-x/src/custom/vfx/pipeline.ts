@@ -19,7 +19,10 @@ export type VfxStatus = 'fixed' | 'nothing' | 'failed' | 'cancelled' | 'mappings
 /** a refusal in plain words (the game, Repak X, a backup, a file in use); null for any other error */
 export const refusal = (e: unknown) => String(e).match(/\[refused\] (?:\[never\] )?([\s\S]*)/)?.[1] ?? null
 export const incompleteAssets = (r: Pick<VfxReport, 'counts' | 'assets'>) =>
-  r.counts.left + r.counts.ownGame + r.counts.unreadable + r.assets.filter(a => a.kind === 'failed').length
+  omittedAssets(r) + r.counts.unreadable + r.assets.filter(a => a.kind === 'failed').length
+
+const omittedEffects = (r: Pick<VfxReport, 'counts'>) => r.counts.left + r.counts.ownGame
+const omittedAssets = (r: Pick<VfxReport, 'counts'>) => omittedEffects(r) + (r.counts.animations ?? 0)
 
 /** an installed update clears the Needs update flag, partial ones too; an original left on keeps its flag, since it can still crash */
 export const repairedPaths = (r: VfxReport): string[] =>
@@ -103,7 +106,7 @@ export type VfxReport = {
   assets: AssetResult[]
   warnings: string[]
   /** counts: left is Niagara files for an older build, relaid is materials rewritten to today's layout, ownGame is not carried, for good */
-  counts: { updated: number; same: number; added: number; passed: number; left: number; ownGame: number; unreadable: number; changes: number; relaid: number }
+  counts: { updated: number; same: number; added: number; passed: number; left: number; ownGame: number; animations: number; unreadable: number; changes: number; relaid: number }
   ms: number
   steps: { step: number; ms: number }[]
 }
@@ -322,13 +325,13 @@ export async function fixVfxMod(o: FixOptions): Promise<VfxReport> {
     const why = never ? NEVER_TOUCH : NEVER_UNSURE
     o.log?.(why, 'warning')
     return { mod: o.modPath, name: stem(o.modPath).replace(/(_\d+)?_P$/i, ''), status: 'refused', ...(never ? { never } : {}), error: why, assets: [], warnings: [],
-      counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [] }
+      counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, animations: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [] }
   }
   const direct = Boolean(o.decryptOnly) && !o.keepEncrypted && !o.outputDir
   const t0 = performance.now()
   const report: VfxReport = direct
     ? { mod: o.mainPath ?? o.modPath, name: stem(o.modPath).replace(/(_\d+)?_P$/i, ''), status: 'nothing', assets: [], warnings: [],
-        counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [] }
+        counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, animations: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [] }
     : await rebuild(o)
   // a rebuild that found nothing forgets the last outcome once it is known that a decrypt does not follow, or that it worked
   const forget = () => direct || o.outputDir || report.status === 'failed' || report.status === 'refused' ? undefined
@@ -390,7 +393,7 @@ async function attempt(o: FixOptions, engineOn: boolean, alone = false): Promise
   const log = o.log ?? (() => {})
   const t0 = performance.now()
   const report: VfxReport = { mod: o.mainPath ?? o.modPath, name: stem(o.modPath).replace(/(_\d+)?_P$/i, ''), status: 'failed', assets: [], warnings: [],
-    counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [] }
+    counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, animations: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [] }
   let step = 0, stepAt = t0
   let correctedNamesOnly = false
   let linkedOnly = false
@@ -646,7 +649,7 @@ async function attempt(o: FixOptions, engineOn: boolean, alone = false): Promise
     const staleAnims = new Set((anims.length ? await invoke<string[]>('xtra_vfx_stale', { modPath: from, gamePaks: o.gamePaksPath, files: anims.map(rel) }) : []).map(assetKey))
     if (staleAnims.size) {
       for (const a of report.assets) if (staleAnims.has(assetKey(rel(a.path)))) {
-        report.counts.passed--; report.counts.ownGame++
+        report.counts.passed--; report.counts.animations++
         a.kind = 'left'; a.detail = "An Animation Blueprint the game rebuilt since the mod was made. Left out, so the game's own plays: nothing here can rebuild it."
       }
       keep = keep.filter(p => !staleAnims.has(assetKey(rel(p))))
@@ -680,7 +683,7 @@ async function attempt(o: FixOptions, engineOn: boolean, alone = false): Promise
       keep = keep.filter(p => !done.has(assetKey(rel(p))))
       if (done.size) log(`Merged ${plural(done.size, 'table')} onto the game's new ${done.size === 1 ? 'one' : 'ones'}.`)
     }
-    const allStale = () => `Not updated: everything it changes is ${plural(report.counts.left + report.counts.ownGame, 'file')} made for an older game build that could not be rebuilt, and the game can crash on them. Turn the mod off until its author updates it.`
+    const allStale = () => `Not updated: everything it changes is ${plural(omittedAssets(report), 'file')} made for an older game build that could not be rebuilt, and the game can crash on them. Turn the mod off until its author updates it.`
     // only stale files the old mappings cannot rebuild: it waits for the new ones (never a failure) when they are behind
     const staleOrWait = () => { if (wait) { report.status = 'mappings'; report.error = `Not updated yet. Its Niagara files can be rebuilt once the USMAP for game build ${wait.game} is out.`; log(report.error, 'warning') } else report.error = allStale() }
     const copied = keep.filter(p => !isAsIs(p)) // the pack takes the others from the mod itself
@@ -897,11 +900,12 @@ async function attempt(o: FixOptions, engineOn: boolean, alone = false): Promise
       else {
         check() // the last moment a cancel keeps the original as it was
         // assets not rebuilt keep the original, turned off, since a later update starts from it; a damaged copy never becomes the original
+        const partial = isPartialRepair(report)
         const retainOriginal = missing > 0
-        report.placed = await invoke<Placed>('xtra_vfx_place', { source: src, sourceSnapshot, selected: o.modPath, selectedSnapshot, stagedBase: base, stagedSnapshot, turnOffOriginal: retainOriginal || (o.turnOffOriginal ?? true), keepName: o.keepName ?? true, trashOriginal: !retainOriginal && (from !== src || (o.trashOriginal ?? false)), partial: report.counts.left + report.counts.ownGame > 0, automatic: Boolean(o.automatic) })
+        report.placed = await invoke<Placed>('xtra_vfx_place', { source: src, sourceSnapshot, selected: o.modPath, selectedSnapshot, stagedBase: base, stagedSnapshot, turnOffOriginal: retainOriginal || (o.turnOffOriginal ?? true), keepName: o.keepName ?? true, trashOriginal: !retainOriginal && (from !== src || (o.trashOriginal ?? false)), partial: omittedAssets(report) > 0, automatic: Boolean(o.automatic) })
         const installed = report.placed
         // Turned off earlier because it could crash: restore the safe update to its original state.
-        const enabledSnapshot = kept && installed.fixedSnapshot && /\.bak_repak$/i.test(installed.fixed)
+        const enabledSnapshot = !partial && kept && installed.fixedSnapshot && /\.bak_repak$/i.test(installed.fixed)
           ? await invoke<string>('xtra_vfx_turn_on', { modPath: installed.fixed, snapshot: installed.fixedSnapshot }).catch(e => { log(`It stays off: ${refusal(e) ?? String(e)}`, 'warning'); return null })
           : null
         if (enabledSnapshot) {
@@ -912,7 +916,7 @@ async function attempt(o: FixOptions, engineOn: boolean, alone = false): Promise
         report.output = report.placed.fixed
         // xtra_stamp reads the installed files to date the update, so the run folder can retire alongside it.
         ending = endRun()
-        if (installed.fixedSnapshot) await invoke('xtra_vfx_stamp', { modPath: installed.fixed, snapshot: installed.fixedSnapshot, gamePaks: o.gamePaksPath, usmapPath: o.usmapPath, gameUpdated: buildAt || null, generation, repair: { partial: isPartialRepair(report), retryEffects: report.counts.left > 0 } }).catch(e => log(`Could not stamp the update: ${e}`, 'warning'))
+        if (installed.fixedSnapshot) await invoke('xtra_vfx_stamp', { modPath: installed.fixed, snapshot: installed.fixedSnapshot, gamePaks: o.gamePaksPath, usmapPath: o.usmapPath, gameUpdated: buildAt || null, generation, repair: { partial, effectsOmitted: omittedEffects(report) > 0, retryEffects: report.counts.left > 0 } }).catch(e => log(`Could not stamp the update: ${e}`, 'warning'))
         if (report.placed.warning) warn(report.placed.warning)
       }
       correctedNamesOnly = namesOnly && !asIs
@@ -932,7 +936,7 @@ async function attempt(o: FixOptions, engineOn: boolean, alone = false): Promise
         report.error = `${plural(report.counts.unreadable, 'asset')} could not be read, so it is not known whether ${report.counts.unreadable === 1 ? 'it needs' : 'they need'} rebuilding. If the USMAP in Advanced is current, a newer copy of the mod may be needed.`
         return report // failed: the mod stays as it was
       }
-      if (report.counts.left || report.counts.ownGame || report.counts.relaid || tablesUpdated || (o.policy === 'bestEffort' && report.counts.unreadable)) {
+      if (omittedAssets(report) || report.counts.relaid || tablesUpdated || (o.policy === 'bestEffort' && report.counts.unreadable)) {
         await rebuildNiagara()
         // the rebuilt Niagara files, or at least the rest without the stale ones, which no longer crashes the game
         if (keep.length || niagaraDone || tablesUpdated) await packAndPlace()
@@ -1132,7 +1136,7 @@ async function attempt(o: FixOptions, engineOn: boolean, alone = false): Promise
     if (own.length) await invoke('vfx_copy_uasset_files', { sourcePaths: own, sourceBaseDir: dirs.modExtract, destBaseDir: dirs.finalUassets })
     log(`Rebuilt ${plural(report.counts.updated, 'asset')} with ${plural(report.counts.changes, 'edit')}, ${report.counts.same} match the game, ${report.counts.added} are the mod's own.`)
 
-    const linksOnly = () => moved > 0 && (report.counts.same > 0 || swapped > 0) && (keep.length > 0 || swapped > 0) && !report.counts.left && !report.counts.ownGame
+    const linksOnly = () => moved > 0 && (report.counts.same > 0 || swapped > 0) && (keep.length > 0 || swapped > 0) && !omittedAssets(report)
     // an incomplete rebuild is not placed: one failed or unread asset may be the one that broke, so the mod stays as it was
     const failedN = report.assets.filter(a => a.kind === 'failed').length
     if ((failedN || report.counts.unreadable || report.warnings.length) && strict) {
@@ -1175,7 +1179,7 @@ async function attempt(o: FixOptions, engineOn: boolean, alone = false): Promise
     }
     // nothing rebuilt or left out, only kept: the "update" would be the original again, under a new name
     const onlySwapped = swapped && !report.counts.updated && !report.counts.same && !report.counts.left && !niagaraDone && !relaidKept
-    const unchanged = !report.counts.updated && !report.counts.added && !niagaraDone && !relaidKept && !((report.counts.left || report.counts.ownGame) && keep.length)
+    const unchanged = !report.counts.updated && !report.counts.added && !niagaraDone && !relaidKept && !(omittedAssets(report) && keep.length)
     linksNeeded = Boolean(onlySwapped || unchanged) && linksOnly()
     if (!linksNeeded && onlySwapped) {
       report.status = 'nothing'
@@ -1183,7 +1187,7 @@ async function attempt(o: FixOptions, engineOn: boolean, alone = false): Promise
       return report
     }
     if (!linksNeeded && unchanged) {
-      if (report.counts.left || report.counts.ownGame) { staleOrWait(); return report }
+      if (omittedAssets(report)) { staleOrWait(); return report }
       if (report.warnings.length) { report.error = 'Not updated: preserving all creator edits could not be verified. Review the asset report. The original was not changed.'; return report }
       // every material and blueprint was read and matches the game (anything else stopped above): it works as it is
       if (report.counts.same || swapped) {
@@ -1295,7 +1299,8 @@ if (import.meta.env.DEV) {
   const relaid = new Set(['a/b', 'c'])
   console.assert(relaidSuffix('x/a/b', relaid) && relaidSuffix('x/c', relaid) && !relaidSuffix('xa/b', relaid) && !relaidSuffix('a/b', relaid), 'rewritten paths match only after a slash')
   console.assert(mayDrawGray('c', 'material_instance', relaid) && !mayDrawGray('c', 'blueprint', relaid), 'a kept blueprint is not told as a gray material')
-  const sample: VfxReport = { mod: '', name: '', status: 'fixed', assets: [], warnings: [], counts: { updated: 0, same: 0, added: 0, passed: 1, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 1 }, ms: 0, steps: [] }
+  const sample: VfxReport = { mod: '', name: '', status: 'fixed', assets: [], warnings: [], counts: { updated: 0, same: 0, added: 0, passed: 1, left: 0, ownGame: 0, animations: 0, unreadable: 0, changes: 0, relaid: 1 }, ms: 0, steps: [] }
+  console.assert(isPartialRepair({ ...sample, counts: { ...sample.counts, animations: 1 } }), 'an omitted Animation Blueprint makes the result partial')
   console.assert(repairOutcome({ ...sample, counts: { ...sample.counts, ownGame: 1 } }) === 'Partially updated', 'a permanent effect omission is visible in the update title')
   const placed = { fixed: 'updated.pak', source: 'old.pak', original: 'old.bak_repak', turnedOff: true, replaced: true }
   console.assert(repairedPaths({ ...sample, placed }).join() === 'updated.pak,old.bak_repak', 'an installed update clears itself and its original')

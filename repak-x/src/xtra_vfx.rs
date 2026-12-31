@@ -1012,7 +1012,7 @@ fn unmarked(stem: &str) -> (&str, &str) {
     (["_BROKEN", "_ORIGINAL", "_PARTIAL"].iter().fold(b, |b, m| strip_marker(b, m)), p)
 }
 
-/// `<name>_PARTIAL<priority>`: an update that left out Niagara files made for an older game build.
+/// `<name>_PARTIAL<priority>`: an incomplete update whose original is kept.
 pub(crate) fn partial_stem(stem: &str) -> String {
     let (b, p) = unmarked(stem);
     format!("{b}_PARTIAL{p}")
@@ -1157,22 +1157,36 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     // repakxtra: a mod's files come from xtra_bundle::owner, so another mod's file never sits under its name (an older tool's X.pak.bak_repak is X.pak's)
     let files = |s: &str| crate::xtra_bundle::bundle_files(&dir.join(s));
     let was_on = dir.join(format!("{stem}.pak")).exists();
+    let eq = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    if partial && eq(&partial_stem(&stem), &stem) {
+        return Err(crate::xtra_ops::refused("A partial update needs the original copy beside it. This copy was left as it is. Restore the original or install it again before updating."));
+    }
+    let picked = if let Some((_, selected, _, _)) = expected.filter(|_| partial) {
+        let name = crate::xtra_bundle::stem_of(selected);
+        if !selected.parent().is_some_and(|parent| crate::xtra_bundle::same_name(parent, dir)) || (!eq(&name, &stem) && !own(source, selected)) {
+            return Err(crate::xtra_ops::refused("The selected copy could not be matched to its original, so both were left as they are."));
+        }
+        let main = crate::xtra_vfx_names::main_file(selected)?;
+        Some((name, main.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pak"))))
+    } else { None };
     // a full update made from a kept original takes the partial update's place, on or off like it
     let kept_original = original_stem(&stem).eq_ignore_ascii_case(&stem);
     let from_kept = !partial && kept_original;
     let base = if from_kept { unmarked(&stem).0.to_string() + unmarked(&stem).1 } else { stem.clone() };
     // full or partial again, the new update replaces the partial one beside the kept original, on or off like it
-    let superseded = kept_original.then(|| partial_stem(&stem)).filter(|s| !files(s).is_empty());
+    let superseded = picked.as_ref().filter(|(name, _)| !eq(name, &stem)).map(|(name, _)| name.clone())
+        .or_else(|| kept_original.then(|| partial_stem(&stem)).filter(|s| !files(s).is_empty()));
     let update_on = superseded.as_ref().map_or(was_on, |s| dir.join(format!("{s}.pak")).exists());
-    let (target, kept) = if partial && partial_stem(&stem).eq_ignore_ascii_case(&stem) {
-        (stem.clone(), stem.clone()) // a partial update made again from itself: it replaces itself, _ORIGINAL stays as it is
-    } else if partial {
+    let (target, kept) = if partial {
         (partial_stem(&stem), original_stem(&stem))
     } else if keep_name {
         (unbroken_stem(&base), broken_stem(&base))
     } else {
         (fixed_stem_among(&base, &stems_in(dir)), base.clone())
     };
+    if partial && !eq(&kept, &stem) && !files(&kept).is_empty() {
+        return Err(crate::xtra_ops::refused(format!("An original copy named {kept} is already in the mods folder. Both copies were left as they are. Move one aside before updating.")));
+    }
     // repakxtra: a plain-named update is never retired for a marked original, since nothing saved says which one it came from
     // Known limit: updated again after its first update took the plain name, the new one goes in under the marked name beside it
     let plain_original = without_unsupported(&stem).is_some_and(|o| !files(&o).is_empty());
@@ -1183,9 +1197,14 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
     };
     let trash_original = trash_original && !partial;
     // made again from the original: the update it replaces is on or off, and the new one follows it
-    let update_on = if superseded.is_none() && !target.eq_ignore_ascii_case(&stem) && !files(&target).is_empty() { dir.join(format!("{target}.pak")).exists() } else { update_on };
-    let eq = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
-    // an update made again from itself (a _PARTIAL one): the new one replaces it
+    let update_on = if let Some((_, on)) = &picked {
+        if !on && (was_on || at(&target, "pak").is_file()) {
+            return Err(crate::xtra_ops::refused("Another copy is on, so both were left as they are. Pick the copy that is on, or turn it off before updating."));
+        }
+        *on
+    } else if superseded.is_none() && !eq(&target, &stem) && !files(&target).is_empty() {
+        at(&target, "pak").is_file()
+    } else { update_on };
     let replace = eq(&target, &kept);
     let turn_off = (turn_off_original || trash_original || partial) && was_on && !replace;
     let off = files(&stem).iter().filter(|p| p.extension().is_some_and(|x| x == "bak_repak")).count();
@@ -1548,8 +1567,8 @@ pub(crate) fn place_with(source: &Path, staged_base: &Path, turn_off_original: b
         }
     };
     let p = |p: &Path| p.to_string_lossy().to_string();
-    // loadouts and tags move from the copy they held: the partial update a full one replaced, else the original
-    let (from, from_on) = superseded.map_or((stem, was_on), |s| (s, update_on));
+    // Loadouts and tags follow the selected copy for a partial update.
+    let (from, from_on) = picked.unwrap_or_else(|| superseded.map_or((stem, was_on), |s| (s, update_on)));
     let source = at(&from, if from_on { "pak" } else { "bak_repak" });
     let placed = Placed { fixed_snapshot, original_snapshot, fixed: p(&main), source: p(&source), original: p(&original), turned_off: turn_off, replaced: !existing.is_empty(), trashed, warning };
     Ok((placed, from, vec![dest, kept]))
@@ -3695,6 +3714,60 @@ mod tests {
         assert_eq!(std::fs::read_to_string(mods.join("B_PARTIAL_9999999_P.pak")).unwrap(), "p2");
         assert_eq!(std::fs::read_to_string(mods.join("B_ORIGINAL_9999999_P.bak_repak")).unwrap(), "original");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_lone_partial_keeps_its_only_copy() {
+        for on in [false, true] {
+            for keep_name in [false, true] {
+                for trash_original in [false, true] {
+                    let (root, mods) = folder("lone-partial", &[]);
+                    let source = mods.join("A_PARTIAL_9999999_P.utoc");
+                    let files = [&source, &source.with_extension("ucas"), &source.with_extension(if on { "pak" } else { "bak_repak" })];
+                    for file in files { touch(file, "only copy"); }
+                    let result = place(&source, &root.join("stage/out"), true, keep_name, trash_original, true, &root.join("trash"));
+                    assert!(result.is_err_and(|e| e.contains("original copy")));
+                    for file in files { assert_eq!(std::fs::read_to_string(file).unwrap(), "only copy"); }
+                    assert_eq!(std::fs::read_dir(&mods).unwrap().count(), 3);
+                    assert!(!root.join("trash").exists());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_partial_update_follows_the_selected_copy() {
+        for (source_name, selected_name) in [("A", "A"), ("A_BROKEN", "A"), ("A_ORIGINAL", "A_PARTIAL"), ("A_BROKEN", "A_BROKEN"), ("A_ORIGINAL", "A_ORIGINAL")] {
+            for on in [false, true] {
+                for keep_name in [false, true] {
+                    for trash_original in [false, true] {
+                        let (root, mods) = folder("partial-selection", &[]);
+                        let toc = |name| mods.join(format!("{name}_9999999_P.utoc"));
+                        let source = toc(source_name);
+                        let selected = toc(selected_name);
+                        let ext = if on { "pak" } else { "bak_repak" };
+                        for (path, main, contents) in [(&source, if source == selected { ext } else { "bak_repak" }, "original"), (&selected, ext, if source == selected { "original" } else { "selected" })] {
+                            for part in ["utoc", "ucas", main] { touch(&path.with_extension(part), contents); }
+                        }
+                        let stage = root.join("stage/out");
+                        touch(&stage.with_extension("pak"), "new");
+                        let snapshot = crate::xtra_vfx_names::snapshot_at;
+                        let result = place_with(&source, &stage, true, keep_name, trash_original, true, &root.join("trash"),
+                            Some((&snapshot(&source).unwrap(), &selected, &snapshot(&selected).unwrap(), &snapshot(&stage.with_extension("utoc")).unwrap())), &door_of, &|_, _| true);
+                        let (placed, ..) = result.unwrap();
+                        let label = format!("{source_name}/{selected_name}, on={on}, keep_name={keep_name}, trash={trash_original}");
+                        let enabled: Vec<_> = std::fs::read_dir(&mods).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "pak")).collect();
+                        assert_eq!(enabled.len(), usize::from(on), "{label}");
+                        assert_eq!(std::fs::read_to_string(&placed.fixed).unwrap(), "new", "{label}");
+                        assert_eq!(Path::new(&placed.fixed).extension().unwrap(), ext, "{label}");
+                        if on { assert!(crate::xtra_bundle::same_name(&enabled[0], Path::new(&placed.fixed)), "{label}"); }
+                        for part in ["utoc", "ucas", "bak_repak"] {
+                            assert_eq!(std::fs::read_to_string(toc("A_ORIGINAL").with_extension(part)).unwrap(), "original", "{label}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -264,7 +264,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
         if (a.modPath === linked || a.modPath === dirs.stage + '/fixed.utoc') return 'verified output'
         if (a.modPath === 'Original.utoc') return 'retained original'
         return scenario.replaceAfter && calls.includes(scenario.replaceAfter) ? 'replacement' : 'listed'
-      case 'vfx_extract_mod_assets': return [dirs.modExtract + '/' + rel + '.uasset', ...(scenario.niagara ? [dirs.modExtract + '/NS_Fixture.uasset'] : []), ...(scenario.unreadable ? [dirs.modExtract + '/' + rel + 'B.uasset'] : []), ...(scenario.mixed ? [dirs.modExtract + '/Marvel/Content/X/SK_Extra.uasset'] : [])]
+      case 'vfx_extract_mod_assets': return [dirs.modExtract + '/' + rel + '.uasset', ...(scenario.niagara ? [dirs.modExtract + '/NS_Fixture.uasset'] : []), ...(scenario.animation ? [dirs.modExtract + '/ABP_Fixture.uasset'] : []), ...(scenario.unreadable ? [dirs.modExtract + '/' + rel + 'B.uasset'] : []), ...(scenario.mixed ? [dirs.modExtract + '/Marvel/Content/X/SK_Extra.uasset'] : [])]
       case 'xtra_vfx_pak_half': return []
       case 'xtra_vfx_classes':
         if (scenario.unlisted && calls.filter(c => c === cmd).length <= scenario.unlisted) return null
@@ -274,7 +274,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
         if (scenario.layout === 'throws') throw Error('Fixture relayout failed')
         return { files: scenario.relayout ? [rel] : [], failed: scenario.layout === 'failed' ? [rel] : [], unread: [], untold: ['untold', 'offline'].includes(scenario.layout) ? [rel] : [],
           complete: !scenario.layout, noUsmap: scenario.layout === 'offline' }
-      case 'xtra_vfx_stale': return scenario.table ? [rel + '.uasset'] : scenario.niagara === 'current' ? [] : ['NS_Fixture.uasset']
+      case 'xtra_vfx_stale': return scenario.table ? [rel + '.uasset'] : scenario.animation ? ['ABP_Fixture.uasset'] : scenario.niagara === 'current' ? [] : ['NS_Fixture.uasset']
       case 'xtra_vfx_old_layout': return []
       case 'xtra_vfx_niagara': return { ready: true, files: [{ file: 'NS_Fixture.uasset', error: scenario.niagara === 'rebuilt' ? undefined : 'Fixture omission', edits: 1, retry: scenario.niagara === 'retry' }] }
       case 'xtra_vfx_detect': return { [dirs.modExtract + '/' + rel + '.uasset']: scenario.table ? { kind: 'other', class: 'DataTable' } : { kind: scenario.passOnly ? 'other' : 'material_instance', class: 'MaterialInstanceConstant' }, ...(scenario.unreadable ? { [dirs.modExtract + '/' + rel + 'B.uasset']: { kind: 'other', class: null, error: 'Fixture unreadable' } } : {}) }
@@ -329,7 +329,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
         assert.equal(a.source, scenario.retained && !scenario.own ? 'Original.utoc' : 'Fixture.utoc')
         assert.equal(a.gamePaks, 'fixture')
         if (!scenario.outputDir) assert.equal(a.staged, linked || dirs.stage + '/fixed.utoc')
-        assert.deepEqual(Array.from(a.omitted), scenario.moved && sameParameters && !scenario.table && !scenario.passOnly && !scenario.current && !scenario.asIs ? [rel + '.uasset'] : scenario.niagara && !['rebuilt', 'current'].includes(scenario.niagara) ? ['NS_Fixture.uasset'] : [])
+        assert.deepEqual(Array.from(a.omitted), scenario.moved && sameParameters && !scenario.table && !scenario.passOnly && !scenario.current && !scenario.asIs ? [rel + '.uasset'] : scenario.animation ? ['ABP_Fixture.uasset'] : scenario.niagara && !['rebuilt', 'current'].includes(scenario.niagara) ? ['NS_Fixture.uasset'] : [])
         assert.deepEqual(Array.from(a.added), linked && !scenario.ownOnly ? ['Marvel/Content/X/MI_Linked.uasset'] : [])
         assert.deepEqual(Array.from(a.gameBulk), scenario.niagara === 'rebuilt' ? ['NS_Fixture.uasset'] : [])
         if (scenario.unnamed) return 'Some files in the original mod have no names and could not be compared with the update.'
@@ -342,7 +342,14 @@ async function repair(policy, sameParameters = false, scenario = {}) {
         assert.equal(a.automatic, Boolean(scenario.automatic), 'an update nobody asked for says so')
         if (scenario.refused) throw scenario.refused
         placement = a; return { fixed: 'Fixture.pak', source: 'Fixture.pak', original: 'Fixture.bak_repak', fixedSnapshot: 'placed', originalSnapshot: 'kept' }
-      case 'xtra_vfx_stamp': clearances.push(a.snapshot); assert.equal(a.generation, 'initial'); return
+      case 'xtra_vfx_stamp':
+        clearances.push(a.snapshot); assert.equal(a.generation, 'initial')
+        if (scenario.animation || ['retry', 'permanent'].includes(scenario.niagara)) {
+          assert.equal(a.repair.partial, true)
+          assert.equal(a.repair.effectsOmitted, !scenario.animation)
+          assert.equal(a.repair.retryEffects, scenario.niagara === 'retry')
+        }
+        return
       case 'xtra_vfx_no_update':
         clearances.push(a.snapshot)
         assert.equal(a.generation, 'initial')
@@ -529,13 +536,18 @@ for (const niagara of ['retry', 'permanent']) {
   const result = await repair('bestEffort', false, { niagara })
   assert.equal(result.report.status, 'fixed')
   assert.ok(result.calls.indexOf('xtra_vfx_no_update') > result.calls.indexOf('xtra_vfx_place'), 'an installed partial repair clears Needs update too')
-  assert.equal(result.placement.partial, niagara === 'retry', 'only retryable Niagara omissions request the retry marker')
+  assert.equal(result.placement.partial, true, 'all Niagara omissions keep an original beside the partial')
   assert.equal(result.placement.trashOriginal, false, 'omitted content retains its original')
   // strict: the same partial is refused, the mod stays as it was
   const strict = await repair('strict', false, { niagara })
   assert.equal(strict.report.status, 'failed')
   assert.ok(!strict.calls.includes('xtra_vfx_place') && strict.report.strictOnly, 'strict rejects a partial candidate, Retry in Best effort offered')
 }
+const omittedBlueprint = await repair('bestEffort', false, { animation: true })
+assert.equal(omittedBlueprint.report.status, 'fixed', omittedBlueprint.report.error)
+assert.equal(omittedBlueprint.report.counts.animations, 1)
+assert.equal(omittedBlueprint.report.counts.ownGame, 0)
+assert.equal(omittedBlueprint.placement.partial, true)
 // verification fails: never installed (this fixture's warning stops Strict before it, so Best effort is the case)
 for (const policy of ['bestEffort']) {
   const result = await repair(policy, false, { unverified: true })

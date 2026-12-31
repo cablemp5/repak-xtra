@@ -17,7 +17,11 @@ pub(crate) struct Stamp {
     #[serde(default)]
     retry_effects: bool,
     #[serde(default)]
+    effects_omitted: Option<bool>,
+    #[serde(default)]
     mappings: String,
+    #[serde(default)]
+    reader: String,
     /// the game's newest patch build then (0 when its containers name none)
     pub game_build: u64,
     /// when the game was last updated then (seconds): what the date checks compare with
@@ -36,7 +40,8 @@ impl Stamp {
     }
 
     pub(crate) fn can_retry_effects(&self, now: u64, generation: &str, mappings: &str) -> bool {
-        self.retry_effects || !self.current(now, generation) || self.mappings != mappings
+        self.effects_omitted != Some(false) && (self.retry_effects || !self.current(now, generation)
+            || self.mappings != mappings || self.reader != crate::xtra_vfx::parser_id())
     }
 }
 
@@ -94,10 +99,11 @@ pub(crate) fn made_in(all: &HashMap<String, Stamp>, mod_path: &Path, written: u6
 
 /// pipeline.ts, once an update is placed: stamps it with the game and the USMAP it was made with.
 #[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct RepairStamp {
     partial: bool,
     retry_effects: bool,
+    effects_omitted: bool,
 }
 
 #[tauri::command(async)]
@@ -111,7 +117,9 @@ pub fn xtra_vfx_stamp(mod_path: String, snapshot: String, game_paks: String, usm
         generation,
         partial: repair.partial,
         retry_effects: repair.retry_effects,
-        mappings: crate::xtra_broken::usmap_id(&usmap_path),
+        effects_omitted: Some(repair.effects_omitted),
+        mappings: if repair.effects_omitted { crate::xtra_niagara::retry_mappings(&usmap_path) } else { String::new() },
+        reader: if repair.effects_omitted { crate::xtra_vfx::parser_id().to_owned() } else { String::new() },
         game_build: crate::xtra_vfx::game_cl(paks).unwrap_or(0),
         game_updated: game_updated.unwrap_or_else(|| crate::xtra_broken::game_containers(paks).iter().map(|c| c.2).max().unwrap_or(0)),
         usmap_build: crate::xtra_niagara::usmap_build(&usmap_path).unwrap_or(0),
@@ -185,6 +193,18 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_from_an_older_reader_does_not_hide_the_update() {
+        let old: Stamp = serde_json::from_str(r#"{"bundle":[1,2],"game_build":1,"game_updated":500,"usmap_build":1,"generation":"stock","mappings":"map-a","partial":true,"effects_omitted":true,"reader":"older-reader"}"#).unwrap();
+        assert!(old.can_retry_effects(500, "stock", "map-a"));
+    }
+
+    #[test]
+    fn a_blueprint_only_omission_is_never_an_effects_retry() {
+        let blueprint: Stamp = serde_json::from_str(r#"{"bundle":[1,2],"game_build":1,"game_updated":500,"usmap_build":1,"generation":"stock","mappings":"map-a","partial":true,"effects_omitted":false}"#).unwrap();
+        assert!(!blueprint.can_retry_effects(501, "new stock", "map-b"));
+    }
+
+    #[test]
     fn rescanning_reads_partial_from_the_stamp_without_a_retry_name() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("A_UPDATED_9999999_P.pak");
@@ -193,7 +213,8 @@ mod tests {
         }
         let stamp: Stamp = serde_json::from_value(serde_json::json!({
             "bundle": crate::xtra_vfx_names::current_stamp(&path).unwrap(),
-            "generation": "stock", "game_build": 1, "game_updated": 500, "usmap_build": 1, "partial": true, "mappings": "map-a"
+            "generation": "stock", "game_build": 1, "game_updated": 500, "usmap_build": 1, "partial": true, "mappings": "map-a",
+            "reader": crate::xtra_vfx::parser_id(), "effects_omitted": true
         })).unwrap();
         assert!(!stamp.can_retry_effects(500, "stock", "map-a"));
         assert!(stamp.can_retry_effects(500, "stock", "map-b"));
@@ -214,7 +235,7 @@ mod tests {
         std::fs::write(a.with_extension("utoc"), b"toc").unwrap();
         std::fs::write(&a, b"pak").unwrap();
         std::fs::write(a.with_extension("ucas"), b"payload").unwrap();
-        let s = Stamp { bundle: Some(crate::xtra_vfx_names::current_stamp(&a).unwrap()), game_build: 3984769, game_updated: 500, usmap_build: 3984769, generation: "stock".into(), partial: false, retry_effects: false, mappings: String::new() };
+        let s = Stamp { bundle: Some(crate::xtra_vfx_names::current_stamp(&a).unwrap()), game_build: 3984769, game_updated: 500, usmap_build: 3984769, generation: "stock".into(), partial: false, retry_effects: false, effects_omitted: Some(false), mappings: String::new(), reader: String::new() };
         put(&store, &a, s.clone()).unwrap();
         let path = a.to_string_lossy().to_string();
         let made = |now, generation| made_with(&load(&store), &[path.clone(), "gone.pak".into()], now, generation, &|_, _| false);

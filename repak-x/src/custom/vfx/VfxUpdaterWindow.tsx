@@ -13,7 +13,7 @@ import { renameSource } from '../nexusSource'
 import Checkbox from '../../components/ui/Checkbox'
 import { openSettings } from '../showInLibrary'
 import { FIXED_EVENT, PROGRESS_EVENT, STOP_EVENT, onHandoff, onReport, takeHandoff, takeReport, updaterInFront, utocOf, type Fixed, type Progress } from './handoff'
-import { PARTLY, WAITS, cantText, patchDay, plural, progressText } from './updaterText'
+import { PARTLY, WAITS, cantText, omittedText, patchDay, plural, progressText } from './updaterText'
 import { canRetry, failText } from './failureText'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, setUpdateActive, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
 import { NEVER_TOUCH, leftOut, neverStates, STEPS, failedNext, fixVfxMod, isPartialRepair, neverTouched, readAhead, readAheadDone, refusal, repairOutcome, runsAhead, type AssetKind, type FixOptions, type VfxReport } from './pipeline'
@@ -138,13 +138,10 @@ const KIND_ORDER: AssetKind[] = ['failed', 'left', 'unreadable', 'added', 'updat
 const KIND_LABEL: Record<AssetKind, string> = { updated: 'Rebuilt', same: 'Match the game', added: 'The mod\'s own', passed: 'Kept as they were', left: 'Left out', unreadable: 'Could not be read', failed: 'Not updated' }
 /** An update that left out Niagara files made for an older game build: it works, without those effects' colors */
 const statusText = (r: VfxReport) => (r.turnedOff && r.status !== 'fixed' ? `${r.counts.relaid ? 'Not updated' : 'May crash'}, turned off` : r.status === 'fixed' || r.status === 'failed' || r.status === 'mappings' || r.status === 'refused' ? repairOutcome(r) : STATUS[r.status])
-const leftText = (r: VfxReport) => `Left out ${plural(r.counts.left, 'effect file')} made for an older game build, so the game uses its own and ${r.counts.left === 1 ? 'that effect shows' : 'those effects show'} their usual colors.`
-/** Niagara files the update could not carry with today's USMAP: the game's own effect, for good (a partial repair). */
-const ownText = (r: VfxReport) => (r.counts.ownGame ? `${plural(r.counts.ownGame, 'asset')} could not be carried, so ${r.counts.ownGame === 1 ? 'that effect shows' : 'those effects show'} the game's own colors.` : '')
 const bare = (path: string) => modStem(fileName(path)).replace(/(_\d+)?_P$/i, '') // a mod's name, no priority suffix
 /** A result with no rebuild behind it. */
 const bareReport = (mod: { utoc: string; name: string }, status: VfxReport['status'], more: Partial<VfxReport> = {}): VfxReport => ({ mod: mod.utoc, name: mod.name, status, assets: [], warnings: [],
-  counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [], ...more })
+  counts: { updated: 0, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, animations: 0, unreadable: 0, changes: 0, relaid: 0 }, ms: 0, steps: [], ...more })
 /** A failed mod with no report this session: its kept outcome, or the _UNSUPPORTED mark an older Mod Updater gave it. */
 const savedFailure = (mod: { utoc: string; name: string }, o?: Outcome) => bareReport(mod, 'failed',
   { error: o?.error || 'An older version of the Mod Updater could not update it and renamed it _UNSUPPORTED. Its name stays as it is.', strictOnly: o?.next === 'best', next: o?.next as VfxReport['next'] })
@@ -156,7 +153,7 @@ function placedText(r: VfxReport) {
   if (!p) return r.output ? `Saved as ${fileName(r.output)}.` : ''
   const kept = bare(p.original)
   const where = p.trashed ? 'is in Recently deleted' : p.turnedOff ? 'is off' : 'is beside it'
-  if (/_ORIGINAL$/i.test(kept)) return `Saved as ${bare(p.fixed)}. The original is off and kept as ${kept}, for a full update later.`
+  if (/_ORIGINAL$/i.test(kept)) return `Saved as ${bare(p.fixed)}. The original is off and kept as ${kept}.`
   return (/_BROKEN$/i.test(kept) ? `It kept the mod's name. The original, ${kept}, ${where}.` : `Saved as ${bare(p.fixed)}. The original ${where}.`)
     + (p.replaced ? ' An earlier copy is in Recently deleted.' : '')
 }
@@ -174,7 +171,7 @@ function Report({ r, on }: { r: VfxReport; on: boolean }) {
   return (
     <div className="vf-report">
       {r.status === 'fixed'
-        ? <p className="vf-note">{r.counts.updated ? `Rebuilt ${r.counts.updated.toLocaleString()} of ${plural(r.assets.length, 'asset')} with ${plural(r.counts.changes, 'edit')}. ` : ''}{r.counts.left ? `${leftText(r)} ` : ''}{ownText(r) ? `${ownText(r)} ` : ''}{placedText(r)}</p>
+        ? <p className="vf-note">{[r.counts.updated ? `Rebuilt ${r.counts.updated.toLocaleString()} of ${plural(r.assets.length, 'asset')} with ${plural(r.counts.changes, 'edit')}.` : '', omittedText(r.counts), placedText(r)].filter(Boolean).join(' ')}</p>
         : null}
       {r.status === 'mappings' && !r.turnedOff && <p className="vf-note">No replacement was installed. The original keeps its name and loadouts, and is {on ? 'on' : 'off'} as before.</p>}
       {warningList}
