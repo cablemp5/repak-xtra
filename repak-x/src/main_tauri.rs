@@ -8640,6 +8640,22 @@ impl std::io::Write for RollingLog {
     }
 }
 
+/// Says when a line was logged, so it is on disk a moment later: a native crash or a kill never reaches the panic hook.
+struct Logged<W> {
+    to: W,
+    line: std::sync::mpsc::SyncSender<()>,
+}
+impl<W: std::io::Write> std::io::Write for Logged<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.to.write(buf)?;
+        let _ = self.line.try_send(()); // full: the next flush takes this line too
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.to.flush()
+    }
+}
+
 fn setup_logging() {
     // Try exe-relative Logs folder first
     let log_dir = log_dir();
@@ -8667,6 +8683,8 @@ fn setup_logging() {
     // unbuffered File turned every line into its own syscall while holding that
     // lock -- which also serialised the parallel mod scan on the logger.
     let buffered_log_file = std::io::BufWriter::with_capacity(64 * 1024, final_log_file);
+    let (line, lines) = std::sync::mpsc::sync_channel(1);
+    let buffered_log_file = Logged { to: buffered_log_file, line };
 
     // The file sink used to run at Debug in every build, so release users paid
     // the full cost of scan-time diagnostics. Debug detail stays in debug builds.
@@ -8686,6 +8704,8 @@ fn setup_logging() {
         WriteLogger::new(file_level, Config::default(), buffered_log_file),
     ]);
 
+    std::thread::spawn(move || while lines.recv().is_ok() { log::logger().flush(); });
+
     // Buffering means a crash would otherwise drop the tail of the log, which is
     // exactly the part worth having. Flush it before the default hook prints.
     let default_hook = std::panic::take_hook();
@@ -8693,6 +8713,32 @@ fn setup_logging() {
         log::logger().flush();
         default_hook(info);
     }));
+}
+
+#[cfg(test)]
+mod log_tests {
+    // its own process: the logger is the whole process's
+    #[test]
+    fn a_line_is_in_the_log_file_while_the_app_still_runs() {
+        const CHILD: &str = "REPAKXTRA_TEST_LOG";
+        if std::env::var_os(CHILD).is_none() {
+            let out = crate::hidden_command(std::env::current_exe().unwrap())
+                .args(["--nocapture", "--exact", "log_tests::a_line_is_in_the_log_file_while_the_app_still_runs"])
+                .env(CHILD, "1").output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+            return;
+        }
+        super::setup_logging();
+        let last = format!("the last line of {}", std::process::id());
+        log::info!("{last}");
+        let log = super::log_dir().join("repakx.log");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !std::fs::read_to_string(&log).unwrap_or_default().contains(&last) {
+            assert!(std::time::Instant::now() < until, "it is still only in memory");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] // repakxtra: Deserialize for xtra_details_cache
