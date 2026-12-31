@@ -1338,10 +1338,8 @@ async fn rebuild_effects(
         let temp = tempfile::tempdir_in(&dirs.work).map_err(|e| e.to_string())?;
         let (input, json) = (temp.path().join("mod"), temp.path().join("mod_json"));
         stage_links(&dirs.source, &input, &left)?;
-        if to_json(&map, &input, &json, progress).await.is_err() {
-            unavailable = true;
-            continue;
-        }
+        // The converter can write complete JSON for other files before reporting an unreadable one.
+        unavailable |= to_json(&map, &input, &json, progress).await.is_err();
         let (batch, rels) = (dirs.clone(), rels.to_vec());
         let left: std::collections::HashSet<String> = left.into_iter().collect();
         results = tauri::async_runtime::spawn_blocking(move || {
