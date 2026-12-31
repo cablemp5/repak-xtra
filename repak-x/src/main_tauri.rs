@@ -4609,6 +4609,21 @@ mod toggle_and_delete_tests {
     }
 
     #[test]
+    fn a_mod_with_only_a_skin_table_still_needs_a_layout_check() {
+        let mut details: super::ModDetails = serde_json::from_value(serde_json::json!({
+            "mod_name": "Skin table", "mod_type": "Skin", "character_name": "", "category": "", "character_id": "",
+            "file_count": 1, "total_size": 7, "files": [], "is_iostore": true,
+            "is_encrypted": false, "has_blueprint": false, "is_hybrid": false
+        })).unwrap();
+        for table in ["MarvelHeroSkinTable", "MarvelSummonedSkinTable"] {
+            details.files = vec![format!("Marvel/Content/Marvel/Data/DataTable/{table}.uasset")];
+            assert!(details.has_layout_package());
+        }
+        details.files = vec!["Marvel/Content/Marvel/Characters/1016/Textures/T_Skin.uasset".into()];
+        assert!(!details.has_layout_package());
+    }
+
+    #[test]
     fn library_reads_leave_the_complete_file_list_for_other_commands() {
         let dir = tempfile::tempdir().unwrap();
         let main = dir.path().join("Sample.pak");
@@ -8772,6 +8787,11 @@ struct ModDetails {
 }
 
 impl ModDetails {
+    /// A mod can carry a saved layout in a table without containing a Blueprint.
+    fn has_layout_package(&self) -> bool {
+        self.has_blueprint || self.files.iter().any(|file| crate::xtra_layout::layout_package(file))
+    }
+
     /// repakxtra: its .utoc is the half that could not be listed: no check has anything to read. (Without its .pak half a check still
     /// finds what it finds, and clears nothing.)
     fn unread(&self) -> bool {

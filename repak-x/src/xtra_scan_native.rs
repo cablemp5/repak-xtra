@@ -357,7 +357,7 @@ fn jobs(now: &Now, older: &[u64], mod_paths: &[String], scanned: &HashSet<String
             },
             effects: open("effects") && asked && details.category == "VFX" && !effects.contains_key(&stamps.effects),
             materials: open("materials") && asked && crate::xtra_vfx_check::scan_miss(&materials, &utoc, now.game, &now.build).is_some(),
-            blueprints: open("blueprints") && details.has_blueprint && ask_blueprints(crate::xtra_layout::found_now(&blueprints, &utoc, now.game, &now.mapping, &now.build), ours.is_some_and(|o| o.told_with(older))),
+            blueprints: open("blueprints") && details.has_layout_package() && ask_blueprints(crate::xtra_layout::found_now(&blueprints, &utoc, now.game, &now.mapping, &now.build), ours.is_some_and(|o| o.told_with(older))),
             meshes: open("meshes") && crate::xtra_mesh::scan_pass::wanted((&meshes, &tried), &utoc, &details.files, (&now.build, &now.mapping)),
             animations: open("animations") && packages.iter().any(|k| crate::xtra_broken::is_animation(k)) && crate::xtra_anims::told(&animations, &utoc, &anims_id).is_none(),
             textures: open("textures") && unchecked(&utoc),

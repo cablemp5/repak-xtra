@@ -2354,7 +2354,7 @@ pub(crate) async fn broken_mods(updater_list: Option<bool>, judged: Option<bool>
                     // an update found nothing to rebuild in it (this file, this game): judged like one with its fix beside it
                     fixed: fixed(),
                     cleared: found == Some(false),
-                    has_blueprint: details.has_blueprint,
+                    has_blueprint: details.has_layout_package(),
                     old_anims: crate::xtra_anims::found(&anims, &utoc, &anims_id),
                     listed: listed && !details.unlisted,
                     old_layout: details.category == "VFX" && crate::xtra_niagara::known_old_layout(&path, &niagara_layouts),

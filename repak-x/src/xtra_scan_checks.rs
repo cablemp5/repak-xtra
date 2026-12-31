@@ -46,10 +46,6 @@ const BATCH: usize = 400;
 impl Blueprints<'_> {
     /// The packages compared, in the batches they are compared in.
     fn compared(&self, m: &Mod) -> Result<Vec<Vec<usize>>, String> {
-        // the current scan compares only a mod with a file named as a Blueprint: another gets no finding it would not get there
-        if !(0..m.len()).any(|f| crate::named_as_blueprint(m.raw(f))) {
-            return Ok(Vec::new());
-        }
         let ours = (0..m.len()).filter(|&f| crate::xtra_layout::layout_package(m.raw(f)) && self.game.assets.get(m.key(f)).is_some_and(|at| *at > 0));
         // in the order the current scan reads them: of two packages with as many findings the later one is named
         let mut all: BTreeMap<String, usize> = BTreeMap::new();

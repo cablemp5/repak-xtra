@@ -649,7 +649,7 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
     let mut todo = Vec::new();
     let mod_paths = crate::xtra_vfx::with_work(mod_paths, |path| {
         unchecked_toc(path, &all, game, &usmap_id, &generation)
-            .is_some_and(|utoc| crate::compute_mod_details_for(&path.to_path_buf(), utoc, &state).is_ok_and(|d| d.has_blueprint && !d.unread()))
+            .is_some_and(|utoc| crate::compute_mod_details_for(&path.to_path_buf(), utoc, &state).is_ok_and(|d| d.has_layout_package() && !d.unread()))
     });
     for p in mod_paths {
         if crate::xtra_vfx::held() {
@@ -666,8 +666,8 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         let record = current(&all, &utoc, game, &usmap_id, &generation);
         let (st, pc, toc) = (state.clone(), path.clone(), utoc.clone());
         let Some(details) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details_for(&pc, toc, &st).ok())).await.and_then(|r| r.ok().flatten()) else { continue };
-        // not kept: a file list that failed to read looks like no Blueprint, and would stay cleared once it reads
-        if !details.has_blueprint || details.unread() {
+        // A file list that failed to read cannot clear an earlier finding.
+        if !details.has_layout_package() || details.unread() {
             continue;
         }
         let before = earlier(&all, &utoc);
