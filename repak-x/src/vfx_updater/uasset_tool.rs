@@ -131,10 +131,8 @@ pub async fn run_vfx_uat_request(
         )
     })?;
 
-    vfx_debug(&format!(
-        "UAT response: success={}, message={} ({} bytes)",
-        response.success, response.message, response_json.len()
-    ));
+    let message = if request.action == "to_json" && request.output_path.is_none() && response.success { "Decoded in memory" } else { &response.message };
+    vfx_debug(&format!("UAT response: success={}, message={} ({} bytes)", response.success, message, response_json.len()));
     Ok(response)
 }
 
@@ -365,21 +363,53 @@ pub async fn convert_uassets_to_json(
 
 pub(crate) struct JsonBatchError {
     pub(crate) why: String,
-    errors: Vec<String>,
+    errors: Option<Vec<String>>,
 }
 
 impl From<String> for JsonBatchError {
-    fn from(why: String) -> Self { Self { why, errors: Vec::new() } }
+    fn from(why: String) -> Self { Self { why, errors: None } }
 }
 
-impl JsonBatchError {
-    pub(crate) fn rejected(&self, file: &str, unique_name: bool) -> bool {
-        // The converter reports both decode and output errors using only the file's base name.
-        unique_name && self.errors.iter().filter_map(|error| error.strip_prefix(file)?.strip_prefix(": ")).any(|reason| {
-            reason.starts_with("Failed to find a valid property for schema index ")
-                || reason.starts_with("Failed to find a valid schema for parent name ")
-                || reason.starts_with("Unknown property type: ")
-        })
+pub(crate) enum JsonRead {
+    Decoded(serde_json::Value),
+    Rejected,
+    Unavailable,
+}
+
+pub(crate) async fn reread_json(usmap: &str, input: &Path, output: &Path, error: Option<&JsonBatchError>, unique_name: bool) -> JsonRead {
+    let readable = |p: &Path| std::fs::File::open(p).is_ok();
+    let sidecar = input.with_extension("uexp");
+    if !readable(input) || !readable(Path::new(usmap)) || !sidecar.try_exists().is_ok_and(|exists| !exists || readable(&sidecar)) {
+        return JsonRead::Unavailable;
+    }
+    let request = VfxUatRequest { action: "to_json", file_path: Some(input.to_string_lossy().into_owned()), usmap_path: Some(usmap), ..Default::default() };
+    let name = input.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    reread_json_with(output, error, name, unique_name, async || run_vfx_uat_request(Path::new(""), &request).await).await
+}
+
+async fn reread_json_with(output: &Path, error: Option<&JsonBatchError>, name: &str, unique_name: bool, read: impl AsyncFn() -> Result<VfxUatResponse, String>) -> JsonRead {
+    use std::io::Write;
+    let probe = || {
+        let dir = output.parent().ok_or_else(|| std::io::Error::other("No JSON output folder"))?;
+        std::fs::create_dir_all(dir)?;
+        tempfile::NamedTempFile::new_in(dir)?.write_all(b"{}")
+    };
+    if error.is_some_and(|e| e.errors.is_none()) || probe().is_err() { return JsonRead::Unavailable; }
+
+    // Decoding alone without an output path separates a real decode error from the batch writer's errors.
+    let decoded = |response: &VfxUatResponse| serde_json::from_str::<serde_json::Value>(&response.message).ok()
+        .filter(|j| j["Exports"].is_array()).map_or(JsonRead::Unavailable, JsonRead::Decoded);
+    let Ok(first) = read().await else { return JsonRead::Unavailable };
+    if first.success { return decoded(&first); }
+    let Some(reason) = first.message.strip_prefix("Failed to convert to JSON: ") else { return JsonRead::Unavailable };
+    let same_error = |message: &str| message.strip_prefix(name).and_then(|m| m.strip_prefix(": ")) == Some(reason);
+    if unique_name && error.and_then(|e| e.errors.as_ref()).is_some_and(|errors| errors.iter().any(|m| same_error(m))) {
+        return JsonRead::Rejected;
+    }
+    match read().await {
+        Ok(second) if second.success => decoded(&second),
+        Ok(second) if second.message == first.message => JsonRead::Rejected,
+        _ => JsonRead::Unavailable,
     }
 }
 
@@ -491,8 +521,8 @@ pub(crate) async fn convert_json_batch(
                 } else {
                     format!("Batch conversion failed: {} (first errors: {})", response.message, sample)
                 };
-                let errors = response.data.as_ref().and_then(|d| d.get("errors")).and_then(|e| e.as_array())
-                    .into_iter().flatten().filter_map(|e| e.as_str().map(str::to_owned)).collect();
+                let errors = response.data.as_ref().filter(|d| d.get("fail_count").and_then(serde_json::Value::as_u64).is_some())
+                    .map(|d| d.get("errors").and_then(|e| e.as_array()).into_iter().flatten().filter_map(|e| e.as_str().map(str::to_owned)).collect());
                 return Err(JsonBatchError { why, errors });
             }
         }
@@ -1353,16 +1383,31 @@ pub fn is_updatable_class(class_name: &str) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_converter_write_failure_does_not_prove_the_mapping_cannot_read() {
-        let e = JsonBatchError { why: String::new(), errors: vec![
-            "NS_A.uasset: Access to the path 'NS_A.json' is denied.".into(),
-            "NS_B.uasset: Failed to find a valid property for schema index 47 in the class NiagaraSystem".into(),
-        ] };
-        assert!(!e.rejected("NS_A.uasset", true));
-        assert!(e.rejected("NS_B.uasset", true));
-        assert!(!e.rejected("NS_B.uasset", false));
-        assert!(!e.rejected("NS_C.uasset", true));
+    #[tokio::test]
+    async fn only_a_repeated_decode_error_is_final() {
+        use std::cell::Cell;
+        let root = tempfile::tempdir().unwrap();
+        let reason = "Unable to read beyond the end of the stream.";
+        let batch = JsonBatchError { why: String::new(), errors: Some(vec![format!("NS_A.uasset: {reason}")]) };
+        let calls = Cell::new(0);
+        let failure = async || {
+            calls.set(calls.get() + 1);
+            Ok(VfxUatResponse { success: false, message: format!("Failed to convert to JSON: {reason}"), data: None })
+        };
+        let one = root.path().join("first/NS_A.json");
+        let two = root.path().join("second/NS_A.json");
+        assert!(matches!(reread_json_with(&one, Some(&batch), "NS_A.uasset", true, failure).await, JsonRead::Rejected));
+        assert_eq!(calls.replace(0), 1);
+        assert!(matches!(reread_json_with(&two, Some(&batch), "NS_A.uasset", false, failure).await, JsonRead::Rejected));
+        assert_eq!(calls.replace(0), 2, "the other file with that name does not count as a previous reading");
+        std::fs::write(root.path().join("blocked"), "file in the way").unwrap();
+        let blocked = root.path().join("blocked/NS_A.json");
+        assert!(matches!(reread_json_with(&blocked, Some(&batch), "NS_A.uasset", true, failure).await, JsonRead::Unavailable));
+        assert_eq!(calls.get(), 0, "a failed probe rules out a permanent refusal");
+        let read = async || Ok(VfxUatResponse { success: true, message: r#"{"Exports":[]}"#.into(), data: None });
+        assert!(matches!(reread_json_with(&one, Some(&batch), "NS_A.uasset", false, read).await, JsonRead::Decoded(_)));
+        let dead = async || Err("tool exited".into());
+        assert!(matches!(reread_json_with(&one, Some(&batch), "NS_A.uasset", true, dead).await, JsonRead::Unavailable));
     }
 
     #[test]

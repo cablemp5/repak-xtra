@@ -246,6 +246,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
     [dirs.vanillaJson + '/' + rel + '.json', JSON.stringify(material(1, false))],
   ])
   let placement, outcome, handOver, runId, decryptOf, linked
+  const enabled = new Set(scenario.selection === 'on' ? ['old'] : [])
   const activity = [], copied = [], clearances = []
   async function invoke(cmd, a = {}, options) {
     calls.push(cmd)
@@ -335,13 +336,27 @@ async function repair(policy, sameParameters = false, scenario = {}) {
         if (scenario.unnamed) return 'Some files in the original mod have no names and could not be compared with the update.'
         if (scenario.missingPackage) throw Error('The update is missing FX/NS_Spark.uasset.')
         return
-      case 'xtra_safe_off_kept': return null
+      case 'xtra_safe_off_kept':
+        assert.equal(a.modPath, 'Fixture.utoc', 'only a safety hold on the selected copy can restore it to on')
+        return scenario.selection === 'safety' ? 'The updater turned it off' : null
       case 'xtra_vfx_place':
         assert.equal(a.stagedSnapshot, scenario.keep ? 'encrypted output' : 'verified output')
         assert.equal(a.sourceSnapshot, scenario.retained && !scenario.own ? 'retained original' : 'listed')
         assert.equal(a.automatic, Boolean(scenario.automatic), 'an update nobody asked for says so')
         if (scenario.refused) throw scenario.refused
-        placement = a; return { fixed: 'Fixture.pak', source: 'Fixture.pak', original: 'Fixture.bak_repak', fixedSnapshot: 'placed', originalSnapshot: 'kept' }
+        placement = a
+        if (scenario.selection) {
+          const on = enabled.delete('old')
+          if (on) enabled.add('new')
+          return { fixed: on ? 'Fixture.pak' : 'Fixture.bak_repak', source: 'Fixture.pak', original: 'Fixture.bak_repak', fixedSnapshot: 'placed', originalSnapshot: 'kept' }
+        }
+        return { fixed: 'Fixture.pak', source: 'Fixture.pak', original: 'Fixture.bak_repak', fixedSnapshot: 'placed', originalSnapshot: 'kept' }
+      case 'xtra_vfx_turn_on':
+        assert.equal(a.modPath, 'Fixture.bak_repak')
+        assert.equal(a.snapshot, 'placed')
+        assert.equal(enabled.size, 0, 'the old version was turned off before the repaired version can turn on')
+        enabled.add('new')
+        return 'enabled'
       case 'xtra_vfx_stamp':
         clearances.push(a.snapshot); assert.equal(a.generation, 'initial')
         if (scenario.animation || ['retry', 'permanent'].includes(scenario.niagara)) {
@@ -384,7 +399,7 @@ async function repair(policy, sameParameters = false, scenario = {}) {
   const report = await fixVfxMod({ modPath: 'Fixture.utoc', usmapPath: 'fixture.usmap', gamePaksPath: 'fixture', policy, safeOff: Boolean(scenario.safeOff),
     ownFilesOnly: scenario.own, automatic: scenario.automatic, installedAs: scenario.installedAs, outputDir: scenario.outputDir, trashOriginal: true, turnOffOriginal: false, decryptOnly: Boolean(scenario.decrypt), keepEncrypted: Boolean(scenario.keep),
     cancelled: () => scenario.cancelAt ? calls.length >= scenario.cancelAt : Boolean(scenario.cancel) && calls.includes('xtra_mod_encrypted') })
-  return { report, next: failedNext(report), calls, placement, outcome, activity, handOver, files, clearances, decryptOf }
+  return { report, next: failedNext(report), calls, placement, outcome, activity, handOver, files, clearances, decryptOf, enabled }
 }
 
 // an automatic update cancelled, or stopped by an error, at any point before its files go in leaves the mod as it was
@@ -548,6 +563,13 @@ assert.equal(omittedBlueprint.report.status, 'fixed', omittedBlueprint.report.er
 assert.equal(omittedBlueprint.report.counts.animations, 1)
 assert.equal(omittedBlueprint.report.counts.ownGame, 0)
 assert.equal(omittedBlueprint.placement.partial, true)
+for (const selection of ['safety', 'manual', 'on']) {
+  const result = await repair('bestEffort', false, { niagara: 'permanent', selection })
+  assert.equal(result.report.status, 'fixed')
+  assert.equal(result.report.output, selection === 'manual' ? 'Fixture.bak_repak' : 'Fixture.pak', selection)
+  assert.equal(result.calls.includes('xtra_vfx_turn_on'), selection === 'safety', selection)
+  assert.deepEqual([...result.enabled], selection === 'manual' ? [] : ['new'], selection)
+}
 // verification fails: never installed (this fixture's warning stops Strict before it, so Best effort is the case)
 for (const policy of ['bestEffort']) {
   const result = await repair(policy, false, { unverified: true })

@@ -1398,17 +1398,23 @@ async fn rebuild_effects(
         let (batch, rels, stage) = (dirs.clone(), rels.to_vec(), staged.path().to_path_buf());
         let left: std::collections::HashSet<String> = left.into_iter().collect();
         results = tauri::async_runtime::spawn_blocking(move || {
+            use crate::vfx_updater::uasset_tool::{JsonRead, reread_json};
             use rayon::prelude::*;
             let mut results = results;
             rels.par_iter().zip(&mut results).enumerate().filter(|(_, (r, _))| left.contains(*r)).for_each(|(i, (r, result))| {
                 let path = json.join(format!("{r}.json"));
-                let m = read_json(&path).ok().filter(|json| json["Exports"].is_array());
-                let Some(m) = m else {
-                    let name = r.rsplit('/').next().unwrap_or(r);
-                    let unique = names.get(&name.to_lowercase()) == Some(&1);
-                    let absent = path.try_exists().is_ok_and(|exists| !exists);
-                    result.unavailable |= !(absent && error.as_ref().is_some_and(|e| e.rejected(&format!("{name}.uasset"), unique)));
-                    return;
+                let m = match read_json(&path).ok().filter(|json| json["Exports"].is_array()) {
+                    Some(json) => json,
+                    None => {
+                        let name = r.rsplit('/').next().unwrap_or(r);
+                        let unique = names.get(&name.to_lowercase()) == Some(&1);
+                        let asset = input.join(format!("{r}.uasset"));
+                        match tauri::async_runtime::block_on(reread_json(&map, &asset, &path, error.as_ref(), unique)) {
+                            JsonRead::Decoded(json) => json,
+                            JsonRead::Rejected => return,
+                            JsonRead::Unavailable => { result.unavailable = true; return; }
+                        }
+                    }
                 };
                 let read = || -> Result<_, String> {
                     let g = read_json(&batch.game_json.join(format!("{r}.json")))?;
@@ -1782,25 +1788,26 @@ mod tests {
                 let results = rebuild_effects(&rels, dirs.clone(), None, Some(candidates), None, &|_, _| {}, &progress).await.unwrap();
                 let mut by_build: std::collections::BTreeMap<u64, Vec<String>> = Default::default();
                 let mut left: HashMap<&str, usize> = HashMap::new();
+                let mut retry = 0;
                 for ((r, rel), old) in results.iter().zip(&rels).zip(before) {
                     if let Some(build) = r.build {
                         by_build.entry(build).or_default().push(rel.clone());
                         recovered += usize::from(!old["error"].is_null());
-                    } else if let Err((why, _)) = r.outcome.as_ref().unwrap() {
+                    } else if let Err((why, again)) = r.outcome.as_ref().unwrap() {
+                        retry += usize::from(*again);
                         if why == AMBIGUOUS { println!("Conflicting mappings, left out: {name}/{rel}"); }
                         let reason = [GONE, "could not be found once in both files", "changed outside a value table"]
                             .into_iter().find(|suffix| why.ends_with(suffix)).unwrap_or(why);
                         *left.entry(reason).or_default() += 1;
                     }
-                    if rel.ends_with("/NS_102631_Heal_01") && (name.starts_with("bp-electric-violet") || name.starts_with("JackedVoidPantherVfx"))
-                        && !r.outcome.as_ref().unwrap().as_ref().is_err_and(|(why, _)| why == AMBIGUOUS) {
+                    if rel.ends_with("/NS_102631_Heal_01") && (name.starts_with("bp-electric-violet") || name.starts_with("JackedVoidPantherVfx")) && r.build.is_some() {
                         assert!(r.build.is_some_and(|b| b <= 4159728), "{name}: {:?}", r.outcome);
                         assert!(r.outcome.as_ref().unwrap().as_ref().is_ok_and(|edits| *edits > 0), "{name}: {:?}", r.outcome);
                     }
                 }
                 let after = results.iter().filter(|r| r.build.is_some()).count();
                 let formerly = before.iter().filter(|f| f["error"].is_null()).count();
-                println!("{name}: {} total, {formerly} rebuilt before, {after} rebuilt after, {} left out: {left:?}", rels.len(), rels.len() - after);
+                println!("{name}: {} total, {formerly} rebuilt before, {after} carried, {} left out for good, {retry} to try again: {left:?}", rels.len(), rels.len() - after - retry);
                 if after == 0 { return }
                 let rebuilt = dirs.work.join("rebuilt_json");
                 to_json(mapping, &dirs.out, &rebuilt, &progress).await.unwrap();

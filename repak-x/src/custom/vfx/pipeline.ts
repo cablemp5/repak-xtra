@@ -889,7 +889,7 @@ async function attempt(o: FixOptions, engineOn: boolean, alone = false): Promise
       await checkInput(from)
       const [packedBuild, kept] = await Promise.all([
         gameBuild(),
-        o.outputDir ? null : invoke<string | null>('xtra_safe_off_kept', { modPath: src }).catch(() => null),
+        o.outputDir ? null : invoke<string | null>('xtra_safe_off_kept', { modPath: o.modPath }).catch(() => null),
       ])
       // 0: the game build could not be read (a mods folder outside Paks), so there is nothing to compare
       if (buildAt && !matchesBuild(packedBuild)) { report.error = 'Not updated: the game updated while this ran, so the update was made from old game files. Update it again.'; log(report.error, 'warning'); return }
@@ -905,7 +905,7 @@ async function attempt(o: FixOptions, engineOn: boolean, alone = false): Promise
         report.placed = await invoke<Placed>('xtra_vfx_place', { source: src, sourceSnapshot, selected: o.modPath, selectedSnapshot, stagedBase: base, stagedSnapshot, turnOffOriginal: retainOriginal || (o.turnOffOriginal ?? true), keepName: o.keepName ?? true, trashOriginal: !retainOriginal && (from !== src || (o.trashOriginal ?? false)), partial: omittedAssets(report) > 0, automatic: Boolean(o.automatic) })
         const installed = report.placed
         // Turned off earlier because it could crash: restore the safe update to its original state.
-        const enabledSnapshot = !partial && kept && installed.fixedSnapshot && /\.bak_repak$/i.test(installed.fixed)
+        const enabledSnapshot = kept && installed.fixedSnapshot && /\.bak_repak$/i.test(installed.fixed)
           ? await invoke<string>('xtra_vfx_turn_on', { modPath: installed.fixed, snapshot: installed.fixedSnapshot }).catch(e => { log(`It stays off: ${refusal(e) ?? String(e)}`, 'warning'); return null })
           : null
         if (enabledSnapshot) {
