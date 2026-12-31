@@ -15,7 +15,7 @@ import { rest } from '../idlePause'
 import { type Role, colorsFrom, hexOf, shiftHue } from './model'
 import { type Phase, draw, duration, frameFor } from './render'
 import { type KoStep, buildKo, koStem } from './export'
-import { type Hero, type Loaded, type Progress, editorInputs, forgetHero, heroCached, loadHero, readOpening, usmapPath } from './load'
+import { type Hero, type Loaded, type Progress, forgetHero, heroCached, loadHero, readOpening, sharedInputs, usmapPath } from './load'
 import sceneBackground from './scene-background.jpg'
 import { randomizeColors } from './randomize'
 import RandomizeButton from './RandomizeButton'
@@ -45,6 +45,8 @@ const stepText = (p: Progress, hero: string) => p.step === 1 ? `Finding ${hero}'
     : p.total ? `Loading textures, ${p.done ?? 0} of ${p.total}` : 'Loading textures'
 
 export type KoEditorProps = Pick<LoadoutProps, 'alert' | 'blocked'> & {
+  /** The mods folder, '' when none is set, null while it is still being read */
+  folder: string | null
   onInstall: (path: string) => Promise<void>
   /** Puts the made mod in place of an installed one (Library > More > Replace file): its folder, name, on/off, and loadouts stay */
   onReplace: (oldPath: string, path: string) => Promise<void>
@@ -91,7 +93,9 @@ export default function KoEditor(p: KoEditorProps) {
   return <div className="ko" hidden={!shown}><Editor {...p} shown={shown} /></div>
 }
 
-function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps & { shown: boolean }) {
+const starting = () => ({ step: "Getting the game's property layout", at: Date.now() })
+
+function Editor({ folder, onInstall, onReplace, alert, blocked, shown }: KoEditorProps & { shown: boolean }) {
   const [usmap, setUsmap] = useState<string | null>(null)
   const [heroes, setHeroes] = useState<Hero[] | null>(null)
   const portrait = useKoHeroPortraits(heroes)
@@ -102,7 +106,7 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
   const [loading, setLoading] = useState<{ hero: Hero; since: number } | null>(null)
   const [progress, setProgress] = useState<Progress | null>(null)
   // the editor starting: the game's property layout, then the heroes in the game files (no counts: the bar creeps)
-  const [init, setInit] = useState<{ step: string; at: number } | null>(() => ({ step: "Getting the game's property layout", at: Date.now() }))
+  const [init, setInit] = useState<{ step: string; at: number } | null>(starting)
   const first = useRef(true) // the first hero after starting: its bar goes on from where starting left it
   const [, setNow] = useState(0)
   const [opening, setOpening] = useState<{ name: string; since: number } | null>(null) // Open in KO Editor: the mod being read
@@ -168,8 +172,8 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
   const heroNow = useRef(heroId)
   heroNow.current = heroId
   const openRun = useRef(0) // the newest open: an older one still reading drops its result
-  const inputs = useRef<ReturnType<typeof editorInputs> | null>(null)
-  const start = () => inputs.current ??= editorInputs()
+  const [inputs] = useState(sharedInputs)
+  const start = () => inputs(folder ?? '')
   const pick = (id: string) => {
     openRun.current++
     setOpening(null); setFromMod(null); setHeroId(id); cue('select')
@@ -214,17 +218,31 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
     if (list.some(l => l.on.some(k => /\.utoc$/i.test(k)))) writeLoadouts(list.map(l => ({ ...l, on: l.on.map(fix), scope: l.scope.map(fix) })))
   }, [])
 
-  // the heroes the installed game has, read once the page is first shown
+  // the page or a mod opened after a failed start: it is tried again
+  const [tries, setTries] = useState(0)
+  useEffect(() => { if (shown && listError) setTries(n => n + 1) }, [shown, openRequest]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the heroes the installed game has, read once the page is first shown and again for another mods folder
+  const readFrom = useRef<string | null>(null)
   useEffect(() => {
+    if (folder === null) return
     let on = true
-    const { mappings, heroes } = start()
+    if (readFrom.current !== null && readFrom.current !== folder) { // nothing read from the other folder's game stays
+      openRun.current++
+      setOpening(null); setFromMod(null)
+      heroes?.forEach(h => forgetHero(h.id))
+      setHeroes(null); setUsmap(null); setLoaded(null); setLoading(null); setLoadError(null)
+    }
+    readFrom.current = folder
+    setListError(null); setInit(starting())
+    const { mappings, heroes: found } = start()
     const path = mappings.then(u => { if (on) setInit(i => i && { ...i, step: 'Finding the heroes in your game files' }); return u })
-    Promise.all([path, heroes])
+    Promise.all([path, found])
       .then(([u, list]) => { if (on) { setUsmap(u); setHeroes(list); setHeroId(id => (id && list.some(h => h.id === id) ? id : list[0]?.id ?? null)) } })
       .catch(e => on && setListError(String(e)))
       .finally(() => on && setInit(null))
     return () => { on = false }
-  }, [])
+  }, [folder, tries]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const reading = useRef<Promise<void> | null>(null)
   useEffect(() => {

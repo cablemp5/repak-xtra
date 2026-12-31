@@ -552,7 +552,7 @@ async function attempt(o: FixOptions, engineOn: boolean, alone = false): Promise
       extracted.push(...[...[...mine.values()].map(t => t.rel), ...asKept, ...effects.map(f => f.file), ...stops.map(f => f[0])].map(r => `${slash(dirs.modExtract)}/${r}`))
       extracted.sort() // as the extract lists a whole mod
     }
-    if (!extracted.length) throw new Error('No assets could be read from the mod. Check the game folder in Setup and that the mod is a .utoc mod.')
+    if (!extracted.length) throw new Error('No assets could be read from the mod. Check the mods folder in Settings > General and that the mod is a .utoc mod.')
     const rel = (p: string) => relativeTo(p, dirs.modExtract)
     const manifest = extracted.map(rel)
     // by name, unless the mod's listing says a file named like a texture or mesh is a material or blueprint

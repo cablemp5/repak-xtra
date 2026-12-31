@@ -7,7 +7,7 @@ import ts from 'typescript'
 const src = readFileSync(new URL('../src/custom/ko/load.ts', import.meta.url), 'utf8')
 const { outputText } = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
 const calls = [], api = {}
-let gameStarts
+let gameStarts, listReply = () => list.promise
 const image = { width: 8000, height: 8000, close: () => assert.fail('a picture something may still draw was closed') } // two heroes are over the limit
 const pending = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
 const settings = pending(), list = pending(), old = pending(), prompt = pending(), font = pending(), texture = pending(), material = pending()
@@ -19,7 +19,7 @@ const modules = {
     switch (command) {
       case 'vfx_get_settings': return settings.promise
       case 'vfx_usmap_exists': return Promise.resolve(true)
-      case 'xtra_ko_heroes': return list.promise
+      case 'xtra_ko_heroes': return listReply()
       case 'xtra_ko_mod_hero': return Promise.resolve(args.modPath)
       case 'xtra_ko_mod': return args.modPath === '1' ? old.promise : Promise.resolve({ hero: '2', widgetJson: 'mod' })
       case 'xtra_ko_load': return prompt.promise
@@ -79,4 +79,33 @@ api.forgetHero('2')
 assert.ok(!api.heroCached(heroes[1], 'map'))
 assert.notEqual((await api.loadHero(heroes[1], 'map', () => {})).scene, scene, 'a forgotten hero is read again')
 assert.equal(reads(), 3)
-console.log('KO editor overlap, latest selection, shared reads, scene inputs and the memory limit passed')
+
+const lists = () => calls.filter(([cmd]) => cmd === 'xtra_ko_heroes').length
+const start = api.sharedInputs(), before = lists()
+listReply = () => Promise.reject('no folder')
+const failed = start('')
+assert.equal(start(''), failed, 'two askers at once share one read')
+assert.equal(lists(), before + 1)
+await assert.rejects(failed.heroes, e => e === 'no folder')
+await tick()
+const still = start('')
+assert.notEqual(still, failed, 'a failed start is read again in the same folder')
+const slow = pending()
+listReply = () => slow.promise
+const older = start('old')
+listReply = () => Promise.resolve(heroes)
+const newer = start('new')
+assert.equal(await newer.heroes, heroes, 'the heroes load once the folder is set')
+await tick()
+assert.equal(start('new'), newer, 'a start that worked is kept, also after an earlier one failed')
+slow.resolve([])
+await older.heroes
+await tick()
+assert.equal(start('new'), newer, 'a late answer from the old folder never replaces the new one')
+assert.equal(lists(), before + 4)
+
+// the page itself: its start runs again for another folder and for a page opened after a failure
+const page = readFileSync(new URL('../src/custom/ko/KoEditor.tsx', import.meta.url), 'utf8')
+assert.match(page, /\}, \[folder, tries\]\)/, 'the page starts again when the mods folder changes')
+assert.match(page, /if \(shown && listError\) setTries/, 'the page starts again when opened after a failure')
+console.log('KO editor retry after a failed start, overlap, latest selection, shared reads, scene inputs and the memory limit passed')

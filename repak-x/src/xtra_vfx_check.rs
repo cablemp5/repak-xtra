@@ -222,7 +222,7 @@ pub(crate) static CHECKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_n
 /// A user check also searches older containers for materials matching no current copy.
 async fn check(mod_path: &Path, usmap: &str, state: &Arc<Mutex<AppState>>, repair_output: Option<(PathBuf, String)>) -> Result<VfxCheck, String> {
     let mods_dir = state.lock().unwrap().game_path.clone();
-    let paks = crate::xtra_broken::paks_dir(&mods_dir).ok_or("Set the game folder in Setup first")?;
+    let paks = crate::xtra_broken::paks_dir(&mods_dir).ok_or("Set the mods folder in Settings > General first")?;
     let build = crate::xtra_vfx::build_hash(&paks).ok_or(CHANGED)?;
     let _one = CHECKING.lock().await;
     let work = std::env::temp_dir().join("repak-x").join("xcheck").join(std::process::id().to_string());

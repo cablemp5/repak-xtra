@@ -23,6 +23,17 @@ export function editorInputs() {
   return { mappings: usmapPath(), heroes: invoke<Hero[]>('xtra_ko_heroes', { usmapPath: null }) }
 }
 
+/** One start per mods folder, shared by everyone who asks. A failed one is let go, so the next to ask reads again. */
+export function sharedInputs() {
+  let kept: { folder: string; inputs: ReturnType<typeof editorInputs> } | null = null
+  return (folder: string) => {
+    if (kept?.folder === folder) return kept.inputs
+    const made = kept = { folder, inputs: editorInputs() }
+    Promise.all([made.inputs.mappings, made.inputs.heroes]).catch(() => { if (kept === made) kept = null })
+    return made.inputs
+  }
+}
+
 /** A mod's small directory tells us which stock scene to start while its colors are being read. */
 export async function readOpening(path: string, inputs: ReturnType<typeof editorInputs>, current: () => boolean) {
   const { heroes, mappings } = inputs

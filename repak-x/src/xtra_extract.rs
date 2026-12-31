@@ -166,7 +166,7 @@ pub fn extract_iostore(file_path: &str, output_path: &str, aes_key: Option<&str>
     if crate::xtra_native_route::enabled() {
         let (file, out) = (Path::new(file_path), Path::new(output_path));
         let paks = crate::xtra_broken::paks_dir(file).or_else(|| paks.map(Path::to_path_buf));
-        let plan = paks.ok_or("Set the game folder in Setup first".to_string()).and_then(|p| crate::xtra_unpack::Plan::of(file, &p));
+        let plan = paks.ok_or("Set the mods folder in Settings > General first".to_string()).and_then(|p| crate::xtra_unpack::Plan::of(file, &p));
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         if let Some(plan) = crate::xtra_native_route::or_tool(&name, plan)? {
             check(plan.paths(), file_path, Some(out))?;

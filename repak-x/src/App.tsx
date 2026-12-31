@@ -4352,7 +4352,7 @@ function App() {
           alert={alert}
           onModContextMenu={(e, m, rename) => { handleContextMenu(e, m as ModRecord); setContextMenu(c => c && { ...c, fromLoadout: true, rename }) }} /* repakxtra: a loadout page's rows open the Library's menu, for that row */
         />
-        <KoEditor alert={alert} blocked={gameLocked} onInstall={async path => {
+        <KoEditor alert={alert} blocked={gameLocked} folder={gamePathLoaded ? gamePath : null} onInstall={async path => {
           const parsed = await invoke<DroppedModParse[]>('parse_dropped_files', { paths: [path] })
           if (!parsed.length) throw new Error('The generated KO prompt could not be opened for installation.')
           setKoBuilt(parsed.map(m => m.path))

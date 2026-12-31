@@ -28,7 +28,7 @@ fn root() -> PathBuf {
 
 pub(crate) fn paks(state: &State<'_, Arc<Mutex<AppState>>>) -> Result<PathBuf, String> {
     let mods = state.lock().unwrap().game_path.clone();
-    crate::xtra_broken::paks_dir(&mods).ok_or_else(|| "Set the game folder in Setup first.".to_string())
+    crate::xtra_broken::paks_dir(&mods).ok_or_else(|| "Set the mods folder in Settings > General first.".to_string())
 }
 
 // The editor fetches PNGs after the command returns. Keep prompt generations used

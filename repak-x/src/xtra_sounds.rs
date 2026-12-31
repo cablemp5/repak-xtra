@@ -589,7 +589,7 @@ fn make(dir: &Path, paks: PathBuf, stem: &str) -> Result<String, String> {
         for (key, slots) in by_bank {
             let Some((pak, entry)) = files.get(key) else {
                 if media_dir(key) != "wwiseaudio/media/" { continue } // a voice language this install lacks
-                return Err("The game's sound bank was not found. Check the game folder in Setup.".into());
+                return Err("The game's sound bank was not found. Check the mods folder in Settings > General.".into());
             };
             let game = extract(pak, entry).ok_or_else(|| format!("{key} could not be read"))?;
             let media_dir = media_dir(key);
