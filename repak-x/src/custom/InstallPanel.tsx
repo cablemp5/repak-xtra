@@ -557,7 +557,7 @@ export default function InstallPanel({ mods, changed, installedMods, folders = [
         <div className="modal-footer ip-foot">
           {into !== NONE
             ? <button type="button" className="lo-text-btn ip-plain" onClick={() => setTarget(NONE)}
-                title="Install into the Library only, with no loadout made or changed">Install without a loadout</button>
+                title="Install into the Library only, with no loadout made or changed">{willUpdate ? 'Install and update without a loadout' : 'Install without a loadout'}</button>
             : <span className="ip-plain-spacer" />}
           <button type="button" className="lo-text-btn" onClick={onCancel}>Cancel</button>
           <button type="button" className="btn-primary ip-install" onClick={install} disabled={count === 0 || badName} title={badName ? 'Change the mod name first' : undefined}>
