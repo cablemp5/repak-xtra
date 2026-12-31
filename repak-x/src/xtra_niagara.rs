@@ -592,7 +592,7 @@ pub(crate) fn retry_mappings(usmap: &str) -> String {
     let mut local: Vec<_> = std::fs::read_dir(crate::vfx_updater::commands::managed_usmap_dir()).into_iter().flatten().flatten()
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
-            if !name.ends_with(".usmap") || usmap_build(&name)? >= build { return None }
+            if Path::new(&name).extension().is_none_or(|e| e != "usmap") || usmap_build(&name)? >= build { return None }
             let meta = entry.metadata().ok()?;
             Some((name, meta.len(), meta.modified().ok()?))
         }).collect();
@@ -1456,7 +1456,7 @@ async fn rebuild_effects(
         }
         let stage_started = start();
         let roots = roots.get_or_insert_with(|| if count > 1 { effect_roots(rels, &dirs) } else { None });
-        let bit = 1u16.checked_shl(n as u32).unwrap_or_default();
+        let bit = u32::try_from(n).ok().and_then(|n| 1u16.checked_shl(n)).unwrap_or_default();
         let checked = roots.as_ref().filter(|_| bit != 0).and_then(|_| crate::xtra_native_route::Schema::for_effects(Path::new(&map)));
         let mut reads = HashMap::<(u16, &[String]), bool>::new();
         let convert: Vec<_> = if let (Some(roots), Some((schema, _))) = (roots.as_ref(), checked.as_ref()) {
