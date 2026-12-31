@@ -3703,15 +3703,15 @@ mod tests {
         assert_eq!(std::fs::read_to_string(mods.join("A_UPDATED_V2_9999999_P.pak")).unwrap(), "v2", "the new version, on");
         assert_eq!(std::fs::read_to_string(mods.join("A_UPDATED_9999999_P.bak_repak")).unwrap(), "v1", "the earlier one, kept and off");
 
-        // a partial update made again from itself replaces itself and never touches its _ORIGINAL
+        // A main file by itself cannot stand in for the complete original.
         for x in ["pak", "utoc", "ucas"] {
             touch(&mods.join(format!("B_PARTIAL_9999999_P.{x}")), "p1");
             touch(&root.join(format!("stage/out.{x}")), "p2");
         }
         touch(&mods.join("B_ORIGINAL_9999999_P.bak_repak"), "original");
-        let (placed, ..) = place(&mods.join("B_PARTIAL_9999999_P.utoc"), &root.join("stage/out"), true, true, true, true, &root.join("trash")).unwrap();
-        assert!(placed.replaced && !placed.trashed);
-        assert_eq!(std::fs::read_to_string(mods.join("B_PARTIAL_9999999_P.pak")).unwrap(), "p2");
+        let result = place(&mods.join("B_PARTIAL_9999999_P.utoc"), &root.join("stage/out"), true, true, true, true, &root.join("trash"));
+        assert!(result.is_err_and(|e| e.contains("original copy")));
+        assert_eq!(std::fs::read_to_string(mods.join("B_PARTIAL_9999999_P.pak")).unwrap(), "p1");
         assert_eq!(std::fs::read_to_string(mods.join("B_ORIGINAL_9999999_P.bak_repak")).unwrap(), "original");
         let _ = std::fs::remove_dir_all(&root);
     }
