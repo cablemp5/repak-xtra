@@ -229,7 +229,7 @@ function Editor({ folder, onInstall, onReplace, alert, blocked, shown }: KoEdito
     let on = true
     if (readFrom.current !== null && readFrom.current !== folder) { // nothing read from the other folder's game stays
       openRun.current++
-      setOpening(null); setFromMod(null)
+      setOpening(null); setFromMod(null); setTaken(null); setAskReplace(null); source.current = {}
       heroes?.forEach(h => forgetHero(h.id))
       setHeroes(null); setUsmap(null); setLoaded(null); setLoading(null); setLoadError(null)
     }

@@ -107,5 +107,6 @@ assert.equal(lists(), before + 4)
 // the page itself: its start runs again for another folder and for a page opened after a failure
 const page = readFileSync(new URL('../src/custom/ko/KoEditor.tsx', import.meta.url), 'utf8')
 assert.match(page, /\}, \[folder, tries\]\)/, 'the page starts again when the mods folder changes')
+assert.match(page, /readFrom\.current !== folder\) \{[^}]*setTaken\(null\); setAskReplace\(null\); source\.current = \{\}/, 'no Replace question outlives the folder it was asked in')
 assert.match(page, /if \(shown && listError\) setTries/, 'the page starts again when opened after a failure')
 console.log('KO editor retry after a failed start, overlap, latest selection, shared reads, scene inputs and the memory limit passed')

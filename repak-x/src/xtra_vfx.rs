@@ -2066,11 +2066,7 @@ fn patch_number(p: &Path) -> Option<u64> {
 }
 
 fn newest_cl(paks: &Path, patch: Option<u64>) -> Option<u64> {
-    let cl = patch.max(version_json_cl(paks));
-    if let Some(c) = cl {
-        LAST_GAME_CL.store(c, std::sync::atomic::Ordering::Relaxed);
-    }
-    cl
+    patch.max(version_json_cl(paks))
 }
 
 fn game_build(paks: &Path) -> GameBuild {
@@ -2087,19 +2083,13 @@ pub(crate) fn version_json_cl(paks: &Path) -> Option<u64> {
     serde_json::from_slice::<serde_json::Value>(&text).ok()?.get("changelist")?.as_u64().filter(|cl| *cl > 100_000)
 }
 
-/// the installed game's build as last read, which the USMAP check uses since it has no game folder of its own
-static LAST_GAME_CL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// LAST_GAME_CL, read from the game itself when nothing has read it yet (a first start asks for mappings before that). 0: not known.
+/// The build of the game the mods folder in use belongs to, for the USMAP check, which has no game folder of its own. 0: not known.
 pub(crate) fn installed_cl() -> u64 {
-    last_or_read(LAST_GAME_CL.load(std::sync::atomic::Ordering::Relaxed), crate::xtra_lock::mods_folder().as_deref())
+    build_at(crate::xtra_lock::mods_folder().as_deref())
 }
 
-fn last_or_read(last: u64, mods: Option<&Path>) -> u64 {
-    match last {
-        0 => mods.and_then(crate::xtra_broken::paks_dir).and_then(|p| game_cl(&p)).unwrap_or(0),
-        cl => cl,
-    }
+fn build_at(mods: Option<&Path>) -> u64 {
+    mods.and_then(crate::xtra_broken::paks_dir).and_then(|p| game_cl(&p)).unwrap_or(0)
 }
 
 /// The installed game's build (its newest patch changelist or version.json's), when either has one.
@@ -2761,8 +2751,10 @@ mod tests {
         std::fs::write(paks.join("pakchunk0-Windows.utoc"), b"x").unwrap();
         std::fs::write(game.join("MarvelGame").join("version.json"), br#"{"version": "1.1.4190311", "changelist": 4190311}"#).unwrap();
         assert_eq!(game_build(&paks).cl, Some(4190311));
-        assert_eq!(last_or_read(0, Some(&paks.join("~mods"))), 4190311, "a first start knows the build before anything has read it");
-        assert_eq!((last_or_read(7, Some(&paks.join("~mods"))), last_or_read(0, None)), (7, 0));
+        assert_eq!(build_at(Some(&paks.join("~mods"))), 4190311, "a first start knows the build before anything has read it");
+        let other = game.join("other/MarvelGame/Marvel/Content/Paks");
+        std::fs::create_dir_all(&other).unwrap();
+        assert_eq!((build_at(Some(&other.join("~mods"))), build_at(None)), (0, 0), "another install's build is never taken for this one's");
         std::fs::write(paks.join("Patch_-Windows_1.1.4200000_P.utoc"), b"x").unwrap();
         assert_eq!(game_build(&paks).cl, Some(4200000), "a later patch beats the season's version.json");
         std::fs::remove_dir_all(&game).unwrap();
