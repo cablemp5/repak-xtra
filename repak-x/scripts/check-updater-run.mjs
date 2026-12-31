@@ -87,6 +87,11 @@ async function go({ mods, job = {}, needs = mods, verdicts = [], saved = new Map
 const [a, b, c] = ['A', 'B', 'C'].map(n => mod(n)), key = m => norm(m.path)
 const same = (got, want, text) => assert.deepEqual(JSON.parse(JSON.stringify(got)), want, text)
 
+const partial = await go({ mods: [a, b], scope: {
+  fixVfxMod: async o => ({ mod: o.modPath, name: o.modPath, status: 'fixed', counts: { ...counts, ownGame: Number(o.modPath === a.utoc) }, assets: [], warnings: [], ms: 1, steps: [] }),
+} })
+same([partial.last.fixed, partial.last.partial, partial.batch.get(key(a)), partial.batch.get(key(b))], [2, 1, 'partial', 'full'], 'the row and the finish line both show the partial update')
+
 // A fast run sends every loadout change. Folder reads are grouped, then the final list is requested even on Cancel.
 for (const stop of [true, false]) {
   let now = 10

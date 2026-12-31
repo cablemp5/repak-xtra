@@ -13,7 +13,7 @@ import { renameSource } from '../nexusSource'
 import Checkbox from '../../components/ui/Checkbox'
 import { openSettings } from '../showInLibrary'
 import { FIXED_EVENT, PROGRESS_EVENT, STOP_EVENT, onHandoff, onReport, takeHandoff, takeReport, updaterInFront, utocOf, type Fixed, type Progress } from './handoff'
-import { WAITS, cantText, patchDay, plural, progressText } from './updaterText'
+import { PARTLY, WAITS, cantText, patchDay, plural, progressText } from './updaterText'
 import { canRetry, failText } from './failureText'
 import { KEEP_ENCRYPTED, KEEP_NAME, ORIGINALS, REPAIR_POLICY, SAFE_OFF, claimRun, readKeepEncrypted, newRunToken, onRunChange, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, retireUnsafe, runLock, setUpdateActive, type Naming, type Originals, type RepairPolicy, type RunLock, type Safety } from './prefs'
 import { NEVER_TOUCH, leftOut, neverStates, STEPS, failedNext, fixVfxMod, neverTouched, readAhead, readAheadDone, refusal, repairOutcome, runsAhead, type AssetKind, type FixOptions, type VfxReport } from './pipeline'
@@ -139,8 +139,6 @@ const KIND_LABEL: Record<AssetKind, string> = { updated: 'Rebuilt', same: 'Match
 /** An update that left out Niagara files made for an older game build: it works, without those effects' colors */
 const isPartial = (r?: VfxReport) => r?.status === 'fixed' && (r.counts.left + r.counts.ownGame + r.counts.unreadable > 0 || r.assets.some(a => a.kind === 'failed') || Boolean(r.lost) || Boolean(r.gray))
 const statusText = (r: VfxReport) => (r.turnedOff && r.status !== 'fixed' ? `${r.counts.relaid ? 'Not updated' : 'May crash'}, turned off` : r.status === 'fixed' || r.status === 'failed' || r.status === 'mappings' || r.status === 'refused' ? repairOutcome(r) : STATUS[r.status])
-/** What an update that went in only in part says, on hover and in the Log */
-const PARTLY = 'Some effects look like the normal game.'
 const leftText = (r: VfxReport) => `Left out ${plural(r.counts.left, 'effect file')} made for an older game build, so the game uses its own and ${r.counts.left === 1 ? 'that effect shows' : 'those effects show'} their usual colors.`
 /** Niagara files the update could not carry with today's USMAP: the game's own effect, for good (a partial repair). */
 const ownText = (r: VfxReport) => (r.counts.ownGame ? `${plural(r.counts.ownGame, 'asset')} could not be carried, so ${r.counts.ownGame === 1 ? 'that effect shows' : 'those effects show'} the game's own colors.` : '')
@@ -220,7 +218,7 @@ const UpdateRow = memo(function UpdateRow({ m, step, done, partial }: { m: Mod; 
   return <li className="mod-row vf-row" data-key={rowKey(m)}>
     <span className="vf-row-lead"><Name m={m} /></span>
     <Type m={m} />
-    {done ? <span className="vf-status is-fixed" {...(partial ? { title: PARTLY, tabIndex: 0 } : {})}><Check size={14} aria-hidden="true" />Updated</span> : !step && <span className="vf-status">{STATUS.waiting}</span>}
+    {done ? <span className="vf-status is-fixed" {...(partial ? { title: PARTLY, tabIndex: 0 } : {})}><Check size={14} aria-hidden="true" />{partial ? 'Partially updated' : 'Updated'}</span> : !step && <span className="vf-status">{STATUS.waiting}</span>}
     {rowProgress(m, step)}
   </li>
 })
@@ -840,7 +838,7 @@ export function VfxUpdaterPanel() {
     myToken.current = token
     const total = todo.length
     // each mod ends as one: updated, waiting for the game's files, can't be updated (of those: turned off, on and may crash), or still to do
-    let fixed = 0, waiting = 0, failed = 0, off = 0, risky = 0, retry = 0, skipped = 0, why = '', thrown = false
+    let fixed = 0, partial = 0, waiting = 0, failed = 0, off = 0, risky = 0, retry = 0, skipped = 0, why = '', thrown = false
     let nextListing = 0
     try {
       showUpdating(todo)
@@ -865,11 +863,15 @@ export function VfxUpdaterPanel() {
           try { renameModKey(modKey(r.placed.source), modKey(r.placed.fixed)); renameSource(nameKey(r.placed.source), nameKey(r.placed.fixed), nameKey(r.placed.original)) } catch (e) { addLog(`${r.name}: your loadouts could not be saved, so they may still point at the old copy. Add the updated mod to them again: ${e}`, 'warning') }
         }
         end(key, { status: r.status, report: r }, r.status !== 'cancelled')
-        if (r.status === 'fixed') setBatch(b => new Map(b).set(key, isPartial(r) ? 'partial' : 'full'))
         // a decrypt alone says nothing about how long a rebuild takes, so it is not timed
         if (r.status !== 'cancelled' && r.ms > 0 && !r.decrypted) rememberTime(r.assets.some(a => /^(NS|NE)_/i.test(a.name)), r.ms)
         if (r.status === 'cancelled') skipped++
-        else if (r.status === 'fixed') { fixed++; if (isPartial(r)) addLog(`${r.name}: updated. ${PARTLY}`, 'warning') }
+        else if (r.status === 'fixed') {
+          fixed++
+          const partly = isPartial(r)
+          setBatch(b => new Map(b).set(key, partly ? 'partial' : 'full'))
+          if (partly) { partial++; addLog(`${r.name}: updated. ${PARTLY}`, 'warning') }
+        }
         else if (r.status === 'failed' || r.status === 'refused') notIn(key, r)
         if (isDone(r.status)) setSaved(s => { if (!s.has(key)) return s; const n = new Map(s); n.delete(key); return n })
         // it needs the game's new mappings first: never a failure
@@ -973,7 +975,7 @@ export function VfxUpdaterPanel() {
       if (fixed || off || thrown || nextListing) await emit('mods_dir_changed').catch(() => {})
       // after the lock (a mod whose classes are still to be read waits while it is held): the Library reads the flags again
       await verdictsChanged()
-      const counts = { total: total - skipped, fixed, waiting, failed, off, risky, retry }
+      const counts = { total: total - skipped, fixed, partial, waiting, failed, off, risky, retry }
       const how: Progress = failed || retry ? { phase: 'failed', why, ...counts } : cancel.current ? { phase: 'idle', total } : { phase: 'done', ...counts }
       publish(how)
       const said = progressText(how)

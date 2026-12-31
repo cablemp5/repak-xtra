@@ -21,7 +21,7 @@ export const FIXED_EVENT = 'repakxtra:vfx-fixed'
 export type Progress = { phase: 'starting' | 'game' | 'running' | 'done' | 'failed' | 'blocked' | 'idle'; total: number
   at?: number; name?: string; why?: string
   /** of the total: updated (fully or in part), waiting for the game's new files, can't be updated (of those: turned off, on and may crash the game), and not in yet though another try may pass (`why`: what was in the way) */
-  fixed?: number; waiting?: number; failed?: number; off?: number; risky?: number; retry?: number }
+  fixed?: number; partial?: number; waiting?: number; failed?: number; off?: number; risky?: number; retry?: number }
 export const PROGRESS_EVENT = 'repakxtra:vfx-progress'
 /** Asks the updater to stop: a run after its current step, a wait at once. */
 export const STOP_EVENT = 'repakxtra:vfx-stop'
