@@ -15,7 +15,14 @@ export type Verdict = { path: string; kind: 'broken' | 'vfx' | 'risky' | 'unknow
 /** the start of an encrypted mod's Needs update reason, dropped while Keep mods encrypted is on */
 export const ENCRYPTED = 'Encrypted: '
 export const keepsEncrypted = (v: { reason: string }) => v.reason.startsWith(ENCRYPTED) && localStorage.getItem('repakxtra.vfx.keepEncrypted') === '1'
-export const verdictLabel = (kind: Verdict['kind']) => (kind === 'broken' ? 'Broken' : kind === 'vfx' ? 'Needs update' : kind === 'unknown' ? 'Safety unknown' : 'May crash')
+export function verdictLabel(kind: Verdict['kind'], usmapWait?: number) {
+  switch (kind) {
+    case 'vfx': return usmapWait ? 'Waiting for mappings' : 'Needs update'
+    case 'broken': return 'Broken'
+    case 'unknown': return 'Safety unknown'
+    case 'risky': return 'May crash'
+  }
+}
 
 /** built-ins and project loaders the Mod Updater never offers. shortcut: matched by file name, so Projectiles.pak is skipped too */
 export const skipsUpdater = (path: string) =>
@@ -441,6 +448,9 @@ export const devSeed = import.meta.env.DEV ? (vs: Verdict[], saved: Dismissals) 
 export const useMade = (path: string) => useSyncExternalStore(subscribe, () => made.get(norm(path)))
 
 if (import.meta.env.DEV) {
+  console.assert(verdictLabel('vfx', 1) === 'Waiting for mappings', 'a missing mapping is a wait, not an update warning')
+  console.assert(verdictLabel('vfx', 0) === 'Needs update', 'an update that can run keeps its label')
+  console.assert(verdictLabel('risky', 1) === 'May crash' && verdictLabel('broken', 1) === 'Broken', 'a wait cannot hide an independent finding')
   console.assert(verdictLabel('unknown') === 'Safety unknown', 'inconclusive checks do not claim a confirmed crash risk')
   console.assert(verdictLabel('risky') === 'May crash', 'confirmed risks keep their warning')
   console.assert(norm('C:/Games/~mods/A_9999999_P.pak') === norm('c:\\games\\~MODS\\a_9999999_p.pak'), 'broken paths match across slashes and case')

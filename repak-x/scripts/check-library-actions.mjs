@@ -454,5 +454,32 @@ export default async function checkLibrary(server) {
       rows.withPending(state.mods)
     }
   } finally { rows.setRowHooks(null) }
-  console.log('Library keyboard, folded groups, visible tags, and filter changes passed')
+  {
+    const { gatherReport, reportSource } = await server.ssrLoadModule('/src/custom/setupReport.ts')
+    const tauri = globalThis.__TAURI_INTERNALS__
+    const { invoke } = tauri
+    const { get } = reportSource
+    const gamePath = 'C:/Test/Rivals/Content/Paks/~mods'
+    const path = `${gamePath}/Waiting_9999999_P.pak`
+    reportSource.get = () => ({ gamePath, mods: [{ path, enabled: true }], modDetails: {}, launcherType: 'Steam' })
+    tauri.invoke = async (command, args) => {
+      if (command === 'xtra_game_build') return { cl: 4300021, updated: 1 }
+      if (command === 'preview_kit_status') return { version: null }
+      if (command === 'xtra_broken_mods') {
+        assert.deepEqual(args.modPaths, [path])
+        return [{ path, kind: 'vfx', reason: 'Waiting for game build 4300021 mappings.', usmapWait: 1 }]
+      }
+      return null
+    }
+    try {
+      const report = await gatherReport()
+      assert.match(report, /Mods that are on: 0 need a VFX update, 1 waiting for mappings, 0 may crash, 0 could not be verified, 0 broken/)
+      assert.match(report, /Waiting_9999999_P\.pak[^\n]*Waiting for mappings/)
+      assert.doesNotMatch(report, /1 mod needs a VFX update|Needs update|May crash/)
+    } finally {
+      tauri.invoke = invoke
+      reportSource.get = get
+    }
+  }
+  console.log('Library keyboard, folded groups, visible tags, filter changes, and mapping waits passed')
 }

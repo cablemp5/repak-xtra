@@ -76,7 +76,7 @@ export function WhyNotWorking({ alert, onSetPriority, onToggle }: { alert: Retur
       const extra: Finding[] = [
         ...(isUnreadable(path) ? [{ level: 'problem', title: 'Could not be read', detail: `Reading it closed ${APP_NAME}, so it is skipped until the file changes. Delete it in the Library, or replace it with a fixed copy.`,
           action: isOff(path) ? undefined : 'turn_off', page: page?.id } as Finding] : []),
-        ...(v ? [{ level: v.kind === 'broken' || v.kind === 'risky' ? 'problem' : 'info', title: `Marked ${verdictLabel(v.kind)}`, detail: v.reason,
+        ...(v ? [{ level: v.kind === 'broken' || v.kind === 'risky' ? 'problem' : 'info', title: verdictLabel(v.kind, v.usmapWait), detail: v.reason,
           // a Broken mod is fixed by its author's newer copy, a risky or unchecked one by leaving it off
           action: v.kind !== 'vfx' && !isOff(path) ? 'turn_off' : undefined, page: v.kind === 'broken' ? page?.id : undefined } as Finding] : []),
         ...(risk ? [{ level: 'info', title: 'Marked Ban risk', detail: risk.reason, action: isOff(path) ? undefined : 'turn_off' } as Finding] : []),
