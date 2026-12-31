@@ -863,13 +863,13 @@ export function VfxUpdaterPanel() {
           try { renameModKey(modKey(r.placed.source), modKey(r.placed.fixed)); renameSource(nameKey(r.placed.source), nameKey(r.placed.fixed), nameKey(r.placed.original)) } catch (e) { addLog(`${r.name}: your loadouts could not be saved, so they may still point at the old copy. Add the updated mod to them again: ${e}`, 'warning') }
         }
         end(key, { status: r.status, report: r }, r.status !== 'cancelled')
+        const partly = isPartial(r)
+        if (r.status === 'fixed') setBatch(b => new Map(b).set(key, partly ? 'partial' : 'full'))
         // a decrypt alone says nothing about how long a rebuild takes, so it is not timed
         if (r.status !== 'cancelled' && r.ms > 0 && !r.decrypted) rememberTime(r.assets.some(a => /^(NS|NE)_/i.test(a.name)), r.ms)
         if (r.status === 'cancelled') skipped++
         else if (r.status === 'fixed') {
           fixed++
-          const partly = isPartial(r)
-          setBatch(b => new Map(b).set(key, partly ? 'partial' : 'full'))
           if (partly) { partial++; addLog(`${r.name}: updated. ${PARTLY}`, 'warning') }
         }
         else if (r.status === 'failed' || r.status === 'refused') notIn(key, r)

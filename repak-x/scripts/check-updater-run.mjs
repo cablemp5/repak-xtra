@@ -129,6 +129,7 @@ for (const engine of [false, true]) {
 for (const [what, scope] of [['the time could not be saved', { rememberTime: () => { throw new Error('full') } }], ['before the first mod', { readFilter: () => { throw new Error('full') } }], ['what was read ahead', { readAheadDone: async () => { throw new Error('full') } }]]) {
   const thrown = await go({ mods: [a], scope })
   same([thrown.released, thrown.busy, thrown.last.phase], [1, false, thrown.fixed.length && what !== 'the time could not be saved' ? 'done' : 'failed'], `${what}: the lock is let go`)
+  if (what === 'the time could not be saved') assert.equal(thrown.batch.get(key(a)), 'full', 'the completed row survives a timing error')
 }
 for (const scope of [{}, { rememberTime: () => { throw new Error('full') } }, { emitTo: async () => { throw new Error('gone') } }])
   same((await go({ mods: [a], nexus: null, scope })).moved, [[a.utoc, a.utoc + ' new', 0]], 'the loadouts hold the update before the lock goes, whatever fails after it')
