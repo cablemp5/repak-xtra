@@ -2,16 +2,19 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { BellOff, BellRing } from 'lucide-react'
 import ConfirmRow from './ConfirmRow'
-import { dismissible, dismissUpdateNotice, restoreUpdateNotice, useNotice, useUpdating } from './brokenMods'
+import { dismissible, dismissUpdateNotice, restoreUpdateNotice, useNotice, useUpdating, verdictLabel, type Verdict } from './brokenMods'
 import { noticeKey } from './updateDismiss'
 
 /** The confirm's words for the notice it hides: what goes, what it means, and how it comes back. */
-export const dismissAsk = (kind?: string) => {
+export const dismissAsk = (kind: Verdict['kind'] = 'vfx', usmapWait?: number) => {
+  const label = verdictLabel(kind, usmapWait)
   switch (kind) {
-    case 'risky': return "Hide the May crash warning on this mod? The game can still crash with it on. The warning comes back when the mod's files or the game change, or with Show notices again."
-    case 'broken': return "Hide the Broken notice on this mod? The mod may still not work. The notice comes back when the mod's files or the game change, or with Show notices again."
-    case 'unknown': return "Hide the Safety unknown notice on this mod? The mod may still not work, and the game may still crash with it on. The notice comes back when the mod's files or the game change, or with Show notices again."
-    default: return "Hide the Needs update notice on this mod? The update banner and the Mod Updater leave it out until the mod's files or the game change. The mod is not changed, and Show notices again brings it back."
+    case 'risky': return `Hide the ${label} warning on this mod? The game can still crash with it on. The warning comes back when the mod's files or the game change, or with Show notices again.`
+    case 'broken': return `Hide the ${label} notice on this mod? The mod may still not work. The notice comes back when the mod's files or the game change, or with Show notices again.`
+    case 'unknown': return `Hide the ${label} notice on this mod? The mod may still not work, and the game may still crash with it on. The notice comes back when the mod's files or the game change, or with Show notices again.`
+    case 'vfx': return usmapWait
+      ? `Hide the ${label} notice on this mod? The Mod Updater still waits for the new game mappings. Show notices again brings it back.`
+      : `Hide the ${label} notice on this mod? The update banner and the Mod Updater leave it out until the mod's files or the game change. The mod is not changed, and Show notices again brings it back.`
   }
 }
 
@@ -45,7 +48,7 @@ export function UpdateNoticeAction({ path, variant, onDone }: { path: string; va
     setAsking(true)
   }
   const confirm = asking && !dismissed && (
-    <ConfirmRow text={dismissAsk(verdict?.kind)} yes="Dismiss"
+    <ConfirmRow text={dismissAsk(verdict?.kind, verdict?.usmapWait)} yes="Dismiss"
       onYes={() => { dismissUpdateNotice(path); setAsking(false); onDone?.() }} onNo={() => { setAsking(false); setBack(true) }} />
   )
   if (variant === 'menu') {

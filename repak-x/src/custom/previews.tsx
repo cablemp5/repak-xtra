@@ -368,7 +368,10 @@ function finish(ok: boolean) {
   // Previews made for a loadout become what its card shows when asked for (not on Stop: the user ended it)
   if (run.set && !stopped && (run.setResult === 'ok' || run.made > 0)) showPreviewCover(run.set, run.show)
   if (!run.quiet && !run.busy && (failed || run.setResult === 'failed')) {
-    const stale = [...runPaths].filter(([k]) => run.setResult === 'failed' || outcome.get(k) === FAILED).map(([, p]) => p).filter(p => verdictOf(p)?.kind === 'vfx')
+    const stale = [...runPaths].filter(([k]) => run.setResult === 'failed' || outcome.get(k) === FAILED).map(([, p]) => p).filter(p => {
+      const verdict = verdictOf(p)
+      return verdict?.kind === 'vfx' && !verdict.usmapWait
+    })
     failureListeners.forEach(f => f({ name: run.name, failed, setFailed: run.setResult === 'failed', stale }))
   }
   if (!run.quiet) play(run.busy ? 'warning' : stoppedEarly ? 'close' : run.made && !failed && run.setResult !== 'failed' ? 'ready' : run.made ? 'warning' : 'error')

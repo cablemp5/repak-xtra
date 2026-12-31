@@ -11,7 +11,7 @@ import { ownStart, startCheck } from './ownChanges'
 import { dismissedIn, live as dismissals, noticeKey, reasonHash, type Dismissals } from './updateDismiss'
 
 /** usmapWait: files a newer patch changed, so the update waits for its mappings; stamp: what a dismissal is made against */
-export type Verdict = { path: string; kind: 'broken' | 'vfx' | 'risky' | 'unknown'; reason: string; usmapWait?: number; offOnly?: boolean; stamp?: string; neverTouch?: boolean }
+export type Verdict = { path: string; kind: 'broken' | 'vfx' | 'risky' | 'unknown'; reason: string; usmapWait?: number; offOnly?: boolean; crash?: boolean; stamp?: string; neverTouch?: boolean }
 /** the start of an encrypted mod's Needs update reason, dropped while Keep mods encrypted is on */
 export const ENCRYPTED = 'Encrypted: '
 export const keepsEncrypted = (v: { reason: string }) => v.reason.startsWith(ENCRYPTED) && localStorage.getItem('repakxtra.vfx.keepEncrypted') === '1'

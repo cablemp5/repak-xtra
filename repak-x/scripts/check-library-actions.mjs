@@ -481,5 +481,51 @@ export default async function checkLibrary(server) {
       reportSource.get = get
     }
   }
+  {
+    const { dismissAsk } = await server.ssrLoadModule('/src/custom/UpdateNoticeAction.tsx')
+    console.assert(dismissAsk('vfx', 1).startsWith('Hide the Waiting for mappings notice'), 'dismissal names the mapping wait')
+    const titleCode = declarations('custom/ModStateFilter.tsx', ['BROKEN_TITLE'])
+    const title = vm.runInNewContext(titleCode + '\nBROKEN_TITLE')
+    console.assert(title.includes('Waiting for mappings') && title.includes('Safety unknown') && /, and /.test(title), 'the Problems tooltip lists all included statuses')
+    const why = readFileSync(new URL('../src/custom/WhyNotWorking.tsx', import.meta.url), 'utf8').split('export function WhyNotWorking')[1]
+    console.assert(/const (?:v|verdict) = useVerdict\(path \?\? ''\)/.test(why) && !/\bverdictOf\(path\)/.test(why), 'an open troubleshooting dialog subscribes to verdict changes')
+  }
+  {
+    const { runChanges } = await server.ssrLoadModule('/src/custom/Loadouts.tsx')
+    const { devSeed } = await server.ssrLoadModule('/src/custom/brokenMods.ts')
+    const { modKey } = await server.ssrLoadModule('/src/custom/loadoutStore.ts')
+    const { takeHandoff } = await server.ssrLoadModule('/src/custom/vfx/handoff.ts')
+    const waiting = { path: 'C:/G/~mods/Waiting_9999999_P.bak_repak', enabled: false }
+    const outdated = { path: 'C:/G/~mods/Outdated_9999999_P.bak_repak', enabled: false }
+    const mods = [waiting, outdated]
+    const keys = mods.map(m => modKey(m.path))
+    const loadout = { id: 'mappings', name: 'Mappings', label: 'Other', on: keys, scope: keys }
+    const restore = devSeed([
+      { path: waiting.path, kind: 'vfx', reason: 'Waiting for mappings.', usmapWait: 1 },
+      { path: outdated.path, kind: 'vfx', reason: 'Made for the old game files.' },
+    ], {})
+    const warnings = [], infos = []
+    const tauri = globalThis.__TAURI_INTERNALS__
+    const { invoke } = tauri
+    const previousStorageEvent = globalThis.StorageEvent
+    globalThis.StorageEvent ??= class extends Event {}
+    tauri.invoke = async command => command === 'xtra_toggle_mods' ? [] : null
+    try {
+      await runChanges({ mods, isBlocked: () => false, modDetails: {},
+        alert: { warning: (...args) => warnings.push(args), info: (...args) => infos.push(args), success() {}, dismissAlert() {} },
+        reload: async () => {},
+      }, loadout, mods, 'on')
+      const warning = warnings.find(([title]) => title === 'Made for the old game files')
+      console.assert(Boolean(warning?.[1].includes('Outdated') && !warning[1].includes('Waiting')), 'loadout update warnings leave out mapping waits')
+      warning?.[2].action.onClick()
+      const handed = takeHandoff()
+      console.assert(handed?.paths.join() === outdated.path, 'the loadout updater action only hands off actionable mods')
+      console.assert(infos.some(([title, detail]) => title === 'Waiting for mappings' && detail.includes('Waiting')), 'the loadout reports mapping waits separately')
+    } finally {
+      tauri.invoke = invoke
+      globalThis.StorageEvent = previousStorageEvent
+      restore()
+    }
+  }
   console.log('Library keyboard, folded groups, visible tags, filter changes, and mapping waits passed')
 }

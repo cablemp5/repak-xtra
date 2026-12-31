@@ -45,7 +45,7 @@ pub struct Verdict {
     off_only: bool,
     /// repakxtra: its own files prove the game can crash (an older layout, a class an update left out), set where the
     /// verdict is made: on a mod the Mod Updater never touches it reads as May crash with Turn off only (hand_out)
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     crash: bool,
 }
 
@@ -2659,6 +2659,20 @@ mod tests {
         // as the frontend reads it: the mark that keeps it out of the banner count and the yellow dot
         let json = serde_json::to_value(&shown).unwrap();
         assert_eq!((json["kind"].as_str(), json["offOnly"].as_bool(), json["neverTouch"].as_bool()), (Some("risky"), Some(true), Some(true)), "{json}");
+    }
+
+    #[test]
+    fn a_mapping_wait_keeps_independent_crash_evidence_in_the_response() {
+        for crash in [true, false] {
+            let verdict = Verdict {
+                path: "m.pak".into(), kind: "vfx", reason: "waiting".into(),
+                stale_niagara: 0, usmap_wait: 1, off_only: false, crash,
+            };
+            let shown = hand_out(verdict, false, Some("s".into())).unwrap();
+            let json = serde_json::to_value(shown).unwrap();
+            assert_eq!(json["usmapWait"], 1);
+            assert_eq!(json["crash"].as_bool(), crash.then_some(true));
+        }
     }
 
     #[test]

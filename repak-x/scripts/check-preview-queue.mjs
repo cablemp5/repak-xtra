@@ -190,6 +190,18 @@ function session(available = true, early = false) {
   return { calls, toasts, sounds, context, run, mount: () => run('usePreviewFailureToast(alert)'), flush: async () => { await Promise.resolve(); await Promise.resolve() } }
 }
 const saved = () => JSON.parse(storage.get(KEY) ?? 'null')
+{
+  const waiting = job('waiting')
+  const outdated = job('outdated')
+  const failed = []
+  const previews = session()
+  previews.context.verdictOf = path => ({ kind: 'vfx', usmapWait: path === waiting.paths[0] ? 1 : 0 })
+  previews.context.failureListeners.add(result => failed.push(result))
+  await previews.run(`generatePreviews(${JSON.stringify({ paths: [...waiting.paths, ...outdated.paths], name: 'Both', force: true })})`)
+  previews.run('finish(false)')
+  assert.deepEqual(Array.from(failed[0]?.stale ?? []), outdated.paths, 'a failed preview only recommends updates that can run')
+  storage.clear()
+}
 let s = session()
 s.mount()
 await s.run(`generatePreviews(${JSON.stringify(job('a'))})`)

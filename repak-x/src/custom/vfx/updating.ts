@@ -14,9 +14,9 @@ const isBlueprint = (file: string) => {
 }
 
 /** whether the updater can update a mod (VFX, material or KO prompt); a Blueprint mod, or one that may crash for what no update rebuilds, is never offered one */
-export const canUpdateVfx = (d?: { category?: string; files?: string[] } | null, path?: string) => {
+export const canUpdateVfx = (d?: { category?: string; files?: string[] } | null, path?: string, action: 'update' | 'check' = 'update') => {
   const v = path !== undefined ? rawVerdictOf(path) : undefined
-  return !v?.offOnly && !v?.neverTouch && v?.kind !== 'broken' && !d?.files?.some(isBlueprint) && (
+  return (action === 'check' || !v?.usmapWait) && !v?.offOnly && !v?.neverTouch && v?.kind !== 'broken' && !d?.files?.some(isBlueprint) && (
     d?.category === 'VFX' || Boolean(d?.files?.some(f => /^(mi_|wbp_battle_kill_).*\.uasset$/i.test(fileName(f)))) || v?.kind === 'vfx')
 }
 
@@ -41,5 +41,9 @@ if (import.meta.env.DEV) {
     console.assert(!canUpdateVfx({ category: 'Mesh', files: ['Marvel/Content/Marvel/Characters/1026/MI_Body.uasset'] }, p), 'a dismissed off-only mesh mod is never offered Update')
     console.assert(verdictOf(b) === undefined && rawVerdictOf(b)?.kind === 'broken' && !canUpdateVfx({ category: 'VFX', files: vfx }, b), 'nor a dismissed Broken one')
     restore()
+    const wait = devSeed([{ path: p, kind: 'vfx', reason: 'Waiting for mappings', usmapWait: 1 }], {})
+    console.assert(!canUpdateVfx({ category: 'VFX', files: vfx }, p), 'the context menu cannot update while mappings are missing')
+    console.assert(canUpdateVfx({ category: 'VFX', files: vfx }, p, 'check'), 'the context menu can still check a mod that is waiting')
+    wait()
   }
 }
