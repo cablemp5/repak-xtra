@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::xtra_iostore_read::{aes_key, lookup_key, package_names, Container, Index};
 use crate::xtra_niagara::GONE;
-use crate::xtra_usmap_diff::Structs;
+use crate::xtra_usmap_diff::{Enums, Structs};
 use crate::xtra_zen::{Names, Package};
 use crate::xtra_zen_write::joined;
 
@@ -147,7 +147,7 @@ fn body(raw: &[u8]) -> Res<(u8, Vec<u8>)> {
 }
 
 /// Each struct's module, and the structs left out: a name two of them share (any case), or a parent from another module, as Usmap.GetSchemaFromName.
-fn modules(raw: &[u8]) -> Res<(HashMap<String, String>, HashSet<String>)> {
+fn modules(raw: &[u8]) -> Res<(HashMap<String, String>, HashSet<String>, HashSet<String>)> {
     fn past(r: &mut Reader, name: &dyn Fn(&mut Reader) -> Res<Option<usize>>) -> Res<()> {
         match *TYPES.get(r.u8()? as usize).ok_or("an unknown property type")? {
             "Enum" => {
@@ -178,8 +178,14 @@ fn modules(raw: &[u8]) -> Res<(HashMap<String, String>, HashSet<String>)> {
         Ok((i != u32::MAX).then_some(i as usize))
     };
     let text = |i: Option<usize>| i.map_or_else(Default::default, |i| String::from_utf8_lossy(names[i]));
+    let (mut enum_names, mut repeated_enums) = (HashSet::new(), HashSet::new());
     for _ in 0..r.u32()? {
-        name(&mut r)?;
+        let key = text(name(&mut r)?).to_ascii_lowercase();
+        if enum_names.contains(&key) {
+            repeated_enums.insert(key);
+        } else {
+            enum_names.insert(key);
+        }
         let count = if ver >= 2 { r.u16()? as usize } else { r.u8()? as usize };
         for _ in 0..count {
             if ver >= 4 {
@@ -232,7 +238,7 @@ fn modules(raw: &[u8]) -> Res<(HashMap<String, String>, HashSet<String>)> {
             gone.insert(n.to_string());
         }
     }
-    Ok((modules, gone))
+    Ok((modules, gone, repeated_enums))
 }
 
 /// An enum's type by what stores it alone.
@@ -268,13 +274,25 @@ fn flat(structs: &Structs, gone: &HashSet<String>, name: &str) -> Fields {
     out
 }
 
-struct Schema {
+pub(crate) struct Schema {
     structs: Arc<Structs>,
     /// those of `structs` UAssetTool would not find
     gone: HashSet<String>,
     modules: HashMap<String, String>,
     cache: HashMap<String, Fields>,
     ambiguous: std::collections::HashSet<String>,
+    effect_names: Option<EffectSchemaNames>,
+}
+
+struct EffectSchemaNames {
+    structs: HashMap<String, Arc<str>>,
+    enums: HashMap<String, Arc<str>>,
+    values: Arc<Enums>,
+    repeated_enums: HashSet<String>,
+}
+
+fn effect_identifier(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
 impl Schema {
@@ -298,13 +316,41 @@ impl Schema {
     }
 
     fn read(path: &Path) -> Res<Schema> {
+        Self::read_for(path, false)
+    }
+
+    pub(crate) fn read_effect_layout(path: &Path) -> Res<Schema> {
+        Self::read_for(path, true)
+    }
+
+    fn read_for(path: &Path, prove_effects: bool) -> Res<Schema> {
         let map = crate::xtra_usmap_diff::Mapping::load(path)?;
         let (rest, structs) = std::thread::scope(|s| {
             let rest = s.spawn(|| modules(map.bytes()));
-            let structs = crate::xtra_usmap_diff::layout(&map);
+            let structs = crate::xtra_usmap_diff::layout_all(&map);
             (rest.join(), structs)
         });
-        let ((modules, gone), structs) = (rest.map_err(|_| "the mappings' modules")??, structs?);
+        let ((modules, gone, repeated_enums), (structs, enums)) = (rest.map_err(|_| "the mappings' modules")??, structs?);
+        // Custom versions can change UAssetTool's reads independently of the schemas.
+        let versionless = map.bytes().get(2..7) == Some(&[4, 0, 0, 0, 0]);
+        let effect_names = if prove_effects && versionless {
+            let indexed = |names: Vec<&Arc<str>>| -> Option<_> {
+                let mut index = HashMap::with_capacity(names.len());
+                for name in names {
+                    // These depot names cannot collate equal to a plain identifier in UAssetTool.
+                    if !name.chars().all(|c| c.is_ascii_graphic() && c != '.' || matches!(c, '\u{2014}' | '\u{4e00}'..='\u{9fff}')) {
+                        return None;
+                    }
+                    index.insert(name.to_ascii_lowercase(), name.clone());
+                }
+                Some(index)
+            };
+            indexed(structs.keys().collect()).zip(indexed(enums.keys().collect())).map(|(structs, members)| EffectSchemaNames {
+                structs, enums: members, values: enums, repeated_enums,
+            })
+        } else {
+            None
+        };
         let mut cache = HashMap::new();
         let mut todo: Vec<String> = structs.keys().filter(|n| n.starts_with("Niagara") || [ATLAS, TEXTURE].contains(&&***n)).map(|n| n.to_string()).collect();
         while let Some(n) = todo.pop() {
@@ -343,7 +389,7 @@ impl Schema {
                 }
             }
         }
-        Ok(Schema { structs, gone, modules, cache, ambiguous })
+        Ok(Schema { structs, gone, modules, cache, ambiguous, effect_names })
     }
 
     fn of(&self, name: &str) -> Option<&(Option<Arc<str>>, u16, Vec<(u16, u8, Arc<str>, Arc<str>)>)> {
@@ -353,6 +399,90 @@ impl Schema {
     fn matches_module(&self, name: &str, module: &str) -> bool {
         // Usmap.GetSchemaFromName tries a qualified entry then the bare name
         self.of(name).is_some() && self.modules.get(name).is_none_or(|m| m == module)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn for_effects(path: &Path) -> Option<(Self, std::fs::File)> {
+        use std::os::windows::fs::OpenOptionsExt;
+        // UAssetTool opens the same path. Keep it from changing between proof and conversion.
+        let held = std::fs::File::options().read(true).share_mode(1).open(path).ok()?;
+        let schema = Self::read_effect_layout(path).ok()?;
+        schema.effect_names.is_some().then_some((schema, held))
+    }
+
+    #[cfg(not(windows))]
+    pub(crate) fn for_effects(_path: &Path) -> Option<(Self, std::fs::File)> {
+        None
+    }
+
+    /// Same converter inputs for every schema lookup the package can make.
+    pub(crate) fn same_effect_read(&self, other: &Self, classes: &[String]) -> bool {
+        let (Some(a), Some(b)) = (&self.effect_names, &other.effect_names) else { return false };
+        if classes.is_empty() {
+            return false;
+        }
+        let mut next: Vec<_> = classes.iter().map(|c| (c.as_str(), true)).collect();
+        next.push(("Generic", false));
+        let mut seen = HashSet::new();
+        while let Some((name, required)) = next.pop() {
+            if !seen.insert((name, required)) {
+                continue;
+            }
+            let lower = name.to_ascii_lowercase();
+            let resolved = a.structs.get(&lower);
+            if !effect_identifier(name) || resolved != b.structs.get(&lower) {
+                return false;
+            }
+            let Some(class) = resolved else {
+                if required { return false; }
+                continue;
+            };
+            if self.modules.get(&**class) != other.modules.get(&**class)
+                || self.ambiguous.contains(&**class) || other.ambiguous.contains(&**class) {
+                return false;
+            }
+            let Some((parent, _, props)) = self.of(class).filter(|s| Some(*s) == other.of(class)) else { return false };
+            next.extend(parent.as_deref().map(|p| (p, true)));
+            if CUSTOM.contains(&class.as_ref()) {
+                // The few custom readers used by effects either read fixed data or the type definition below.
+                match class.as_ref() {
+                    "NiagaraVariable" | "NiagaraVariableBase" | "NiagaraVariableWithOffset" => next.push(("NiagaraTypeDefinition", true)),
+                    "Box" | "Color" | "Guid" | "IntPoint" | "IntVector" | "IntVector2" | "KeyHandleMap" | "LinearColor"
+                    | "MaterialOverrideNanite" | "NiagaraDataInterfaceGPUParamInfo" | "PerPlatformFloat" | "PerQualityLevelInt"
+                    | "Quat" | "RichCurveKey" | "Rotator" | "SoftObjectPath" | "Vector" | "Vector2D" | "Vector2f" | "Vector3f"
+                    | "Vector_NetQuantize" | "Vector_NetQuantize10" | "Vector_NetQuantize100" | "Vector_NetQuantizeNormal" => {}
+                    _ => return false,
+                }
+            }
+            for (_, _, field, ty) in props {
+                // Container readers can ask for an ancestry name from the property as well as its struct.
+                next.push((field, false));
+                match field.as_ref() {
+                    "UserParameterRedirects" => next.push(("NiagaraVariable", true)),
+                    "Keys" => next.push(("RichCurveKey", false)),
+                    "ColorDatabase" => next.push(("LinearColor", false)),
+                    "PlayerCharacterIDs" | "m_PerConditionValueToNodeMap" | "BindingIdToReferences" | "ItemsToRefund" | "PlayerCharacterIDMap" | "Assets" => next.push(("Guid", false)),
+                    "Tracks" | "TrackReferenceCounts" => next.push(("MovieSceneTrackIdentifier", false)),
+                    "SubSequences" | "Hierarchy" => next.push(("MovieSceneSequenceID", false)),
+                    "TrackSignatureToTrackIdentifier" => next.extend([("Guid", false), ("MovieSceneTrackIdentifier", false)]),
+                    "SoftwareCursors" => next.extend([("Guid", false), ("SoftClassPath", false)]),
+                    "RainChanceMinMaxPerWeatherState" => next.push(("FloatRange", false)),
+                    "PlanetOffsets" => next.push(("Vector", false)),
+                    _ => {}
+                }
+                let types = |kind| ty.split(kind).skip(1).filter_map(|t| t.split(['>', ',']).next());
+                next.extend(types("Struct<").map(|s| (s, true)));
+                for name in types("Enum<") {
+                    let lower = name.to_ascii_lowercase();
+                    let Some(key) = a.enums.get(&lower).filter(|e| Some(*e) == b.enums.get(&lower)) else { return false };
+                    if !effect_identifier(name) || a.repeated_enums.contains(&lower) || b.repeated_enums.contains(&lower)
+                        || a.values.get(key) != b.values.get(key) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 }
 
@@ -1191,7 +1321,7 @@ mod tests {
     fn an_atlas_takes_only_the_mods_pixels_onto_the_games_own_package() {
         let fields: Fields = [0, 1, 2, 3, 11, 12].map(|i| (i, (format!("F{i}"), if i == 1 { "Bool" } else { "UInt32" }.to_string()))).into();
         let schema = |fields: Fields| Arc::new(Schema {
-            structs: Arc::new([(ATLAS.into(), (None, 13, vec![]))].into()), gone: HashSet::new(), modules: HashMap::new(), cache: [(ATLAS.to_string(), fields)].into(), ambiguous: Default::default(),
+            structs: Arc::new([(ATLAS.into(), (None, 13, vec![]))].into()), gone: HashSet::new(), modules: HashMap::new(), cache: [(ATLAS.to_string(), fields)].into(), ambiguous: Default::default(), effect_names: None,
         });
         let told = Effects { old: schema(fields.clone()), now: schema(fields.clone()) };
         let scripts: HashMap<u64, (String, String)> = [((1 << 62) | 5, (ATLAS.to_string(), "/Script/Engine".to_string())), ((1 << 62) | 7, ("Texture2D".to_string(), "/Script/Engine".to_string()))].into();
@@ -1262,7 +1392,7 @@ mod tests {
 
     #[test]
     fn a_damaged_or_foreign_package_is_declined() {
-        let schema = Schema { structs: Arc::default(), gone: HashSet::new(), modules: HashMap::new(), cache: HashMap::new(), ambiguous: Default::default() };
+        let schema = Schema { structs: Arc::default(), gone: HashSet::new(), modules: HashMap::new(), cache: HashMap::new(), ambiguous: Default::default(), effect_names: None };
         let scripts = HashMap::new();
         assert!(validated(&[], &schema, &scripts).is_err());
         let mut versioned = vec![0u8; 64];

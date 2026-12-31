@@ -101,6 +101,10 @@ struct EffectResult {
     candidate: Option<ProvenEffect>,
     unavailable: bool,
     build: Option<u64>,
+    /// Mappings that gave a reading or a confirmed decode refusal.
+    read_with: u16,
+    keep_game_json: bool,
+    game_json: Option<Value>,
 }
 
 const AMBIGUOUS: &str = "Older game mappings give this effect different values";
@@ -1345,20 +1349,72 @@ struct EffectFolders {
 
 type EffectOutcome = Result<usize, (String, bool)>;
 
+fn effect_roots(rels: &[String], dirs: &EffectFolders) -> Option<Vec<Vec<String>>> {
+    let mut seen = std::collections::HashSet::new();
+    let mut dependencies = std::collections::HashSet::new();
+    let mut classes = Vec::with_capacity(rels.len());
+    for rel in rels {
+        if !seen.insert(rel.to_ascii_lowercase()) {
+            return None;
+        }
+        let header = std::fs::read(dirs.source.join(format!("{rel}.uasset"))).ok()?;
+        classes.push(crate::xtra_legacy::effect_classes(&header, &mut dependencies)?);
+    }
+    // A package found above the staging folder can supply its own schemas to the shared batch mappings.
+    for dependency in dependencies {
+        if !dependency.is_ascii() {
+            return None;
+        }
+        let relative = dependency.get(6..)?;
+        if relative.starts_with(['/', '\\']) || !crate::xtra_extract::safe_entry(relative) {
+            return None;
+        }
+        let file = format!("{relative}.uasset");
+        let inside = Path::new(&file);
+        let first = inside.iter().next()?;
+        for dir in dirs.work.ancestors() {
+            if dir.join(inside).try_exists().ok()? {
+                return None;
+            }
+            if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case(first))
+                && dir.join(inside.iter().skip(1).collect::<PathBuf>()).try_exists().ok()? {
+                return None;
+            }
+            if dir.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Content")) {
+                let content = dir.with_file_name("Content");
+                if content.join(inside).try_exists().ok()? {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(classes)
+}
+
 async fn rebuild_effects(
     rels: &[String], dirs: EffectFolders, current: Option<&str>, candidates: Option<Vec<OlderUsmap>>,
     native: Option<(PathBuf, PathBuf, PathBuf)>, emit: &(impl Fn(usize, String) + Sync), progress: &dyn VfxProgressSink,
 ) -> Result<Vec<EffectResult>, String> {
+    // Keep a bounded part of the game's decoded files for later mappings in this run.
+    let mut json_room = 96u64 << 20;
+    let two_reads = current.is_some() && candidates.as_ref().is_some_and(|c| !c.is_empty())
+        || candidates.as_ref().is_some_and(|c| c.len() > 1);
     let mut results: Vec<_> = rels.iter().map(|r| {
-        let have = dirs.game_json.join(format!("{r}.json")).is_file() && dirs.game.join(format!("{r}.uasset")).is_file();
+        let json = dirs.game_json.join(format!("{r}.json")).metadata().ok().filter(std::fs::Metadata::is_file);
+        let have = json.is_some() && dirs.game.join(format!("{r}.uasset")).is_file();
         let why = if !have { Some("The game's copy could not be read") } else if candidates.is_none() { Some("The list of older game mappings could not be read") } else { None };
-        EffectResult { outcome: why.map(|why| Err((why.into(), true))), ..Default::default() }
+        let keep_game_json = if have && two_reads {
+            json.and_then(|meta| json_room.checked_sub(meta.len())).is_some_and(|room| { json_room = room; true })
+        } else { false };
+        EffectResult { outcome: why.map(|why| Err((why.into(), true))), keep_game_json, ..Default::default() }
     }).collect();
     let mut read_any = false;
     std::fs::create_dir_all(&dirs.work).map_err(|e| e.to_string())?;
     let staged = tempfile::tempdir_in(&dirs.work).map_err(|e| e.to_string())?;
     let candidates = candidates.unwrap_or_default();
     let count = candidates.len() + usize::from(current.is_some());
+    let mut roots = None;
+    let mut tried = Vec::<(u16, crate::xtra_native_route::Schema)>::new();
     let maps = current.into_iter().map(|_| None).chain(candidates.into_iter().map(Some));
     for (n, candidate) in maps.enumerate() {
         let pending: Vec<_> = rels.iter().zip(&results).enumerate().filter(|(_, (_, r))| r.outcome.is_none()).map(|(i, (rel, _))| (i, rel.clone())).collect();
@@ -1376,6 +1432,11 @@ async fn rebuild_effects(
         };
         let build = usmap_build(&map);
         read_any = true;
+        let timed = cfg!(test) && std::env::var_os("REPAKXTRA_TIMING").is_some();
+        let start = || timed.then(std::time::Instant::now);
+        let seconds = |from: Option<std::time::Instant>| from.map_or(0.0, |t| t.elapsed().as_secs_f64());
+        let started = start();
+        let asked = pending.len();
         let mut left: Vec<String> = pending.iter().map(|(_, rel)| rel.clone()).collect();
         if let Some((paks, now, toc)) = native.clone() {
             let (old, asked) = (PathBuf::from(&map), left.clone());
@@ -1386,17 +1447,47 @@ async fn rebuild_effects(
                 None
             }).collect();
         }
+        let refusal_secs = seconds(started);
         if left.is_empty() {
+            if timed { eprintln!("[niagara mapping] {build:?} asked={asked} convert=0 refusal={refusal_secs:.3}s"); }
+            continue;
+        }
+        let stage_started = start();
+        let roots = roots.get_or_insert_with(|| if count > 1 { effect_roots(rels, &dirs) } else { None });
+        let bit = 1u16.checked_shl(n as u32).unwrap_or_default();
+        let checked = roots.as_ref().filter(|_| bit != 0).and_then(|_| crate::xtra_native_route::Schema::for_effects(Path::new(&map)));
+        let mut reads = HashMap::<(u16, &[String]), bool>::new();
+        let convert: Vec<_> = if let (Some(roots), Some((schema, _))) = (roots.as_ref(), checked.as_ref()) {
+            let left_set: std::collections::HashSet<_> = left.iter().collect();
+            pending.iter().filter(|(i, rel)| left_set.contains(rel) && !tried.iter().any(|(old, previous)| {
+                results[*i].read_with & old != 0 && *reads.entry((*old, &roots[*i]))
+                    .or_insert_with(|| schema.same_effect_read(previous, &roots[*i]))
+            })).map(|(_, rel)| rel.clone()).collect()
+        } else {
+            left.clone()
+        };
+        let converting = convert.len();
+        let reused = left.len() - converting;
+        if convert.is_empty() {
+            if timed { eprintln!("[niagara mapping] {build:?} asked={asked} convert=0 reused={reused} refusal={refusal_secs:.3}s"); }
             continue;
         }
         let temp = tempfile::tempdir_in(&dirs.work).map_err(|e| e.to_string())?;
         let (input, json) = (temp.path().join("mod"), temp.path().join("mod_json"));
         stage_links(&dirs.source, &input, &left)?;
+        if reused != 0 {
+            std::fs::write(input.join("uasset_list.txt"), convert.join("\n")).map_err(|e| e.to_string())?;
+        }
+        let stage_secs = seconds(stage_started);
+        let convert_started = start();
         let error = crate::vfx_updater::uasset_tool::convert_json_batch(&PathBuf::new(), &map, &input.to_string_lossy(), &json.to_string_lossy(), progress).await.err();
+        let convert_secs = seconds(convert_started);
+        let carry_started = start();
         let mut names = HashMap::new();
         for rel in &left { *names.entry(rel.rsplit('/').next().unwrap_or(rel).to_lowercase()).or_insert(0) += 1; }
         let (batch, rels, stage) = (dirs.clone(), rels.to_vec(), staged.path().to_path_buf());
-        let left: std::collections::HashSet<String> = left.into_iter().collect();
+        let left: std::collections::HashSet<String> = convert.into_iter().collect();
+        let read_bit = if checked.is_some() { bit } else { 0 };
         results = tauri::async_runtime::spawn_blocking(move || {
             use crate::vfx_updater::uasset_tool::{JsonRead, reread_json};
             use rayon::prelude::*;
@@ -1411,22 +1502,31 @@ async fn rebuild_effects(
                         let asset = input.join(format!("{r}.uasset"));
                         match tauri::async_runtime::block_on(reread_json(&map, &asset, &path, error.as_ref(), unique)) {
                             JsonRead::Decoded(json) => json,
-                            JsonRead::Rejected => return,
+                            JsonRead::Rejected => { result.read_with |= read_bit; return; }
                             JsonRead::Unavailable => { result.unavailable = true; return; }
                         }
                     }
                 };
+                result.read_with |= read_bit;
+                let parsed;
+                let g = match result.game_json.as_ref() {
+                    Some(g) => g,
+                    None => match read_json(&batch.game_json.join(format!("{r}.json"))) {
+                        Ok(g) if result.keep_game_json => result.game_json.insert(g),
+                        Ok(g) => { parsed = g; &parsed }
+                        Err(e) => { result.outcome = Some(Err((e, true))); return }
+                    }
+                };
                 let read = || -> Result<_, String> {
-                    let g = read_json(&batch.game_json.join(format!("{r}.json")))?;
                     let (mb, _) = read_package(&batch.source.join(format!("{r}.uasset")))?;
                     let (gb, head) = read_package(&batch.game.join(format!("{r}.uasset")))?;
-                    Ok((g, mb, gb, head))
+                    Ok((mb, gb, head))
                 };
-                let (g, mb, gb, head) = match read() {
+                let (mb, gb, head) = match read() {
                     Ok(package) => package,
                     Err(e) => { result.outcome = Some(Err((e, true))); return }
                 };
-                let attempt = carry(&m, &g, &mb, &gb, is_atlas(r));
+                let attempt = carry(&m, g, &mb, &gb, is_atlas(r));
                 if attempt.as_ref().is_err_and(Reject::missing_export) {
                     result.outcome = Some(attempt.map(|(_, edits)| edits).map_err(|e| (e.why, false)));
                 } else if let Some((bytes, edits)) = result.checked(attempt) {
@@ -1438,6 +1538,13 @@ async fn rebuild_effects(
             });
             results
         }).await.map_err(|e| e.to_string())?;
+        if let Some((schema, _)) = checked {
+            tried.push((read_bit, schema));
+        }
+        if timed {
+            let carry_secs = seconds(carry_started);
+            eprintln!("[niagara mapping] {build:?} asked={asked} convert={converting} reused={reused} roots={} mapped={} refusal={refusal_secs:.3}s stage={stage_secs:.3}s json={convert_secs:.3}s carry={carry_secs:.3}s", roots.is_some(), read_bit != 0);
+        }
     }
     for (rel, r) in rels.iter().zip(&mut results) {
         if r.outcome.is_some() { continue }
@@ -1732,6 +1839,67 @@ mod tests {
         let mut g = m.clone();
         g["Exports"][0]["ObjectName"] = json!("Other");
         assert!(carry(&m, &g, &[], &[], false).unwrap_err().missing_export());
+    }
+
+    #[test]
+    fn equal_effect_layouts_need_one_conversion_and_nested_changes_keep_conflicts() {
+        let mapping = |storage: u8, enum_value: u64, unrelated: u8| {
+            let names = ["NiagaraTest", "Values", "Child", "Choice", "Choices", "One", "Other", "/Script/Niagara"];
+            let mut body = (names.len() as u32).to_le_bytes().to_vec();
+            for name in names {
+                body.extend((name.len() as u16).to_le_bytes());
+                body.extend(name.bytes());
+            }
+            body.extend([1u32, 4].into_iter().flat_map(u32::to_le_bytes));
+            body.extend(1u16.to_le_bytes());
+            body.extend(enum_value.to_le_bytes());
+            body.extend([5u32, 3].into_iter().flat_map(u32::to_le_bytes));
+            let mut row = |class: u32, property: u32, property_type: &[u8]| {
+                body.extend([class, u32::MAX].into_iter().flat_map(u32::to_le_bytes));
+                body.extend([1u16, 1, 0].into_iter().flat_map(u16::to_le_bytes));
+                body.push(1);
+                body.extend(property.to_le_bytes());
+                body.extend(property_type);
+            };
+            row(0, 1, &[9, 2, 0, 0, 0]);
+            row(2, 3, &[26, storage, 4, 0, 0, 0]);
+            row(6, 1, &[unrelated]);
+            body.extend(b"CEXT\0");
+            body.extend(1u32.to_le_bytes());
+            body.extend(b"GPKG");
+            body.extend(29u32.to_le_bytes());
+            body.push(0);
+            body.extend([3u32, 7, u32::MAX, 7, u32::MAX, 7, u32::MAX].into_iter().flat_map(u32::to_le_bytes));
+            let size = (body.len() as u32).to_le_bytes();
+            [b"\xc4\x30\x04\0\0\0\0\0".as_slice(), &size, &size, &body].concat()
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let load = |name: &str, bytes: Vec<u8>| {
+            let path = temp.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            crate::xtra_native_route::Schema::read_effect_layout(&path).unwrap()
+        };
+        let a = load("a.usmap", mapping(0, 0, 2));
+        let same = load("same.usmap", mapping(0, 0, 3));
+        let child = load("child.usmap", mapping(2, 0, 2));
+        let named_enum = load("enum.usmap", mapping(0, 1, 2));
+        let run = |next: &crate::xtra_native_route::Schema| {
+            let path = temp.path().join("staged");
+            let mut effect = EffectResult::default();
+            let pick = || ProvenEffect { staged: path.clone(), build: None, head: 0, edits: 1 };
+            effect.consider(vec![1], pick()).unwrap();
+            if a.same_effect_read(next, &["NiagaraTest".into()]) {
+                (1, effect.outcome)
+            } else {
+                effect.consider(vec![2], pick()).unwrap();
+                (2, effect.outcome)
+            }
+        };
+        assert_eq!(run(&same), (1, None));
+        assert!(!a.same_effect_read(&same, &["UnknownEffect".into()]));
+        for changed in [&child, &named_enum] {
+            assert_eq!(run(changed), (2, Some(Err((AMBIGUOUS.into(), false)))));
+        }
     }
 
     #[test]

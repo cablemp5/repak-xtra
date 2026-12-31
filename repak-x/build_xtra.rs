@@ -31,6 +31,11 @@ pub fn cache_stamps() {
     let decode = [
         no_tests("src/vfx_updater/uasset_tool.rs"),
         without(&no_tests("src/xtra_niagara.rs"), "pub async fn xtra_vfx_layout_scan("),
+        part("src/xtra_legacy.rs", "pub(crate) fn effect_classes("),
+        part("src/xtra_legacy.rs", "impl Legacy {"),
+        part("src/xtra_native_route.rs", "fn modules("),
+        part("src/xtra_native_route.rs", "struct EffectSchemaNames"),
+        part("src/xtra_native_route.rs", "impl Schema {"),
         without(&no_tests("src/xtra_layout.rs"), "pub async fn xtra_layout_scan("),
         no_tests("src/xtra_old_layout.rs"),
         part("src/xtra_usmap_diff.rs", "fn any_moved_in("),

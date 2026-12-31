@@ -73,6 +73,7 @@ impl<'a> Reader<'a> {
 struct Import {
     outer: i32,
     name: String,
+    native_class: bool,
 }
 
 /// Where bulk data lies.
@@ -116,6 +117,10 @@ fn numbered(text: &str, number: u32) -> String {
 impl Legacy {
     /// A .uasset cooked for 5.3 without editor data; any other shape is refused.
     fn read(b: &[u8]) -> Res<Legacy> {
+        Self::read_tables(b, true)
+    }
+
+    fn read_tables(b: &[u8], read_bulk: bool) -> Res<Legacy> {
         let mut r = Reader(b, 0);
         ensure(r.u32()? == MAGIC, "not a .uasset")?;
         ensure(r.i32()? == -8, "a .uasset of another file version")?;
@@ -163,11 +168,14 @@ impl Legacy {
         };
         let mut r = Reader::at(b, imports_at)?;
         let imports = (0..imports_n).map(|_| {
-            r.take(16)?; // the class and its package
+            let [module, module_number, class, class_number] = [r.u32()?, r.u32()?, r.u32()?, r.u32()?];
+            let native_class = module_number == 0 && class_number == 0
+                && names.get(module as usize).is_some_and(|n| n == "/Script/CoreUObject")
+                && names.get(class as usize).is_some_and(|n| n == "Class");
             let outer = r.i32()?;
             let (i, n) = name(&mut r)?;
             r.i32()?;
-            Ok(Import { outer, name: numbered(&names[i], n) })
+            Ok(Import { outer, name: numbered(&names[i], n), native_class })
         }).collect::<Res<Vec<_>>>()?;
         let mut r = Reader::at(b, preload_at.max(0))?;
         let preload = (0..preload_n).map(|_| r.i32()).collect::<Res<Vec<_>>>()?;
@@ -205,7 +213,7 @@ impl Legacy {
         ensure(!exports.is_empty(), "a package with nothing in it")?;
         ensure(header > 0 && exports.iter().map(|e| e.offset).min() == Some(i64::from(header)), "export data that does not start after the header")?;
         let mut bulk = Vec::new();
-        if bulk_at > 0 {
+        if read_bulk && bulk_at > 0 {
             let mut r = Reader::at(b, bulk_at)?;
             ensure(r.u32()? == 1, "a bulk data list of another version")?;
             for _ in 0..r.count(44)? {
@@ -254,6 +262,36 @@ impl Legacy {
         parts.reverse();
         Ok(parts.join("/"))
     }
+}
+
+/// Packages that can read the depot schemas without adding a class or enum to them.
+pub(crate) fn effect_classes(header: &[u8], dependencies: &mut HashSet<String>) -> Option<Vec<String>> {
+    let p = Legacy::read_tables(header, false).ok()?;
+    if p.flags != 0x8000_2200 {
+        return None;
+    }
+    let mut classes = Vec::new();
+    for e in &p.exports {
+        let index = usize::try_from(e.class.checked_neg()?.checked_sub(1)?).ok()?;
+        let import = p.imports.get(index)?;
+        let [module, class]: [&str; 2] = p.chain(index).ok()?.try_into().ok()?;
+        let ordinary = match module {
+            "/Script/Niagara" | "/Script/MarvelNiagaraDataInterface" => class.starts_with("Niagara")
+                && !["DataTable", "StringTable", "BlueprintGeneratedClass"].iter().any(|suffix| class.ends_with(suffix))
+                && (!class.ends_with("SkeletalMesh") || class == "NiagaraDataInterfaceSkeletalMesh"),
+            "/Script/Engine" => matches!(class, "CurveLinearColorAtlas" | "CurveLinearColor" | "CurveFloat" | "Texture2D"),
+            _ => false,
+        };
+        if !import.native_class || !ordinary {
+            return None;
+        }
+        classes.push(class.to_owned());
+    }
+    dependencies.extend(p.imports.into_iter().map(|import| import.name)
+        .filter(|name| name.starts_with('/') && !name.starts_with("/Script")));
+    classes.sort_unstable();
+    classes.dedup();
+    Some(classes)
 }
 
 /// `..` steps taken; a path without any stays as it is.
