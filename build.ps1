@@ -141,6 +141,7 @@ Copy-Item target\x86_64-pc-windows-msvc\$cargoProfile\uassettool-cli.exe $out -F
 Copy-Item target\x86_64-pc-windows-msvc\$cargoProfile\uassettool-cli.exe target\uassettool -Force # the workspace's own (xtra_uat_cli.rs)
 Copy-Item repak-x\src\data\character_data.json "$out\data" -Force
 & "$PSScriptRoot\repak-x\scripts\stage-preview-reader.ps1" -DataDir "$out\data"
+& "$PSScriptRoot\repak-x\scripts\stage-mappings.ps1" -DataDir "$out\data"
 Copy-Item repak-x\src\xtra_wem.NOTICE.md "$out\data\THIRD-PARTY-NOTICES.md" -Force # the Sounds tab's notices for its Vorbis encoder ship in the zip (data\ is packed)
 if ($Release -or $Installer) {
     # The installer (Tauri's NSIS bundler with repak-x\windows\installer.nsi) holds every file staged above, so it always

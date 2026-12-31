@@ -708,10 +708,7 @@ async fn download_usmap(url: &str, to: &Path) -> Result<(), String> {
         return Ok(()); // the other one fetched it meanwhile
     }
     let bytes = http(60)?.get(url).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(to.parent().unwrap_or(to)).map_err(|e| e.to_string())?;
-    let tmp = to.with_extension("usmap.part");
-    std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, to).map_err(|e| e.to_string())
+    crate::vfx_updater::commands::publish_mapping(to, &bytes, false).map_err(|e| e.to_string())
 }
 
 /// How many older USMAPs a run tries.
@@ -728,6 +725,7 @@ impl OlderUsmap {
     pub(crate) fn path(&self) -> &Path { &self.path } // stamp:skip
     /// Its path, downloaded first when missing (only the ones a run gets to). None when that fails.
     pub(crate) async fn fetch(&self) -> Option<String> {
+        crate::vfx_updater::commands::take_bundled(&self.path); // stamp:skip
         if !self.path.is_file() {
             download_usmap(self.url.as_ref()?, &self.path).await.ok()?;
         }

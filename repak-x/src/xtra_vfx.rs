@@ -375,7 +375,7 @@ pub(crate) fn stopping() -> bool {
 
 /// runs work until stop says otherwise. The tool run it waits for is ended, while a decode in progress finishes alone
 /// None when stopped, and the work is dropped where it stands
-async fn until<T>(stop: impl Fn() -> bool, work: impl std::future::Future<Output = T>) -> Option<T> {
+pub(crate) async fn until<T>(stop: impl Fn() -> bool, work: impl std::future::Future<Output = T>) -> Option<T> {
     let mut work = std::pin::pin!(work);
     loop {
         match tokio::time::timeout(std::time::Duration::from_millis(50), &mut work).await {

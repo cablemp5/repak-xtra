@@ -734,6 +734,12 @@ async fn fill_of(state: Arc<Mutex<AppState>>, mod_paths: Vec<String>, scan_paths
     let opening = opening.unwrap_or_else(|| open_shared(&now.paks, &now.usmap));
     let todo: HashMap<PathBuf, Todo> = jobs.iter().map(|j| (j.utoc.clone(), j.todo)).collect();
     let asked = Arc::new(move |utoc: &Path, check: &str| todo.get(utoc).is_none_or(|t| t.asks(check)));
+    let materials: Vec<PathBuf> = jobs.iter().filter(|j| j.todo.materials && j.details.files.iter().any(|f| crate::xtra_scan_pass::material_name(&crate::xtra_broken::match_key(f)))).map(|j| j.utoc.clone()).collect();
+    let halted = stop.clone();
+    // a slow connection does not hold the badges longer: the mods still without theirs are left to today's route
+    let fetched = tokio::time::timeout(std::time::Duration::from_secs(20), crate::xtra_scan_pass::fetch_older(&now.usmap, &materials));
+    let _ = crate::xtra_vfx::until(move || halted(), fetched).await.ok_or(STOPPED)?;
+    log::info!("[scan native] older mappings at hand after {:.1}s", clock.elapsed().as_secs_f32());
     let told = crate::xtra_scan_pass::answers_with(opening, &now.paks, &now.usmap, &utocs, asked, stop.clone(), reading).await?;
     if stop() {
         return Err(STOPPED.into());

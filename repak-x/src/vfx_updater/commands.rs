@@ -538,6 +538,75 @@ pub(crate) fn usable_mapping(path: &Path) -> bool {
     }
 }
 
+/// The mappings the app comes with (build.ps1): each file's Git blob hash and name. Others in their folder are from an earlier version.
+fn bundled() -> impl Iterator<Item = (&'static str, &'static str)> {
+    include_str!("../data/mappings.txt").lines().filter_map(|l| l.split_once(' '))
+}
+
+fn bundled_mappings() -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.parent()?.join("data").join("mappings"))
+}
+
+/// Every write to the managed mappings, one at a time: they share the name of the unfinished file.
+pub(crate) fn publish_mapping(to: &Path, bytes: &[u8], over: bool) -> std::io::Result<()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    if !over && to.is_file() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(to.parent().unwrap_or(to))?;
+    crate::hero_assets::write_whole(to, bytes)
+}
+
+/// Puts the mappings file `to` there from those the app came with, so it needs no download.
+pub(crate) fn take_bundled(to: &Path) {
+    let sha = bundled().find(|(_, name)| to.file_name() == Some(name.as_ref())).map(|(sha, _)| sha);
+    if let (Some(sha), Some(from)) = (sha, bundled_mappings()) {
+        copy_bundled(&from, to, sha);
+    }
+}
+
+fn copy_bundled(from: &Path, to: &Path, sha: &str) -> bool {
+    let Some(name) = to.file_name().filter(|_| !to.is_file()) else { return false };
+    let Some(bytes) = std::fs::read(from.join(name)).ok().filter(|b| matches_depot(b, sha)) else { return false };
+    publish_mapping(to, &bytes, false).is_ok()
+}
+
+/// The bundled mappings of this game build, when the `selected` ones are not of it. A file the user picked (not `managed`) stays.
+fn bundled_for(game: u64, selected: Option<&Path>, managed: bool) -> Option<(&'static str, &'static str)> {
+    let build = |p: &Path| extract_usmap_build_number(p.file_name()?.to_str()?);
+    if selected.is_some_and(|p| p.is_file() && (!managed || build(p) == Some(game))) {
+        return None;
+    }
+    bundled().find(|(_, name)| extract_usmap_build_number(name) == Some(game))
+}
+
+/// Selects the installed game's mappings from the bundled ones, so a first scan needs no connection. True when it did. A choice saved after `revision` stays.
+fn select_bundled(revision: u64) -> bool {
+    let before = read_vfx_settings_internal();
+    if before.usmap_revision != revision {
+        return false;
+    }
+    let selected = before.usmap_path.as_deref();
+    let Some((sha, name)) = bundled_for(crate::xtra_vfx::installed_cl(), selected.map(Path::new), selected.is_none_or(is_in_managed_dir)) else { return false };
+    let (Some(from), Ok(to)) = (bundled_mappings(), usmap_file(name)) else { return false };
+    if !copy_bundled(&from, &to, sha) && !usable_mapping(&to) {
+        return false;
+    }
+    let saved = update_vfx_settings(|current| {
+        select_mapping(current, &before, &to, false);
+        if current.usmap_path.as_deref().map(Path::new) == Some(to.as_path()) {
+            (current.usmap_filename, current.usmap_sha, current.usmap_etag, current.usmap_commit_date) = (Some(name.to_string()), None, None, None);
+        }
+    });
+    saved.is_ok_and(|s| s.usmap_path.as_deref().map(Path::new) == Some(to.as_path()))
+}
+
+/// Whether an automatic check keeps the saved mappings: the depot's list ends before them, and the game is not older than they are.
+fn ahead_of_depot(saved: Option<u64>, latest: Option<u64>, game: u64, force: bool) -> bool {
+    !force && saved > latest && (game == 0 || saved <= Some(game))
+}
+
 pub(crate) fn saved_usmap_path() -> Option<String> {
     read_vfx_settings_internal().usmap_path.filter(|p| !p.is_empty())
 }
@@ -575,8 +644,19 @@ fn is_in_managed_dir(path: &str) -> bool {
 ///   managed file becomes active unless Browse saved a newer choice.
 #[tauri::command]
 pub async fn vfx_check_usmap_update(force: bool) -> Result<VfxUsmapUpdateResult, String> {
-    // Browse wins even while Fetch waits in line. Refresh depot metadata after taking the lock.
+    // Browse wins even while Fetch waits: read before the first wait.
     let revision = read_vfx_settings_internal().usmap_revision;
+    let selected = tauri::async_runtime::spawn_blocking(move || select_bundled(revision)).await.unwrap_or(false);
+    match check_usmap_update(force, revision).await {
+        Ok(r) => Ok(VfxUsmapUpdateResult { updated: r.updated || selected, ..r }),
+        // the bundled file is the game's own, whatever the depot said
+        Err(message) if selected => Ok(VfxUsmapUpdateResult { updated: true, local_path: saved_usmap_path(), message, ..Default::default() }),
+        Err(e) => Err(e),
+    }
+}
+
+async fn check_usmap_update(force: bool, revision: u64) -> Result<VfxUsmapUpdateResult, String> {
+    // Refresh depot metadata after taking the lock.
     static CHECK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _check = CHECK.lock().await;
     let mut settings = read_vfx_settings_internal();
@@ -789,6 +869,30 @@ async fn apply_listing(
         });
     }
 
+    let saved = settings.usmap_filename.as_deref();
+    let saved_build = saved.and_then(extract_usmap_build_number);
+    let kept = saved.and_then(|n| usmap_file(n).ok()).filter(|p| ahead_of_depot(saved_build, build_number, game, force) && usable_mapping(p));
+    if let Some(kept) = kept {
+        // the selected file may be another one, and gone
+        let gone = !settings.usmap_path.as_deref().is_some_and(|p| Path::new(p).exists());
+        let local_path = if gone && revision == settings.usmap_revision {
+            update_vfx_settings(|current| select_mapping(current, settings, &kept, false))?.usmap_path
+        } else {
+            settings.usmap_path.clone()
+        };
+        return Ok(VfxUsmapUpdateResult {
+            updated: local_path != settings.usmap_path,
+            up_to_date: local_path == settings.usmap_path,
+            local_path,
+            filename: settings.usmap_filename.clone(),
+            version: saved.and_then(extract_usmap_version_label),
+            build_number: saved_build,
+            commit_date: settings.usmap_commit_date.clone(),
+            message: "USMAP is newer than the depot's list".to_string(),
+            ..Default::default()
+        });
+    }
+
     // repakxtra: reuse the saved date while the latest file is the one it belongs to
     let commit_date = match &settings.usmap_commit_date {
         Some(date) if settings.usmap_filename.as_deref() == Some(latest_name.as_str()) => Some(date.clone()),
@@ -797,7 +901,6 @@ async fn apply_listing(
     let managed_target = usmap_file(&latest_name)?;
     let local_managed_ok = std::fs::read(&managed_target).is_ok_and(|bytes| complete_mapping(&bytes) && matches_depot(&bytes, &latest_sha));
     if !local_managed_ok {
-        std::fs::create_dir_all(usmap_dir()).map_err(|e| format!("[VFX] Failed to create usmap dir: {e}"))?;
         vfx_info(&format!("Downloading latest USMAP: {latest_name}"));
         let bytes = client.get(&download_url).send().await
             .map_err(|e| format!("[VFX] Download failed: {e}"))?
@@ -807,7 +910,7 @@ async fn apply_listing(
             return Err("[VFX] Downloaded game mappings did not match the depot. Try again.".into());
         }
         // An older installed game may still need the previous managed file.
-        crate::hero_assets::write_whole(&managed_target, &bytes)
+        publish_mapping(&managed_target, &bytes, true)
             .map_err(|e| format!("[VFX] Failed to write usmap: {e}"))?;
     }
 
@@ -910,9 +1013,7 @@ async fn fetch_older_usmap(
         .await
         .map_err(|e| format!("[VFX] Download body error: {}", e))?;
 
-    std::fs::create_dir_all(usmap_dir())
-        .map_err(|e| format!("[VFX] Failed to create usmap dir: {}", e))?;
-    crate::hero_assets::write_whole(&path, &bytes).map_err(|e| format!("[VFX] Failed to write usmap: {}", e))?;
+    publish_mapping(&path, &bytes, false).map_err(|e| format!("[VFX] Failed to write usmap: {}", e))?;
     Ok(path)
 }
 
@@ -1024,6 +1125,41 @@ mod tests {
         let backup = std::fs::read_dir(dir).unwrap().flatten().find(|e| e.path() != path).unwrap();
         assert_eq!(std::fs::read(backup.path()).unwrap(), b"{bad");
         assert!(settings_from(dir, true).is_err(), "A read error must never reset the settings");
+    }
+
+    #[test]
+    fn the_games_own_mappings_come_from_the_bundle_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let (from, to) = (temp.path().join("bundle"), temp.path().join("usmap"));
+        std::fs::create_dir(&from).unwrap();
+        std::fs::write(from.join("a.usmap"), b"hello\n").unwrap();
+        let sha = "ce013625030ba8dba906f756967f9e9ca394464a";
+        assert!(!copy_bundled(&from, &to.join("a.usmap"), bundled().next().unwrap().0) && !to.join("a.usmap").exists(), "another file under the name of a bundled one");
+        assert!(copy_bundled(&from, &to.join("a.usmap"), sha));
+        assert_eq!(std::fs::read(to.join("a.usmap")).unwrap(), b"hello\n");
+        assert!(!copy_bundled(&from, &to.join("a.usmap"), sha), "never written over");
+
+        assert_eq!(bundled().count(), 13);
+        assert!(bundled().all(|(sha, name)| sha.len() == 40 && extract_usmap_build_number(name).is_some() && usmap_file(name).is_ok()));
+        let (game, name) = (4300021, bundled_for(4300021, None, true).unwrap().1);
+        assert_eq!(bundled_for(9999999, None, true), None, "a game newer than the app");
+        let (own, older, mine) = (to.join(name), to.join(bundled().next().unwrap().1), to.join("mine.usmap"));
+        for file in [&own, &older, &mine] {
+            std::fs::write(file, b"").unwrap();
+        }
+        assert_eq!(bundled_for(game, Some(&own), true), None, "already selected");
+        assert_eq!(bundled_for(game, Some(&older), true).map(|b| b.1), Some(name), "the game was updated");
+        assert_eq!(bundled_for(game, Some(&mine), false), None, "a file the user picked stays");
+        assert_eq!(bundled_for(game, Some(&to.join("gone.usmap")), false).map(|b| b.1), Some(name));
+    }
+
+    #[test]
+    fn a_late_depot_list_does_not_replace_newer_mappings() {
+        assert!(ahead_of_depot(Some(3), Some(2), 3, false));
+        assert!(ahead_of_depot(Some(3), Some(2), 0, false));
+        assert!(!ahead_of_depot(Some(3), Some(3), 3, false) && !ahead_of_depot(None, Some(2), 3, false));
+        assert!(!ahead_of_depot(Some(3), Some(2), 2, false), "the older game was put back");
+        assert!(!ahead_of_depot(Some(3), Some(2), 3, true), "Fetch takes what the depot has");
     }
 
     #[test]

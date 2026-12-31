@@ -1552,7 +1552,7 @@ impl<'a> Materials<'a> {
 /// The game build that moved the overrides: xtra_broken.rs looks past the names only for a mod with a package rewritten since.
 const LOOK_PAST_NAMES: u64 = 3_984_769;
 
-fn material_name(key: &str) -> bool {
+pub(crate) fn material_name(key: &str) -> bool {
     short(key).starts_with("mi_")
 }
 
@@ -1581,23 +1581,50 @@ impl Check for Materials<'_> {
 
 // ---- beside the scan ----
 
+/// When each mod was made (Unix seconds), 0 when that is not known.
+fn made_of(mods: &[PathBuf]) -> Vec<u64> {
+    let stamps = crate::xtra_stamp::load_all();
+    let made = |utoc: &PathBuf| {
+        let written = std::fs::metadata(utoc).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+        crate::xtra_stamp::made_in(&stamps, utoc, written)
+    };
+    mods.iter().map(made).collect()
+}
+
+/// The older mappings mods of these dates are compared with, those of the newest mods first.
+async fn older_for(build: u64, made: Vec<u64>) -> Vec<crate::xtra_niagara::OlderUsmap> {
+    let all = crate::xtra_niagara::mappings_before(build).await.unwrap_or_default();
+    let mut needed: Vec<crate::xtra_niagara::OlderUsmap> = Vec::new();
+    for made in made.into_iter().collect::<BTreeSet<_>>().into_iter().rev() {
+        for older in crate::xtra_niagara::older_among(&all, (made > 0).then_some(made), crate::xtra_niagara::OLDER_DEPTH).await {
+            if needed.iter().all(|n| n.path() != older.path()) {
+                needed.push(older);
+            }
+        }
+    }
+    needed
+}
+
+/// Downloads them before `mods` are read: the pass leaves a material without its older mappings to UAssetTool, minutes for a library of old mods. Ends at the first that fails.
+pub(crate) async fn fetch_older(usmap: &str, mods: &[PathBuf]) {
+    let Some(build) = crate::xtra_niagara::usmap_build(usmap).filter(|_| !mods.is_empty()) else { return };
+    for older in older_for(build, made_of(mods)).await {
+        if older.fetch().await.is_none() {
+            return;
+        }
+    }
+}
+
 /// Each mod's date and the older mappings it allows, and every mappings file that takes: today's first.
 async fn dates(usmap: &str, mods: &[PathBuf]) -> Result<(Vec<(PathBuf, Dated)>, Vec<PathBuf>), String> {
     let build = crate::xtra_niagara::usmap_build(usmap).ok_or("the mappings' build is not in their name")?;
-    let stamps = crate::xtra_stamp::load_all();
-    let made: Vec<u64> = mods
-        .iter()
-        .map(|utoc| {
-            let written = std::fs::metadata(utoc).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-            crate::xtra_stamp::made_in(&stamps, utoc, written)
-        })
-        .collect();
+    let made = made_of(mods);
     let dates = made.clone();
     let ages = crate::xtra_usmap_diff::ages(&[OVERRIDES, "MaterialInstance", MATERIAL]).await;
     let all = crate::xtra_niagara::mappings_before(build).await.unwrap_or_default();
     let ask = async move |made: u64| {
         let (age, _) = ages.of(made);
-        // never downloaded from here: the scan beside this one fetches what it asks
+        // never downloaded from here: fetch_older came first, and what it could not get the scan beside this one asks for
         let older: Vec<Option<PathBuf>> = crate::xtra_niagara::older_among(&all, (made > 0).then_some(made), crate::xtra_niagara::OLDER_DEPTH).await.iter().map(|m| m.here().map(Path::to_path_buf)).collect();
         (age.for_scan(), older)
     };
@@ -1895,6 +1922,19 @@ pub(crate) async fn shadow(paks: PathBuf, usmap: String, mod_paths: Vec<String>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn mods_of_two_ages_need_the_older_mappings_of_both() {
+        let at = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap().and_hms_opt(12, 0, 0).unwrap().and_utc().timestamp() as u64;
+        let builds = |made: Vec<u64>| async move { older_for(4_265_000, made).await.iter().map(|o| crate::xtra_niagara::usmap_build(&o.path().to_string_lossy()).unwrap()).collect::<Vec<_>>() };
+        let (new, old) = (builds(vec![at(2026, 12, 20)]).await, builds(vec![at(2026, 10, 25)]).await);
+        assert_eq!((new[0], old[0]), (4_228_930, 3_962_284), "the newest from before each was made");
+        let both = builds(vec![at(2026, 10, 25), at(2026, 12, 20), at(2026, 10, 25)]).await;
+        assert_eq!(both[0], new[0], "the newest mods' first");
+        assert_eq!(both.iter().collect::<BTreeSet<_>>(), new.iter().chain(&old).collect(), "all of both");
+        assert_eq!(both.iter().collect::<BTreeSet<_>>().len(), both.len(), "each once");
+        assert!(builds(vec![]).await.is_empty(), "no mod needs none");
+    }
 
     #[test]
     fn an_answer_asked_twice_at_once_is_found_once_and_an_error_is_asked_again() {
