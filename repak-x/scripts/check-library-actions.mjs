@@ -20,6 +20,16 @@ function declarations(file, names) {
 
 export default async function checkLibrary(server) {
   {
+    const code = declarations('custom/brokenMods.ts', ['VERDICTS_CHANGED', 'mappingsChanged', 'VERDICTS_RESCAN', 'rescanVerdicts'])
+    const calls = []
+    const context = { emit: async (...args) => { calls.push(args) } }
+    vm.runInNewContext(code.replace(/^export /gm, '') + '\nglobalThis.publishMappings = mappingsChanged', context)
+    await context.publishMappings()
+    assert.equal(JSON.stringify(calls), JSON.stringify([
+      ['xtra-verdicts-changed', 'mappings'], ['xtra-verdicts-rescan', []],
+    ]), 'selecting mappings starts the waiting layout checks again')
+  }
+  {
     const code = declarations('components/AlertHandler.tsx', ['showAlert'])
     const ctx = {
       useCallback: f => f, quietToast: () => false, topModal: () => null, logProblem: () => null,

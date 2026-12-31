@@ -134,7 +134,10 @@ const WAY = new Error('an automatic update goes first')
 /** what changes a verdict without changing a mod's file, so any window sends it and the Library checks again */
 export const VERDICTS_CHANGED = 'xtra-verdicts-changed'
 export const verdictsChanged = () => emit(VERDICTS_CHANGED).catch(() => {})
-export const mappingsChanged = () => emit(VERDICTS_CHANGED, 'mappings').catch(() => {})
+export const mappingsChanged = async () => {
+  await emit(VERDICTS_CHANGED, 'mappings').catch(() => {})
+  await rescanVerdicts()
+}
 
 /** Scan sends it: the Library runs every check again; force names the mods whose records were dropped and must be read fresh */
 export const VERDICTS_RESCAN = 'xtra-verdicts-rescan'
