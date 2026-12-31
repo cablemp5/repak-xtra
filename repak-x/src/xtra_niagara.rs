@@ -7,7 +7,7 @@
 //! stays left out, as before this step existed. On LimeColoredVFX this rebuilt 88 of its 89 Niagara files and curve atlases
 //! byte for byte as the hand port made with the modding tools (the other has a GPU script that differs).
 //! The mod's files are read with the USMAP of an older build: the newest older one that decodes them in the same shape
-//! as the game's file (rivals-depot keeps every build's).
+//! as the game's file and whose edits can all be carried (rivals-depot keeps every build's).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,8 @@ use tauri::Window;
 
 use crate::vfx_updater::models::VfxPipelineProgress;
 use crate::vfx_updater::progress::{TauriVfxProgressSink, VfxProgressSink};
+
+pub(crate) const GONE: &str = " is gone from the game's file";
 
 // ---- carrying one file ----
 
@@ -78,6 +80,27 @@ fn find_all(hay: &[u8], needle: &[u8]) -> Vec<usize> {
 struct Reject {
     shape: bool,
     why: String,
+}
+
+#[derive(Default)]
+struct EffectResult {
+    outcome: Option<EffectOutcome>,
+    refusal: Option<Reject>,
+    build: Option<u64>,
+}
+
+impl EffectResult {
+    fn checked<T>(&mut self, attempt: Result<T, Reject>) -> Option<T> {
+        match attempt {
+            Ok(value) => Some(value),
+            Err(e) => {
+                if self.refusal.as_ref().is_none_or(|earlier| earlier.shape && !e.shape) {
+                    self.refusal = Some(e);
+                }
+                None
+            }
+        }
+    }
 }
 
 fn shape(why: String) -> Reject {
@@ -284,12 +307,16 @@ fn carry(mod_json: &Value, game_json: &Value, mod_bytes: &[u8], game_bytes: &[u8
     let mex = mod_json.get("Exports").and_then(Value::as_array).ok_or_else(|| shape("the mod's file has no exports".into()))?;
     let gex = game_json.get("Exports").and_then(Value::as_array).ok_or_else(|| shape("the game's file has no exports".into()))?;
     let mine: HashMap<&str, usize> = mp.iter().enumerate().map(|(i, p)| (p.as_str(), i)).collect();
+    if mine.is_empty() || mine.len() != mp.len() || gp.iter().collect::<std::collections::HashSet<_>>().len() != gp.len() {
+        return Err(shape("The Niagara exports could not be matched to the game's file".into()));
+    }
     if let Some(p) = mp.iter().find(|p| !gp.contains(p)) {
-        return Err(shape(format!("{p} is gone from the game's file")));
+        return Err(shape(format!("{p}{GONE}")));
     }
     let range = |e: &Value, len: usize| -> Option<std::ops::Range<usize>> {
         let (at, size) = (usize::try_from(num(e.get("SerialOffset"))?).ok()?, usize::try_from(num(e.get("SerialSize"))?).ok()?);
-        (at + size <= len).then_some(at..at + size)
+        let end = at.checked_add(size)?;
+        (end <= len).then_some(at..end)
     };
     let mut out = game_bytes.to_vec();
     let mut edits = 0;
@@ -1254,6 +1281,123 @@ impl NiagaraRun {
     }
 }
 
+#[derive(Clone)]
+struct EffectFolders {
+    source: PathBuf,
+    out: PathBuf,
+    work: PathBuf,
+    game: PathBuf,
+    game_json: PathBuf,
+}
+
+type EffectOutcome = Result<usize, (String, bool)>;
+
+async fn rebuild_effects(
+    rels: &[String], dirs: EffectFolders, current: Option<&str>, candidates: Vec<OlderUsmap>,
+    native: Option<(PathBuf, PathBuf, PathBuf)>, emit: &(impl Fn(usize, String) + Sync), progress: &dyn VfxProgressSink,
+) -> Result<Vec<EffectResult>, String> {
+    let mut results: Vec<_> = rels.iter().map(|r| {
+        let have = dirs.game_json.join(format!("{r}.json")).is_file() && dirs.game.join(format!("{r}.uasset")).is_file();
+        EffectResult { outcome: (!have).then(|| Err(("The game's copy could not be read".into(), true))), ..Default::default() }
+    }).collect();
+    let mut unavailable = false;
+    let mut read_any = false;
+    let count = candidates.len() + usize::from(current.is_some());
+    let maps = current.into_iter().map(|_| None).chain(candidates.into_iter().map(Some));
+    for (n, candidate) in maps.enumerate() {
+        let pending: Vec<_> = rels.iter().zip(&results).enumerate().filter(|(_, (_, r))| r.outcome.is_none()).map(|(i, (rel, _))| (i, rel.clone())).collect();
+        if pending.is_empty() {
+            break;
+        }
+        emit(rels.len() - pending.len(), format!("Finding the build the effects were made for ({} of {count})", n + 1));
+        let map = match candidate {
+            Some(c) => c.fetch().await,
+            None => current.map(str::to_owned),
+        };
+        let Some(map) = map else { unavailable = true; continue };
+        let build = usmap_build(&map);
+        read_any = true;
+        let mut left: Vec<String> = pending.iter().map(|(_, rel)| rel.clone()).collect();
+        if let Some((paks, now, toc)) = native.clone() {
+            let (old, asked) = (PathBuf::from(&map), left.clone());
+            let refused = tauri::async_runtime::spawn_blocking(move || crate::xtra_native_route::refusals(&paks, &old, &now, &toc, &asked)).await.map_err(|e| e.to_string())?;
+            left = pending.iter().zip(refused.into_iter().chain(std::iter::repeat(None))).filter_map(|((i, rel), why)| {
+                let Some(why) = why else { return Some(rel.clone()) };
+                if why.ends_with(GONE) {
+                    results[*i].outcome = Some(Err((why, false)));
+                } else {
+                    results[*i].checked::<()>(Err(Reject { why, shape: false }));
+                }
+                None
+            }).collect();
+        }
+        if left.is_empty() {
+            continue;
+        }
+        std::fs::create_dir_all(&dirs.work).map_err(|e| e.to_string())?;
+        let temp = tempfile::tempdir_in(&dirs.work).map_err(|e| e.to_string())?;
+        let (input, json) = (temp.path().join("mod"), temp.path().join("mod_json"));
+        stage_links(&dirs.source, &input, &left)?;
+        if to_json(&map, &input, &json, progress).await.is_err() {
+            unavailable = true;
+            continue;
+        }
+        let (batch, rels) = (dirs.clone(), rels.to_vec());
+        let left: std::collections::HashSet<String> = left.into_iter().collect();
+        results = tauri::async_runtime::spawn_blocking(move || {
+            use rayon::prelude::*;
+            let mut results = results;
+            rels.par_iter().zip(&mut results).filter(|(r, _)| left.contains(*r)).for_each(|(r, result)| {
+                let Ok(m) = read_json(&json.join(format!("{r}.json"))) else { return };
+                let read = || -> Result<_, String> {
+                    let g = read_json(&batch.game_json.join(format!("{r}.json")))?;
+                    let (mb, _) = read_package(&batch.source.join(format!("{r}.uasset")))?;
+                    let (gb, head) = read_package(&batch.game.join(format!("{r}.uasset")))?;
+                    Ok((g, mb, gb, head))
+                };
+                let (g, mb, gb, head) = match read() {
+                    Ok(package) => package,
+                    Err(e) => { result.outcome = Some(Err((e, true))); return }
+                };
+                let attempt = carry(&m, &g, &mb, &gb, is_atlas(r));
+                if attempt.as_ref().is_err_and(|e| e.why.ends_with(GONE)) {
+                    result.outcome = Some(attempt.map(|(_, edits)| edits).map_err(|e| (e.why, false)));
+                } else if let Some((bytes, edits)) = result.checked(attempt) {
+                    let written = write_effect(&batch, r, &bytes, head);
+                    if written.is_ok() {
+                        result.build = build;
+                    }
+                    result.outcome = Some(written.map(|()| edits).map_err(|e| (format!("Could not be written ({e})"), true)));
+                }
+            });
+            results
+        }).await.map_err(|e| e.to_string())?;
+    }
+    for r in &mut results {
+        if r.outcome.is_none() {
+            let retry = unavailable || r.refusal.is_none();
+            let why = r.refusal.take().map_or_else(|| {
+                if read_any { "No older game mappings read the mod's Niagara file" } else { "No mappings for an older game build could be downloaded" }.into()
+            }, |e| e.why);
+            r.outcome = Some(Err((why, retry)));
+        }
+    }
+    Ok(results)
+}
+
+fn write_effect(dirs: &EffectFolders, rel: &str, bytes: &[u8], head: usize) -> std::io::Result<()> {
+    let to = dirs.out.join(rel);
+    std::fs::create_dir_all(to.parent().unwrap_or(&dirs.out))?;
+    let bulk = dirs.game.join(rel).with_extension("ubulk");
+    let written = std::fs::write(to.with_extension("uasset"), &bytes[..head])
+        .and_then(|_| std::fs::write(to.with_extension("uexp"), &bytes[head..]))
+        .and_then(|_| if bulk.exists() { std::fs::copy(&bulk, to.with_extension("ubulk")).map(|_| ()) } else { Ok(()) });
+    if written.is_err() {
+        ["uasset", "uexp", "ubulk"].iter().for_each(|x| { let _ = std::fs::remove_file(to.with_extension(x)); });
+    }
+    written
+}
+
 /// Carries the mod's edits of `files` (Niagara packages inside `mod_extract`, cooked for an older game build) onto the
 /// game's new copies, and writes each carried one into `out`. `vanilla` caches the game's copies per build and USMAP.
 #[allow(clippy::too_many_arguments)]
@@ -1277,118 +1421,22 @@ pub(crate) async fn run(game_paks: &str, usmap: &str, mod_extract: &Path, files:
     emit(0, "Reading the game's Niagara files".into());
     let (gx, gj) = game_copies(game_paks, usmap, &rels, work, vanilla, progress).await?;
     lap("game copies", &mut since);
-    let have: Vec<&String> = rels.iter().filter(|r| gj.join(format!("{r}.json")).exists() && gx.join(format!("{r}.uasset")).exists()).collect();
-
-    // the mod's copies, read with an older USMAP: the first, newest first, under which one of them decodes in the
-    // game's shape. A wrong one reads garbage, which never matches
-    // safe to try newest first: one from after the mod's layout decodes it in another shape than the game's, never a match
+    let current = usmap_behind(usmap, Path::new(game_paks)).is_some().then_some(usmap);
     let candidates = older_usmaps(build, None).await;
-    lap("older USMAPs", &mut since);
-    let probe = have.first().copied();
-    let mut chosen = None;
-    let mut read_any = false;
-    if let Some(p) = probe {
-        let (input, json) = (work.join("probe"), work.join("probe_json"));
-        stage(mod_extract, &input, std::slice::from_ref(p), true)?;
-        let game = read_json(&gj.join(format!("{p}.json")))?;
-        let (gb, _) = read_package(&gx.join(format!("{p}.uasset")))?;
-        let (mb, _) = read_package(&mod_extract.join(format!("{p}.uasset")))?;
-        for (n, c) in candidates.iter().enumerate() {
-            emit(0, format!("Finding the build the mod was made for ({} of {})", n + 1, candidates.len()));
-            let Some(u) = c.fetch().await else { continue };
-            read_any = true;
-            if to_json(&u, &input, &json, progress).await.is_err() {
-                continue;
-            }
-            let Ok(m) = read_json(&json.join(format!("{p}.json"))) else { continue };
-            match carry(&m, &game, &mb, &gb, is_atlas(p)) {
-                Err(r) if r.shape => continue,
-                _ => {
-                    chosen = Some(u);
-                    break;
-                }
-            }
-        }
-    }
-    let read_any = read_any || (probe.is_none() && !candidates.is_empty()); // nothing to probe: as before
-    let Some(old) = chosen else {
-        let why = if read_any { "No older game mappings read the mod's Niagara files" } else { "No mappings for an older game build could be downloaded" };
-        // no USMAP to read them with can pass (a connection, a newer depot): tried again
-        let retry = !read_any;
-        return Ok(NiagaraRun { ready: true, why: Some(why.into()), files: files.iter().map(|f| NiagaraFile { file: f.clone(), edits: 0, error: Some(why.into()), retry }).collect(), ..Default::default() });
-    };
-    lap("finding the old build", &mut since);
-    // proven refusals skip the decode, except where the tool's game copy is missing and its own answer must stand
-    let native: Vec<Option<String>> = match mod_utoc.filter(|_| crate::xtra_native_route::enabled()) {
-        Some(toc) => {
-            let (paks, old_map, now_map, toc, asked) = (PathBuf::from(game_paks), PathBuf::from(&old), PathBuf::from(usmap), toc.to_path_buf(), rels.clone());
-            let found = tauri::async_runtime::spawn_blocking(move || crate::xtra_native_route::refusals(&paks, &old_map, &now_map, &toc, &asked)).await.unwrap_or_default();
-            rels.iter().zip(found.into_iter().chain(std::iter::repeat(None))).map(|(r, why)| why.filter(|_| have.contains(&r))).collect()
-        }
-        None => vec![None; rels.len()],
-    };
-    if std::env::var_os("REPAKXTRA_TIMING").is_some() {
-        eprintln!("[niagara timing] native refusals {} of {}", native.iter().flatten().count(), rels.len());
-    }
-    lap("native", &mut since);
-    let tool_rels: Vec<String> = rels.iter().zip(&native).filter(|(_, n)| n.is_none()).map(|(r, _)| r.clone()).collect();
-    emit(0, format!("Reading the mod's {} Niagara files", tool_rels.len()));
-    let (input, json) = (work.join("mod"), work.join("mod_json"));
-    if !tool_rels.is_empty() {
-        stage(mod_extract, &input, &tool_rels, true)?;
-        to_json(&old, &input, &json, progress).await?;
-    }
-    lap("mod decode", &mut since);
-
-    emit(0, format!("Rebuilding {} Niagara files", rels.len()));
-    let have: std::collections::HashSet<String> = have.into_iter().cloned().collect();
-    let jobs: Vec<(String, String, Option<String>)> = files.iter().cloned().zip(rels.iter().cloned()).zip(native).map(|((f, r), n)| (f, r, n)).collect();
-    let (mod_extract, out, json, gx, gj) = (mod_extract.to_path_buf(), out.to_path_buf(), json.clone(), gx.clone(), gj.clone());
-    // each file reads its own JSON and packages and writes only its own package: independent, so they run in parallel,
-    // and the results come back in the files' order
-    let done: Vec<NiagaraFile> = tauri::async_runtime::spawn_blocking(move || {
-        use rayon::prelude::*;
-        jobs.par_iter()
-            .map(|(f, r, refused)| {
-                // (why, whether it may pass): only a shape the edits cannot be carried onto is final
-                let res = (|| -> Result<usize, (String, bool)> {
-                    if let Some(why) = refused {
-                        return Err((why.clone(), false));
-                    }
-                    if !have.contains(r) {
-                        return Err(("The game's copy could not be read".into(), true));
-                    }
-                    let m = read_json(&json.join(format!("{r}.json"))).map_err(|_| ("The mod's copy could not be read".to_string(), true))?;
-                    let g = read_json(&gj.join(format!("{r}.json"))).map_err(|e| (e, true))?;
-                    let (mb, _) = read_package(&mod_extract.join(format!("{r}.uasset"))).map_err(|e| (e, true))?;
-                    let (gb, head) = read_package(&gx.join(format!("{r}.uasset"))).map_err(|e| (e, true))?;
-                    let (bytes, edits) = carry(&m, &g, &mb, &gb, is_atlas(r)).map_err(|e| (e.why, false))?;
-                    let to = out.join(r);
-                    std::fs::create_dir_all(to.parent().unwrap_or(&out)).map_err(|e| (e.to_string(), true))?;
-                    let bulk = gx.join(format!("{r}.ubulk"));
-                    let written = std::fs::write(to.with_extension("uasset"), &bytes[..head])
-                        .and_then(|_| std::fs::write(to.with_extension("uexp"), &bytes[head..]))
-                        .and_then(|_| if bulk.exists() { std::fs::copy(&bulk, to.with_extension("ubulk")).map(|_| ()) } else { Ok(()) });
-                    if let Err(e) = written {
-                        // a package with only some of its files would be packed: none of it stays
-                        ["uasset", "uexp", "ubulk"].iter().for_each(|x| { let _ = std::fs::remove_file(to.with_extension(x)); });
-                        return Err((format!("Could not be written ({e})"), true));
-                    }
-                    Ok(edits)
-                })();
-                match res {
-                    Ok(edits) => NiagaraFile { file: f.clone(), edits, error: None, retry: false },
-                    Err((e, retry)) => NiagaraFile { file: f.clone(), edits: 0, error: Some(e), retry },
-                }
-            })
-            .collect()
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    emit(rels.len(), format!("Rebuilt {} of {}", rels.len(), rels.len()));
+    let native = mod_utoc.filter(|_| crate::xtra_native_route::enabled()).map(|p| (PathBuf::from(game_paks), PathBuf::from(usmap), p.to_path_buf()));
+    let dirs = EffectFolders { source: mod_extract.into(), out: out.into(), work: work.into(), game: gx, game_json: gj };
+    let done = rebuild_effects(&rels, dirs, current, candidates, native, &emit, progress).await?;
+    let mut builds = done.iter().filter_map(|r| r.build);
+    let old_build = builds.next().filter(|b| builds.all(|other| other == *b));
+    let files = files.iter().cloned().zip(done).map(|(file, r)| match r.outcome.unwrap_or_else(|| Err(("The mod's copy could not be read".into(), true))) {
+        Ok(edits) => NiagaraFile { file, edits, error: None, retry: false },
+        Err((why, retry)) => NiagaraFile { file, edits: 0, error: Some(why), retry },
+    }).collect::<Vec<_>>();
+    let rebuilt = files.iter().filter(|f| f.error.is_none()).count();
+    emit(rels.len(), format!("Rebuilt {rebuilt} of {}", rels.len()));
     lap("carry", &mut since);
     eprintln!("[niagara timing] step 7 total {:.1}s", t.elapsed().as_secs_f64());
-    Ok(NiagaraRun { ready: true, why: None, old_build: usmap_build(&old), files: done })
+    Ok(NiagaraRun { ready: true, why: None, old_build, files })
 }
 
 #[tauri::command]
@@ -1565,6 +1613,95 @@ mod tests {
     }
     fn bytes(v: &[f32]) -> Vec<u8> {
         v.iter().flat_map(|f| f.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn each_effect_needs_a_mapping_that_carries_every_edit() {
+        let package = |zero, colors: [f32; 2]| json!({ "Exports": [export(0, 8, vec![
+            json!({ "Name": "bScaleSpawnCountTeammate", "IsZero": zero, "Value": false }),
+            floats("Colors", &colors),
+        ])] });
+        let game = package(true, [1.0, 2.0]);
+        let wrong = package(false, [3.0, 4.0]);
+        let old = package(true, [3.0, 4.0]);
+        let (mb, gb) = (bytes(&[3.0, 4.0]), bytes(&[1.0, 2.0]));
+        let mut effect = EffectResult::default();
+        let check = |m: &Value| carry(m, &game, &mb, &gb, false);
+        assert!(effect.checked(check(&wrong)).is_none());
+        assert!(effect.refusal.as_ref().unwrap().why.contains("IsZero"));
+        assert!(effect.checked(check(&json!({"Exports":[]}))).is_none());
+        assert_eq!(effect.checked(check(&old)), Some((mb.clone(), 1)));
+        assert!(EffectResult::default().checked(check(&wrong)).is_none(), "a second file must prove its own mapping");
+    }
+
+    #[test]
+    #[ignore = "reads extracted mod and game copies from REPAKXTRA_OLD_EFFECTS_FIXTURE"]
+    fn old_effects_keep_the_mods_values() {
+        let root = PathBuf::from(std::env::var_os("REPAKXTRA_OLD_EFFECTS_FIXTURE").expect("fixture directory"));
+        let fixture = read_json(&root.join("manifest.json")).unwrap();
+        let mapping = fixture["mapping"].as_str().unwrap();
+        let now = usmap_build(mapping).unwrap();
+        let mut mappings: Vec<_> = std::fs::read_dir(Path::new(mapping).parent().unwrap()).unwrap().flatten().filter_map(|e| {
+            let path = e.path();
+            Some((usmap_build(path.to_str()?)?, path))
+        }).collect();
+        mappings.sort_by_key(|(build, _)| std::cmp::Reverse(*build));
+        let progress = crate::vfx_updater::progress::NoOpProgressSink;
+        let (mut recovered, mut verified) = (0, 0);
+        for m in fixture["mods"].as_array().unwrap() {
+            let name = m["name"].as_str().unwrap();
+            let folder = root.join("mods").join(name);
+            let before = m["before"].as_array().unwrap();
+            let rels: Vec<_> = before.iter().map(|f| rel_no_ext(f["file"].as_str().unwrap())).collect();
+            let temp = tempfile::tempdir_in(&folder).unwrap();
+            let dirs = EffectFolders { source: folder.join("extract"), out: temp.path().join("out"), work: temp.path().to_path_buf(),
+                game: root.join("game"), game_json: root.join("game_json") };
+            let candidates = mappings.iter().filter(|(build, _)| *build < now).take(OLDER_DEPTH)
+                .map(|(_, path)| OlderUsmap { path: path.clone(), url: None }).collect();
+            tauri::async_runtime::block_on(async {
+                let results = rebuild_effects(&rels, dirs.clone(), None, candidates, None, &|_, _| {}, &progress).await.unwrap();
+                let mut by_build: std::collections::BTreeMap<u64, Vec<String>> = Default::default();
+                let mut left: HashMap<&str, usize> = HashMap::new();
+                for ((r, rel), old) in results.iter().zip(&rels).zip(before) {
+                    if let Some(build) = r.build {
+                        by_build.entry(build).or_default().push(rel.clone());
+                        recovered += usize::from(!old["error"].is_null());
+                    } else if let Err((why, _)) = r.outcome.as_ref().unwrap() {
+                        let reason = [GONE, "could not be found once in both files", "changed outside a value table"]
+                            .into_iter().find(|suffix| why.ends_with(suffix)).unwrap_or(why);
+                        *left.entry(reason).or_default() += 1;
+                    }
+                    if rel.ends_with("/NS_102631_Heal_01") && (name.starts_with("bp-electric-violet") || name.starts_with("JackedVoidPantherVfx")) {
+                        assert!(r.build.is_some_and(|b| b <= 4159728), "{name}: {:?}", r.outcome);
+                        assert!(r.outcome.as_ref().unwrap().as_ref().is_ok_and(|edits| *edits > 0), "{name}: {:?}", r.outcome);
+                    }
+                }
+                let after = results.iter().filter(|r| r.build.is_some()).count();
+                let formerly = before.iter().filter(|f| f["error"].is_null()).count();
+                println!("{name}: {} total, {formerly} rebuilt before, {after} rebuilt after, {} left out: {left:?}", rels.len(), rels.len() - after);
+                if after == 0 { return }
+                let rebuilt = dirs.work.join("rebuilt_json");
+                to_json(mapping, &dirs.out, &rebuilt, &progress).await.unwrap();
+                for (build, rels) in by_build {
+                    let old = mappings.iter().find(|(b, _)| *b == build).unwrap().1.to_str().unwrap();
+                    let (input, decoded) = (dirs.work.join("check_input"), dirs.work.join("check_json"));
+                    stage_links(&dirs.source, &input, &rels).unwrap();
+                    to_json(old, &input, &decoded, &progress).await.unwrap();
+                    for r in rels {
+                        let m = read_json(&decoded.join(format!("{r}.json"))).unwrap();
+                        let g = read_json(&rebuilt.join(format!("{r}.json"))).unwrap();
+                        let (mb, _) = read_package(&dirs.source.join(format!("{r}.uasset"))).unwrap();
+                        let (gb, _) = read_package(&dirs.out.join(format!("{r}.uasset"))).unwrap();
+                        let (bytes, edits) = carry(&m, &g, &mb, &gb, is_atlas(&r)).unwrap_or_else(|e| panic!("{name}/{r}: {}", e.why));
+                        assert_eq!(edits, 0, "{name}/{r} (build {build}) lost values");
+                        assert!(bytes == gb, "{name}/{r} (build {build}) changed bytes on a second carry");
+                        verified += 1;
+                    }
+                }
+            });
+        }
+        println!("Recovered {recovered} and verified carried values in {verified} rebuilt effects");
+        assert!(recovered >= 2 && verified >= recovered);
     }
 
     #[test]

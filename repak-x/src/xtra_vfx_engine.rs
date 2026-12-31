@@ -523,9 +523,9 @@ type OlderPath = dyn Fn(u64, usize) -> Res<Option<PathBuf>> + Send + Sync;
 /// the date that asks for the newest mappings before today's, whatever the mod's own
 const NEWEST: u64 = u64::MAX;
 
-/// The rebuild takes the newest older mappings only when they read its first file in the game's shape.
-fn first_tells(told: &[Effect]) -> Res<()> {
-    ensure(told.first().is_some_and(|e| !matches!(e, Effect::Refused { shape: true, .. })), "Niagara files of another build")
+/// A mapping-dependent refusal leaves the files for the rebuild to try older mappings.
+fn effects_are_final(told: &[Effect]) -> Res<()> {
+    ensure(!told.is_empty() && told.iter().all(|e| !matches!(e, Effect::Refused { try_older: true, .. })), "Niagara files may use older mappings")
 }
 
 /// The bytes every mod being read at once may hold together.
@@ -780,11 +780,11 @@ impl Shared {
             no_bulk(c, id)?;
             let atlas = crate::xtra_niagara::is_atlas(&f.raw);
             if !atlas && Package::read(&m)?.flags == TAGGED {
-                return crate::xtra_update_effect::refused(&m, &g, self.layouts()?).map(|why| Effect::Refused { why, shape: false });
+                return crate::xtra_update_effect::refused(&m, &g, self.layouts()?).map(|why| Effect::Refused { why, try_older: false });
             }
             told.tell(atlas, &m, &g, &self.scripts)
         }).collect::<Res<_>>()?;
-        first_tells(&told)?;
+        effects_are_final(&told)?;
         let files = files.iter().zip(told).map(|(f, e)| (f.raw.clone(), match e {
             Effect::Refused { why, .. } => Err(why),
             Effect::Atlas { bytes, edits } => Ok((bytes, edits)),
@@ -2300,13 +2300,14 @@ mod tests {
     }
 
     #[test]
-    fn niagara_files_are_told_only_when_the_first_reads_in_the_games_shape() {
-        let refused = |shape| Effect::Refused { why: String::new(), shape };
+    fn an_atlas_cannot_vouch_for_a_later_emitters_layout() {
+        let refused = |try_older| Effect::Refused { why: String::new(), try_older };
         let atlas = || Effect::Atlas { bytes: vec![], edits: 1 };
-        assert!(first_tells(&[refused(false), refused(true)]).is_ok());
-        assert!(first_tells(&[atlas(), refused(true)]).is_ok());
-        assert!(first_tells(&[refused(true), refused(false)]).is_err());
-        assert!(first_tells(&[]).is_err());
+        assert!(effects_are_final(&[atlas(), refused(false)]).is_ok());
+        assert!(effects_are_final(&[refused(false), refused(true)]).is_err());
+        assert!(effects_are_final(&[atlas(), refused(true)]).is_err());
+        assert!(effects_are_final(&[refused(true), refused(false)]).is_err());
+        assert!(effects_are_final(&[]).is_err());
         for n in ["Marvel/Content/M/NS_A.uasset", "Marvel/Content/M/ne_b.uasset", "Marvel/Content/NS_M/CurveAtlas_1.uasset"] { assert!(is_effect(n), "{n}") }
         assert!(!is_effect("Marvel/Content/NS_M/MI_A.uasset"));
     }

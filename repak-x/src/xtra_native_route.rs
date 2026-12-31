@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::xtra_iostore_read::{aes_key, lookup_key, package_names, Container, Index};
+use crate::xtra_niagara::GONE;
 use crate::xtra_usmap_diff::Structs;
 use crate::xtra_zen::{Names, Package};
 use crate::xtra_zen_write::joined;
@@ -855,13 +856,12 @@ fn mismatch(a: &Observations, b: &Observations) -> Res<Option<String>> {
 const ATLAS: &str = "CurveLinearColorAtlas";
 const TEXTURE: &str = "Texture2D";
 const NO_ATLAS: &str = "not a curve atlas";
-const GONE: &str = " is gone from the game's file";
 
 /// What the update does with one Niagara file, told from the original packages.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Effect {
-    /// left out for this reason. `shape`: these older mappings could be the wrong ones
-    Refused { why: String, shape: bool },
+    /// left out for this reason, unless other mappings might carry it
+    Refused { why: String, try_older: bool },
     /// a curve atlas: the game's package with the mod's pixels, and whether any differ
     Atlas { bytes: Vec<u8>, edits: usize },
 }
@@ -890,7 +890,7 @@ impl Effects {
         let a = validated(m, &self.old, scripts)?;
         ensure(!a.flags.is_empty(), "no emitter")?;
         let why = mismatch(&a, &validated(g, &self.now, scripts)?)?.ok_or("an edit to carry")?;
-        Ok(Effect::Refused { shape: why.ends_with(GONE), why })
+        Ok(Effect::Refused { try_older: !why.ends_with(GONE), why })
     }
 
     /// Only an atlas whose properties are the game's: its pixels, the data after them, are the mod's colors.
@@ -942,7 +942,7 @@ impl Effects {
             // one it cannot take apart is compared whole: of the atlas's length, only one laid out as the atlas is told
             let apart = a.len() != b.len() || a.len() > PIXELS_AT + 24 && a[..12] == b[..12] && a[20..PIXELS_AT] == b[20..PIXELS_AT] && a[a.len() - 24..a.len() - 8] == b[b.len() - 24..b.len() - 8] && format(&t.names, a).is_some_and(|f| Some(f) == format(&g.names, b));
             if let Some(name) = named(&t).filter(|n| apart && named(&g).as_ref() == Some(n)) {
-                return Ok(Effect::Refused { why: format!("{name} has data UAssetTool does not read"), shape: false });
+                return Ok(Effect::Refused { why: format!("{name} has data UAssetTool does not read"), try_older: false });
             }
             return Err("a texture in an atlas's place, laid out unlike it".into());
         }
@@ -1242,16 +1242,16 @@ mod tests {
         old.cache.insert(TEXTURE.into(), fields.clone());
         let texture = |more: &[u8]| with(&|p| { p.exports[0].class = (1 << 62) | 7; p.exports[0].data.extend(more) });
         let plain = |m: &Package| both.tell(true, &m.write().unwrap(), &game.write().unwrap(), &scripts);
-        assert_eq!(plain(&texture(&[0; 4])), Ok(Effect::Refused { why: "MI_A has data UAssetTool does not read".into(), shape: false }));
+        assert_eq!(plain(&texture(&[0; 4])), Ok(Effect::Refused { why: "MI_A has data UAssetTool does not read".into(), try_older: false }));
         assert_eq!(plain(&texture(&[])), Err("a texture in an atlas's place, laid out unlike it".into()));
         // the same with values that name themselves: none here, then no GUID
         let tagged = |more: &[u8]| with(&|p| { p.flags = crate::xtra_zen::TAGGED; p.exports[0].class = (1 << 62) | 7; p.exports[0].data = [&3u64.to_le_bytes()[..], &[0; 4], more].concat() });
-        assert_eq!(plain(&tagged(&[1; 9])), Ok(Effect::Refused { why: "MI_A has data UAssetTool does not read".into(), shape: false }));
+        assert_eq!(plain(&tagged(&[1; 9])), Ok(Effect::Refused { why: "MI_A has data UAssetTool does not read".into(), try_older: false }));
         assert_eq!(plain(&tagged(&[1; 44])), Err("a texture in an atlas's place, laid out unlike it".into()));
         let real = |p: &Package, format: u64, pixel: u8| [&[0; 12][..], &format.to_le_bytes(), &[7; PIXELS_AT - 20], &[pixel; 32], &[8; 16], &(p.names.names.iter().position(|n| n.text == "None").unwrap() as u64).to_le_bytes()].concat();
         let sized = with(&|p| { p.exports[0].data.truncate(25 + 4); p.exports[0].data.extend(real(&game, 2, 1)) });
         let onto = |m: &Package| both.tell(true, &m.write().unwrap(), &sized.write().unwrap(), &scripts);
-        assert_eq!(onto(&tagged(&real(&game, 2, 5))), Ok(Effect::Refused { why: "MI_A has data UAssetTool does not read".into(), shape: false }), "of one length");
+        assert_eq!(onto(&tagged(&real(&game, 2, 5))), Ok(Effect::Refused { why: "MI_A has data UAssetTool does not read".into(), try_older: false }), "of one length");
         assert_eq!(onto(&tagged(&real(&game, 1, 5))), Err("a texture in an atlas's place, laid out unlike it".into()), "another format");
         assert_eq!(plain(&tagged(&[])), Err("a texture in an atlas's place: an atlas's end".into()));
         let mut other = fields;
