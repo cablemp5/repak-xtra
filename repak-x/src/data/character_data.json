@@ -704,6 +704,12 @@
     {
         "name": "Iron Man",
         "id": "1034",
+        "skinid": "1034003",
+        "skin_name": "New Arctic Armor"
+    },
+    {
+        "name": "Iron Man",
+        "id": "1034",
         "skinid": "1034100",
         "skin_name": "Armor Model 42"
     },
@@ -1028,6 +1034,12 @@
     {
         "name": "Peni Parker",
         "id": "1042",
+        "skinid": "1042003",
+        "skin_name": "Matsuri Mech"
+    },
+    {
+        "name": "Peni Parker",
+        "id": "1042",
         "skinid": "1042100",
         "skin_name": "Olive Skimmer"
     },
@@ -1292,6 +1304,12 @@
     {
         "name": "Invisible Woman",
         "id": "1050",
+        "skinid": "1050003",
+        "skin_name": "Manhattan Mirage"
+    },
+    {
+        "name": "Invisible Woman",
+        "id": "1050",
         "skinid": "1050100",
         "skin_name": "First Family"
     },
@@ -1358,6 +1376,12 @@
     {
         "name": "Iron Fist",
         "id": "1052",
+        "skinid": "1052002",
+        "skin_name": "Paws of Iron"
+    },
+    {
+        "name": "Iron Fist",
+        "id": "1052",
         "skinid": "1052100",
         "skin_name": "Martial Arts Savant"
     },
@@ -1394,6 +1418,12 @@
     {
         "name": "Emma Frost",
         "id": "1053",
+        "skinid": "1053003",
+        "skin_name": "Frostbite Femme"
+    },
+    {
+        "name": "Emma Frost",
+        "id": "1053",
         "skinid": "1053100",
         "skin_name": "Blue Sapphire"
     },
@@ -1426,6 +1456,12 @@
         "id": "1054",
         "skinid": "1054001",
         "skin_name": "Default"
+    },
+    {
+        "name": "Phoenix",
+        "id": "1054",
+        "skinid": "1054002",
+        "skin_name": "Black Queen"
     },
     {
         "name": "Angela",
