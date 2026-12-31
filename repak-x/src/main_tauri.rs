@@ -3964,18 +3964,7 @@ async fn update_mod(
         state_guard.game_path.clone()
     };
 
-    let install_subfolder = if let Some(parent) = actual_old_path.parent() {
-        if parent == game_path {
-            String::new() // Root folder
-        } else {
-            parent
-                .strip_prefix(&game_path)
-                .map(|p| p.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_default()
-        }
-    } else {
-        String::new()
-    };
+    let install_subfolder = subfolder_in(&game_path, &actual_old_path).inspect_err(|e| toast_events::emit_installation_failed(&window, e))?;
 
     info!("Preserved install subfolder: {}", install_subfolder);
 
@@ -4032,11 +4021,9 @@ async fn update_mod(
     use std::sync::atomic::{AtomicBool, AtomicI32};
     use std::sync::Arc as StdArc;
 
-    let state_guard = state.lock().unwrap();
-    let mod_directory = state_guard.game_path.clone();
+    let mod_directory = game_path; // the one the old mod was found in, also when another is picked meanwhile
     // Use per-update obfuscate param if provided; fallback to false
     let obfuscate = obfuscate.unwrap_or(false);
-    drop(state_guard);
 
     let paths = vec![new_source.clone()];
     let mut installable_mods = map_paths_to_mods(&paths);
@@ -4437,6 +4424,12 @@ fn rename_planned(old: &Path, new: &Path, is_pak_type: bool, overwrite: bool) ->
         crate::xtra_lock::change(&[old, new])?;
         crate::xtra_bundle::move_all(&[(old.to_path_buf(), new.to_path_buf())])
     }
+}
+
+/// The folder of an installed mod under the mods folder, '' for its root. A mod of another install is refused: its new version would land here.
+fn subfolder_in(mods: &Path, file: &Path) -> Result<String, String> {
+    file.parent().and_then(|p| p.strip_prefix(mods).ok()).map(|p| p.to_string_lossy().replace('\\', "/"))
+        .ok_or_else(|| "This mod is not in the mods folder set in Settings, so nothing was changed. Check the Library and try again.".into())
 }
 
 /// Like [`rename_mod_files`], but any mod already at `new` goes to Recently deleted, with its .utoc and .ucas, so none
@@ -5300,6 +5293,16 @@ mod rename_mod_files_tests {
             assert_eq!(crate::xtra_tags::of(&s, &new), ["Favorite"], "{ending}");
             assert!(crate::xtra_tags::of(&s, &old).is_empty(), "{ending}");
         }
+    }
+
+    #[test]
+    fn a_mod_of_another_install_is_never_updated_into_this_one() {
+        use super::subfolder_in;
+        use std::path::Path;
+        let mods = Path::new("C:/a/~mods");
+        assert_eq!(subfolder_in(mods, Path::new("C:/a/~mods/x_9999999_P.pak")).unwrap(), "");
+        assert_eq!(subfolder_in(mods, Path::new("C:/a/~mods/KO/Mine/x_9999999_P.pak")).unwrap(), "KO/Mine");
+        assert!(subfolder_in(mods, Path::new("C:/b/~mods/x_9999999_P.pak")).is_err());
     }
 
     #[test]

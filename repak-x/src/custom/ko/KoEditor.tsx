@@ -343,7 +343,7 @@ function Editor({ folder, onInstall, onReplace, alert, blocked, shown }: KoEdito
       // an install never overwrites a same-named mod (it would make a (1) copy beside it), so the existing one is asked about first
       const stem = koStem(name).toLowerCase()
       const installed = replace ? [] : await invoke<{ path: string }[]>('get_pak_files').catch(() => [])
-      if (heroNow.current !== hero.id) return // another hero picked while the mods were listed: this question is not its own
+      if (heroNow.current !== hero.id || readFrom.current !== folder) return // another hero or folder picked while the mods were listed: this question is not its own
       const from = source.current[hero.id]
       const stemOf = (p: string) => (p.split(/[\\/]/).pop() ?? '').replace(MOD_EXT, '').replace(/(_\d+)?_P$/i, '').toLowerCase()
       const hit = installed.find(m => from?.stem === stem && m.path === from.path) ?? installed.find(m => stemOf(m.path) === stem)
