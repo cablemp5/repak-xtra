@@ -11,11 +11,18 @@ import { ownStart, startCheck } from './ownChanges'
 import { dismissedIn, live as dismissals, noticeKey, reasonHash, type Dismissals } from './updateDismiss'
 
 /** usmapWait: files a newer patch changed, so the update waits for its mappings; stamp: what a dismissal is made against */
-export type Verdict = { path: string; kind: 'broken' | 'vfx' | 'risky' | 'unknown'; reason: string; usmapWait?: number; offOnly?: boolean; stamp?: string; neverTouch?: boolean }
+export type Verdict = { path: string; kind: 'broken' | 'vfx' | 'risky' | 'unknown'; reason: string; usmapWait?: number; offOnly?: boolean; crash?: boolean; stamp?: string; neverTouch?: boolean }
 /** the start of an encrypted mod's Needs update reason, dropped while Keep mods encrypted is on */
 export const ENCRYPTED = 'Encrypted: '
 export const keepsEncrypted = (v: { reason: string }) => v.reason.startsWith(ENCRYPTED) && localStorage.getItem('repakxtra.vfx.keepEncrypted') === '1'
-export const verdictLabel = (kind: Verdict['kind']) => (kind === 'broken' ? 'Broken' : kind === 'vfx' ? 'Needs update' : kind === 'unknown' ? 'Safety unknown' : 'May crash')
+export function verdictLabel(kind: Verdict['kind'], usmapWait?: number) {
+  switch (kind) {
+    case 'vfx': return usmapWait ? 'Waiting for mappings' : 'Needs update'
+    case 'broken': return 'Broken'
+    case 'unknown': return 'Safety unknown'
+    case 'risky': return 'May crash'
+  }
+}
 
 /** built-ins and project loaders the Mod Updater never offers. shortcut: matched by file name, so Projectiles.pak is skipped too */
 export const skipsUpdater = (path: string) =>
@@ -127,7 +134,10 @@ const WAY = new Error('an automatic update goes first')
 /** what changes a verdict without changing a mod's file, so any window sends it and the Library checks again */
 export const VERDICTS_CHANGED = 'xtra-verdicts-changed'
 export const verdictsChanged = () => emit(VERDICTS_CHANGED).catch(() => {})
-export const mappingsChanged = () => emit(VERDICTS_CHANGED, 'mappings').catch(() => {})
+export const mappingsChanged = async () => {
+  await emit(VERDICTS_CHANGED, 'mappings').catch(() => {})
+  await rescanVerdicts()
+}
 
 /** Scan sends it: the Library runs every check again; force names the mods whose records were dropped and must be read fresh */
 export const VERDICTS_RESCAN = 'xtra-verdicts-rescan'
@@ -441,6 +451,9 @@ export const devSeed = import.meta.env.DEV ? (vs: Verdict[], saved: Dismissals) 
 export const useMade = (path: string) => useSyncExternalStore(subscribe, () => made.get(norm(path)))
 
 if (import.meta.env.DEV) {
+  console.assert(verdictLabel('vfx', 1) === 'Waiting for mappings', 'a missing mapping is a wait, not an update warning')
+  console.assert(verdictLabel('vfx', 0) === 'Needs update', 'an update that can run keeps its label')
+  console.assert(verdictLabel('risky', 1) === 'May crash' && verdictLabel('broken', 1) === 'Broken', 'a wait cannot hide an independent finding')
   console.assert(verdictLabel('unknown') === 'Safety unknown', 'inconclusive checks do not claim a confirmed crash risk')
   console.assert(verdictLabel('risky') === 'May crash', 'confirmed risks keep their warning')
   console.assert(norm('C:/Games/~mods/A_9999999_P.pak') === norm('c:\\games\\~MODS\\a_9999999_p.pak'), 'broken paths match across slashes and case')

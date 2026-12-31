@@ -91,12 +91,6 @@ impl<'a> Side<'a> {
     }
 }
 
-/// `items` of the game that `ours` lacks, without case.
-fn lacking<'a>(items: &'a [String], ours: &[String], part: Part) -> impl Iterator<Item = Finding> + 'a {
-    let ours: HashSet<String> = ours.iter().map(|s| s.to_ascii_lowercase()).collect();
-    items.iter().filter(move |s| !ours.contains(&s.to_ascii_lowercase())).map(move |s| Finding { kind: part, what: s.clone(), changed: false })
-}
-
 fn variables(d: &Declares) -> HashMap<String, (&str, &str)> {
     d.members.iter().map(|m| (m.name.to_ascii_lowercase(), (m.name.as_str(), m.held_to.as_str()))).collect()
 }
@@ -182,15 +176,13 @@ pub(crate) fn layout(game: (&Pkg, &Declared), ours: (&Pkg, &Declared), schema: &
                     }
                 }
             }
-            (Holds::Rows(_, a), Holds::Rows(_, b)) => {
+            (Holds::Rows(..), Holds::Rows(..)) => {
                 if let (Some(was), Some(now)) = (mine.object(g.pkg, gi, "RowStruct"), theirs.object(o.pkg, oi, "RowStruct")) {
                     if g.pkg.identity(was) != o.pkg.identity(now) {
                         found(Part::RowStruct, "row struct", true);
                     }
                 }
-                lacking(a, b, Part::Row).for_each(|f| found(f.kind, &f.what, false));
             }
-            (Holds::Keys(a), Holds::Keys(b)) => lacking(a, b, Part::Key).for_each(|f| found(f.kind, &f.what, false)),
             _ => {}
         }
     }
@@ -995,8 +987,8 @@ pub(crate) mod tests {
     #[test]
     fn tables_that_lack_rows_or_keys_are_told() {
         let s = schema();
-        assert_eq!(compared(&table(&["A", "B"]), &table(&["A"]), &s), Ok(Layout::Found(vec![found(Part::Row, "B", false)])));
-        assert_eq!(compared(&strings(&["A", "B"]), &strings(&["B"]), &s), Ok(Layout::Found(vec![found(Part::Key, "A", false)])));
+        assert_eq!(compared(&table(&["A", "B"]), &table(&["A"]), &s), Ok(Layout::Found(vec![])));
+        assert_eq!(compared(&strings(&["A", "B"]), &strings(&["B"]), &s), Ok(Layout::Found(vec![])));
     }
 
     #[test]

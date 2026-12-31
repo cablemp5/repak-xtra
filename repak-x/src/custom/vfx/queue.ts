@@ -2,11 +2,11 @@
 import { needsUpdater } from '../brokenMods'
 import { dismissalId, leavesUpdater, noticeKey, reasonHash, type Dismissals } from '../updateDismiss'
 
-type Notice = { path: string; kind: string; reason: string; stamp?: string }
+type Notice = { path: string; kind: string; reason: string; stamp?: string; usmapWait?: number }
 
-/** Needs an update as the window shows it: a mod's main file (norm) -> why, never one whose notice is dismissed. */
+/** Needs an update as the window shows it, excluding dismissed notices and mods waiting for mappings. */
 export const shownNeeds = (verdicts: Notice[], saved: Dismissals, norm: (p: string) => string = noticeKey) =>
-  new Map(verdicts.filter(v => needsUpdater(v.path, v) && !leavesUpdater(saved, v)).map(v => [norm(v.path), v.reason]))
+  new Map(verdicts.filter(v => !v.usmapWait && needsUpdater(v.path, v) && !leavesUpdater(saved, v)).map(v => [norm(v.path), v.reason]))
 
 /** The same facts for what a run does (turn off a mod it proves unsafe, decrypt only): every one, dismissed or not. */
 export const actionNeeds = (verdicts: Notice[], _saved: Dismissals, norm: (p: string) => string = noticeKey) =>
@@ -65,6 +65,8 @@ if (import.meta.env.DEV) {
   const v = [glow]
   const saved = { [noticeKey(glow.path)]: { stamp: 's', kind: 'vfx', reason: reasonHash('Encrypted: x') } }
   console.assert(shownNeeds(v, saved).size === 0 && actionNeeds(v, saved).size === 1, 'a dismissed mod leaves Needs an update, its safety and decrypt-only facts stay')
+  const waiting = { ...glow, reason: 'Waiting for mappings', usmapWait: 1 }
+  console.assert(shownNeeds([waiting], {}).size === 0 && actionNeeds([waiting], {}).size === 1, 'a scan can report a mapping wait before the updater reloads its waiting rows')
   // moveModRow keeps a renamed or re-enabled mod visible under its new path during a batch
   {
     const off = { path: 'C:/m/A_9999999_P.bak_repak', utoc: 'C:/m/A_9999999_P.utoc', enabled: false }

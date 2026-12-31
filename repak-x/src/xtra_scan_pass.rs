@@ -1429,7 +1429,9 @@ impl Mappings {
     /// `paths`: today's mappings first, then the older ones in any order.
     fn load(paths: &[PathBuf]) -> Result<Mappings, String> {
         let read = spread(paths, |p| stored_by(p));
-        let (read, beside): (Vec<_>, Vec<_>) = read.into_iter().collect::<Result<Vec<_>, _>>()?.into_iter().unzip();
+        let (read, beside): (Vec<_>, Vec<_>) = read.into_iter().enumerate()
+            .map(|(index, layout)| if index == TODAY { layout } else { Ok(layout.unwrap_or_default()) })
+            .collect::<Result<Vec<_>, _>>()?.into_iter().unzip();
         let steady = stored_alike(&beside) && !crate::xtra_usmap_diff::moved_lately().contains(USER_DATA);
         let (mut maps, mut layouts) = (Vec::new(), Vec::<Layout>::new());
         for (path, read) in paths.iter().zip(read) {
@@ -1451,13 +1453,13 @@ pub(crate) struct Materials<'a> {
 }
 
 impl<'a> Materials<'a> {
-    pub(crate) fn new(game: &'a Game, mappings: Mappings) -> Result<Self, String> {
+    pub(crate) fn new(game: &'a Game, mappings: Mappings) -> Result<Option<Self>, String> {
         // the current scan counts an unread material as unread only while its class is among the moved ones
         if !crate::xtra_usmap_diff::moved_lately().contains(MATERIAL) {
-            return Err("no recent update moved the material class".into());
+            return Ok(None);
         }
         mappings.maps[TODAY].layout.ok_or("today's mappings have no material class")?;
-        Ok(Materials { game, mappings, copies: Mutex::default() })
+        Ok(Some(Materials { game, mappings, copies: Mutex::default() }))
     }
 
     fn class(&self, id: u64) -> Option<&str> {
@@ -1689,9 +1691,13 @@ pub(crate) async fn answers_with(opening: Opening, paks: &Path, usmap: &str, mod
         let blueprints = Blueprints { game: &game, schema: schema.clone(), updated, older: older.iter().flatten().cloned().collect(), unpacked: Default::default(), past: Mutex::default() };
         let animations = Animations::new(&game, &paks, &usmap, (today, schema.clone()), older);
         let meshes = crate::xtra_mesh::scan_pass::Meshes::new(&game, &paks, schema.clone());
-        let shaders = Shaders::new(&materials, &paks, schema);
+        let shaders = materials.as_ref().map(|materials| Shaders::new(materials, &paks, schema));
         let marks = Marks::new(&game);
-        let checks: [&dyn Check; 8] = [&effects, &materials, &shaders, &blueprints, &animations, &meshes, &marks, &textures];
+        let mut checks: Vec<&dyn Check> = vec![&effects];
+        if let (Some(materials), Some(shaders)) = (&materials, &shaders) {
+            checks.extend([materials as &dyn Check, shaders]);
+        }
+        checks.extend([&blueprints as &dyn Check, &animations, &meshes, &marks, &textures]);
         let shared = clock.elapsed();
         let mut moved = game.names.known();
         let found = run(&dated, &checks, &asked, &game.names, &mut moved, &stop, &reading)?;
@@ -1743,7 +1749,7 @@ pub(crate) fn material_answers(paks: &Path, usmap: &str, mods: &[PathBuf], stop:
     let (side, mappings) = rayon::join(|| crate::xtra_vfx_engine::game_side(paks, Path::new(usmap)), || Mappings::load(&paths));
     let side = side?;
     lap("game and mappings");
-    let materials = Materials::new(&side.game, mappings?)?;
+    let materials = Materials::new(&side.game, mappings?)?.ok_or("no recent update moved the material class")?;
     let shaders = Shaders::new(&materials, paks, side.schema.clone());
     let found = run(&dated, &[&materials, &shaders], &(Arc::new(|_: &Path, _: &str| true) as Asked), &side.game.names, &mut side.game.names.known(), stop, reading)?;
     lap("run");
@@ -2057,6 +2063,20 @@ mod tests {
         assert_ne!(one.values, two.values, "the material it names");
         assert_eq!(r(&[head(0, 1), word(2), zeros]), Err(Stop::Raw), "a flag of 2");
         assert_eq!(r(&[head(0, 1), word(0), head(0, 1), vec![0; 40]]), Err(Stop::Unsure("a value read only by the tool")), "a stored path");
+    }
+
+    #[test]
+    fn a_cut_off_older_mapping_leaves_the_current_file_available() {
+        let temp = tempfile::tempdir().unwrap();
+        let current = temp.path().join("5.3.2-4300021+++x.usmap");
+        let older = temp.path().join("5.3.2-4265000+++x.usmap");
+        let minimal = [&[0xc4, 0x30, 0, 0][..], &12u32.to_le_bytes(), &12u32.to_le_bytes(), &[0; 12]].concat();
+        std::fs::write(&current, minimal).unwrap();
+        std::fs::write(&older, [0xc4, 0x30]).unwrap();
+        let mappings = Mappings::load(&[current, older]).unwrap();
+        assert_eq!(mappings.maps.len(), 2);
+        assert_eq!(mappings.maps[0].build, 4300021);
+        assert!(mappings.maps[1].layout.is_none());
     }
 
     #[test]

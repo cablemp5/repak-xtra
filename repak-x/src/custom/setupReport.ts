@@ -191,7 +191,7 @@ export async function gatherReport(onStage?: (stage: ReportStage) => void): Prom
       hero: d?.character_name || '',
       date: m.modified_date ? day(new Date(m.modified_date * 1000)) : '-',
       extra: sourceOf(m.path) ? `Nexus ${sourceOf(m.path)!.id}` : undefined,
-      notes: [...(v ? [verdictLabel(v.kind)] : []), ...(s || inDumpToo ? ['Crash suspect'] : []), ...(hasNiagara.has(key(m.path)) ? ['Niagara'] : [])],
+      notes: [...(v ? [verdictLabel(v.kind, v.usmapWait)] : []), ...(s || inDumpToo ? ['Crash suspect'] : []), ...(hasNiagara.has(key(m.path)) ? ['Niagara'] : [])],
       why: [
         v?.reason.split(/\.\s/)[0].slice(0, 140), // the first sentence: a long list of flagged mods must still fit
         s ? `holds the asset the newest crash names${changedSince}` : inDumpToo ? `holds an asset in the newest crash's dump${changedSince}` : undefined,
@@ -199,10 +199,13 @@ export async function gatherReport(onStage?: (stage: ReportStage) => void): Prom
     }
   }).sort((a, b) => a.name.localeCompare(b.name))
   const count = (kind: Verdict['kind']) => (verdicts ?? []).filter(v => v.kind === kind).length // only the mods that are on were asked about
+  const waiting = (verdicts ?? []).filter(v => v.kind === 'vfx' && v.usmapWait).length
+  const needsVfx = count('vfx') - waiting
   // a crash suspect may crash too, unless it already counts as broken
   const mayCrash = onPaths.filter(p => verdictOf.get(key(p))?.kind === 'risky' || ((suspect.has(key(p)) || dumpSuspect.has(key(p))) && verdictOf.get(key(p))?.kind !== 'broken')).length
   const flags = !verdicts ? 'not checked' : [
-    `${count('vfx')} need a VFX update`, `${mayCrash} may crash`, `${count('unknown')} could not be verified`, `${count('broken')} broken`, `${hasNiagara.size} with Niagara`,
+    `${needsVfx} need a VFX update`, ...(waiting ? [`${waiting} waiting for mappings`] : []), `${mayCrash} may crash`,
+    `${count('unknown')} could not be verified`, `${count('broken')} broken`, `${hasNiagara.size} with Niagara`,
   ].join(', ')
   const when = (t: number) => `${day(new Date(t * 1000))} ${pad(new Date(t * 1000).getHours())}:${pad(new Date(t * 1000).getMinutes())}`
   const crashText = crash === undefined ? 'could not be read' : !crash ? 'none found' : [
@@ -237,7 +240,7 @@ export async function gatherReport(onStage?: (stage: ReportStage) => void): Prom
   const next = nextSteps({
     // a bypass file that is there but cannot be read reads as its own state, not as incomplete
     folder: !src.gamePath ? 'unset' : build && !build.updated ? 'no-game' : 'ok', bypass: bypassState, galacta: g,
-    vfx: count('vfx'), broken: count('broken'), conflicts: conflictGroups,
+    vfx: needsVfx, broken: count('broken'), conflicts: conflictGroups,
     mayCrash: verdicts ? onPaths.filter(p => !suspect.has(key(p)) && (verdictOf.get(key(p))?.kind === 'risky' || (dumpSuspect.has(key(p)) && verdictOf.get(key(p))?.kind !== 'broken'))).length : 0, notLoaded: notLoaded.length,
     // only the mods that hold the very asset the crash names (one only in the crash dump is not told to go off)
     suspects: mods.filter(m => m.enabled && suspect.has(key(m.path))).map(m => relativeToMods(m.path, src.gamePath)), crashAsset: crash?.asset_path?.split('/').pop(),

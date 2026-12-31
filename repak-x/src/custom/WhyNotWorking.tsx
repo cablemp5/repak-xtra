@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { CircleAlert, CircleCheck, CircleHelp, Info, LoaderCircle } from 'lucide-react'
 import type { useAlert } from '../components/AlertHandler'
-import { devSeed, rawVerdictOf, verdictLabel, verdictOf } from './brokenMods'
+import { devSeed, rawVerdictOf, useVerdict, verdictLabel, verdictOf } from './brokenMods'
 import { noticeKey, reasonHash } from './updateDismiss'
 import { riskOf } from './safetyScan'
 import { GAME_RUNNING, modsBlocked } from './keepOne'
@@ -57,6 +57,7 @@ export function WhyNotWorking({ alert, onSetPriority, onToggle }: { alert: Retur
   const spinOthers = useShownBusy(Boolean(found) && !others)
   const trap = useDialogFocus(Boolean(target), () => close()) // focus in on each opening, Esc closes, back to the opener
   const path = target?.path ?? null
+  const verdict = useVerdict(path ?? '')
   const close = () => setTarget(null)
   useEffect(() => {
     const show = (e: Event) => { setTarget((e as CustomEvent<Target>).detail); setFound(null); setOthers(null); setError(null); setOthersFailed(false) }
@@ -71,18 +72,13 @@ export function WhyNotWorking({ alert, onSetPriority, onToggle }: { alert: Retur
     const skip = isUnreadable(path)
     ;(skip ? Promise.resolve<Finding[]>([]) : invoke<Finding[]>('xtra_why_mod', { modPath: path })).then(r => {
       if (!live()) return
-      // what the Library's badges already know: Broken and May crash stop it from working, Ban risk is worth knowing
-      const v = verdictOf(path), risk = riskOf(path), page = sourceOf(path)
+      const risk = riskOf(path), page = sourceOf(path)
       const extra: Finding[] = [
         ...(isUnreadable(path) ? [{ level: 'problem', title: 'Could not be read', detail: `Reading it closed ${APP_NAME}, so it is skipped until the file changes. Delete it in the Library, or replace it with a fixed copy.`,
           action: isOff(path) ? undefined : 'turn_off', page: page?.id } as Finding] : []),
-        ...(v ? [{ level: v.kind === 'broken' || v.kind === 'risky' ? 'problem' : 'info', title: `Marked ${verdictLabel(v.kind)}`, detail: v.reason,
-          // a Broken mod is fixed by its author's newer copy, a risky or unchecked one by leaving it off
-          action: v.kind !== 'vfx' && !isOff(path) ? 'turn_off' : undefined, page: v.kind === 'broken' ? page?.id : undefined } as Finding] : []),
         ...(risk ? [{ level: 'info', title: 'Marked Ban risk', detail: risk.reason, action: isOff(path) ? undefined : 'turn_off' } as Finding] : []),
       ]
-      // a Broken mod is not one to turn on again
-      setFound([...(!offersTurnOn(path) ? r.map(f => (f.action === 'turn_on' ? { ...f, action: undefined } : f)) : r), ...extra])
+      setFound([...r, ...extra])
     }).catch(e => live() && setError(String(e)))
     // a failed second pass says so: without it the mod is not known to be working
     if (skip) { setOthers([]); return () => { req.current++ } }
@@ -101,7 +97,17 @@ export function WhyNotWorking({ alert, onSetPriority, onToggle }: { alert: Retur
     const id = alert.success(action === 'turn_on' ? 'Turned on' : 'Turned off', `${name}. The game loads the change from the next launch.`,
       { action: { label: 'Show it', onClick: () => { alert.dismissAlert(id); showInLibrary([flippedPath(path)]) } } })
   }
-  const all = found && [...found, ...(spinOthers ? [] : others ?? [])].sort((a, b) => Number(a.level !== 'problem') - Number(b.level !== 'problem'))
+  const verdictFinding: Finding | undefined = verdict && {
+    level: verdict.kind === 'broken' || verdict.kind === 'risky' || verdict.crash ? 'problem' : 'info',
+    title: verdictLabel(verdict.kind, verdict.usmapWait),
+    detail: verdict.reason,
+    action: verdict.kind !== 'vfx' && !isOff(path) ? 'turn_off' : undefined,
+    page: verdict.kind === 'broken' ? sourceOf(path)?.id : undefined,
+  }
+  const canTurnOn = offersTurnOn(path)
+  const all = found && [...found, ...(verdictFinding ? [verdictFinding] : []), ...(spinOthers ? [] : others ?? [])]
+    .map(f => !canTurnOn && f.action === 'turn_on' ? { ...f, action: undefined } : f)
+    .sort((a, b) => Number(a.level !== 'problem') - Number(b.level !== 'problem'))
   const problems = all?.filter(f => f.level === 'problem').length ?? 0
   const pending = Boolean(found) && (!others || spinOthers) // a spinner that showed holds its minimum before the answer
   return (

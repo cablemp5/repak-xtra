@@ -16,7 +16,7 @@ export function VerdictBadge({ path, verdict }: { path: string; verdict: Verdict
 ${verdict.reason}` : verdict.reason
   if (verdict.kind !== 'vfx') return <button type="button" className={`${cls} is-action`} title={`${why} Click for what to do.`} onClick={e => { e.stopPropagation(); openWhy(path) }}>{verdictLabel(verdict.kind)}</button>
   // a mod waiting for the game's new mappings still opens the VFX Updater, which says why
-  const label = verdict.usmapWait ? 'Waiting for mappings' : made?.partial ? 'Partly updated' : verdictLabel(verdict.kind)
+  const label = made?.partial && !verdict.usmapWait ? 'Partly updated' : verdictLabel(verdict.kind, verdict.usmapWait)
   return (
     <button type="button" className={`${cls} is-action${verdict.usmapWait ? ' is-waiting' : ''}`} title={`${verdict.reason} Click to open it in the Mod Updater.`}
       onClick={e => { e.stopPropagation(); fixInUpdater([path], false) }}>

@@ -482,17 +482,26 @@ pub(crate) async fn to_json(usmap: &str, input: &Path, output: &Path, progress: 
 
 /// The build in a depot USMAP's file name (`5.3.2-3962284+++depot_marvel+...usmap`).
 pub(crate) fn usmap_build(path: &str) -> Option<u64> {
-    crate::vfx_updater::commands::extract_usmap_build_number(&Path::new(path).file_name()?.to_string_lossy())
+    let path = Path::new(path);
+    crate::vfx_updater::commands::extract_usmap_build_number(&path.file_name()?.to_string_lossy())
+        .or_else(|| crate::xtra_usmap_diff::header_build(path))
 }
 
-/// Whether the VFX Updater's USMAP is for the installed game's build (or newer): only then are the game's Niagara files
-/// read right. Unknown game builds count as matching (the shape check still rejects a wrong read).
+/// None for an unidentified mapping. A known mapping can be checked against the installed game when its build is known.
+fn usmap_compatibility(usmap: &str, paks: &Path) -> Option<Result<(), (u64, u64)>> {
+    let map = usmap_build(usmap)?;
+    Some(match crate::xtra_vfx::game_cl(paks) {
+        Some(game) if map != game => Err((map, game)),
+        _ => Ok(()),
+    })
+}
+
 pub(crate) fn usmap_matches(usmap: &str, paks: &Path) -> bool {
-    match (usmap_build(usmap), crate::xtra_vfx::game_cl(paks)) {
-        (Some(u), Some(g)) => u >= g,
-        (None, _) => false,
-        (Some(_), None) => true,
-    }
+    usmap_compatibility(usmap, paks).is_some_and(|compatibility| compatibility.is_ok())
+}
+
+pub(crate) fn usmap_mismatch(usmap: &str, paks: &Path) -> Option<(u64, u64)> {
+    usmap_compatibility(usmap, paks)?.err()
 }
 
 /// The USMAP's build and the game's, when both are known and the USMAP is the older one. A patch can insert properties
@@ -500,8 +509,7 @@ pub(crate) fn usmap_matches(usmap: &str, paks: &Path) -> bool {
 /// without any error, so whatever decodes a file such a patch rewrote waits for the new one (xtra_broken.rs
 /// changed_since_usmap).
 pub(crate) fn usmap_behind(usmap: &str, paks: &Path) -> Option<(u64, u64)> {
-    let (u, g) = (usmap_build(usmap)?, crate::xtra_vfx::game_cl(paks)?);
-    (u < g).then_some((u, g))
+    usmap_mismatch(usmap, paks).filter(|(u, g)| u < g)
 }
 
 /// usmapWatch.ts: whether the saved USMAP is still older than the installed game, and whether this call saved a newer one.
@@ -673,6 +681,10 @@ const DEPOT_KNOWN: &[(&str, &str)] = &[
     ("5.3.2-4066382+++depot_marvel+S11.0_release-Marvel.usmap", "2026-11-19T11:11:34Z"),
     ("5.3.2-4117081+++depot_marvel+S11.0_release-Marvel.usmap", "2026-11-26T10:41:11Z"),
     ("5.3.2-4159728+++depot_marvel+S11.0_release-Marvel.usmap", "2026-12-03T11:32:44Z"),
+    ("5.3.2-4190311+++depot_marvel+S11.5_release-Marvel.usmap", "2026-12-11T12:48:07Z"),
+    ("5.3.2-4228930+++depot_marvel+S11.5_release-Marvel.usmap", "2026-12-17T10:28:36Z"),
+    ("5.3.2-4265000+++depot_marvel+S11.5_release-Marvel.usmap", "2026-12-24T16:42:31Z"),
+    ("5.3.2-4300021+++depot_marvel+S11.5_release-Marvel.usmap", "2026-12-31T13:11:13Z"),
     ("PY_5.3.2-1573788+++depot_marvel+S1_1_release-Marvel.usmap", "2026-02-17T23:49:01Z"),
 ];
 
@@ -1781,7 +1793,14 @@ mod tests {
         assert_eq!(usmap_behind(&usmap(3962284), paks.path()), Some((3962284, 3984769)), "the patch from today is ahead");
         assert_eq!(usmap_behind(&usmap(3984769), paks.path()), None, "the same build");
         assert_eq!(usmap_behind(&usmap(3990000), paks.path()), None, "a newer USMAP");
+        assert!(!usmap_matches(&usmap(3990000), paks.path()), "the scan needs mappings for the installed build");
+        let wait = crate::xtra_broken::xtra_vfx_usmap_wait("copy.utoc".into(), paks.path().to_string_lossy().into(), usmap(3990000));
+        assert_eq!(serde_json::to_value(wait).unwrap(), serde_json::json!({ "usmap": 3990000, "game": 3984769, "changed": 1 }), "the updater waits before it reads a file");
         assert_eq!(usmap_behind("C:/x/custom.usmap", paks.path()), None, "a chosen file without a build is not judged");
+        let custom = paks.path().join("custom.usmap");
+        let header = [&[0xc4, 0x30, 4][..], &1u32.to_le_bytes(), &[0; 12], &3990000u32.to_le_bytes()].concat();
+        std::fs::write(&custom, header).unwrap();
+        assert_eq!(usmap_mismatch(&custom.to_string_lossy(), paks.path()), Some((3990000, 3984769)));
     }
 
     fn floats(name: &str, v: &[f32]) -> Value {

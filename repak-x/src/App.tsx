@@ -4816,7 +4816,7 @@ function App() {
             onSendToVfxUpdater={() => contextMenu.mod && handleSendToVfxUpdater(contextMenu.mod)}
             onUpdateVfx={contextMenu.mod && canUpdateVfx(modDetails[contextMenu.mod.path], contextMenu.mod.path) ? (m => () => void vfxQuick().then(q => q.updateVfxModInPlace(m, alert, loadMods)))(contextMenu.mod) : undefined /* repakxtra */}
             onOpenInKo={contextMenu.mod && contextMenu.ko && !(menuSelection.has(contextMenu.mod.path) && menuSelection.size > 1) ? (path => () => openInKoEditor(path))(contextMenu.mod.path) : undefined /* repakxtra */}
-            onCheckVfx={contextMenu.mod && canUpdateVfx(modDetails[contextMenu.mod.path], contextMenu.mod.path) ? (m => () => void vfxQuick().then(q => q.checkVfxModInPlace(m, alert, loadMods)))(contextMenu.mod) : undefined /* repakxtra */}
+            onCheckVfx={contextMenu.mod && canUpdateVfx(modDetails[contextMenu.mod.path], contextMenu.mod.path, 'check') ? (m => () => void vfxQuick().then(q => q.checkVfxModInPlace(m, alert, loadMods)))(contextMenu.mod) : undefined /* repakxtra */}
             onShowInAssetExplorer={() => {
               if (!contextMenu.mod) return
               // Same selection rule as onMoveTo: acting on a mod inside the

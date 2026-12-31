@@ -718,7 +718,7 @@ fn check_flags(a: &[u8], b: &[u8], flipped: usize) -> Result<(), String> {
 
 /// repakxtra: once the saved USMAP is this game build's, built-ins that waited for it are retried in this run, not only at next start
 pub(crate) fn usmap_arrived(paks: &Path) -> bool {
-    let here = crate::vfx_updater::commands::saved_usmap_path().is_some_and(|u| Path::new(&u).is_file() && crate::xtra_niagara::usmap_behind(&u, paks).is_none());
+    let here = crate::vfx_updater::commands::saved_usmap_path().is_some_and(|u| Path::new(&u).is_file() && crate::xtra_niagara::usmap_mismatch(&u, paks).is_none());
     if here {
         let build = game_build(paks);
         let waited: Vec<String> = load().iter().filter(|(_, s)| s.error.as_deref().is_some_and(|e| e.starts_with(WAITING))).map(|(id, _)| failed_key(id, &build)).collect();
