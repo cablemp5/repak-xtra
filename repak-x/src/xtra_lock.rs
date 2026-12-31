@@ -507,6 +507,11 @@ pub(crate) fn mods(dir: PathBuf) {
     *MODS.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir);
 }
 
+/// The mods folder in use, None before the settings are read.
+pub(crate) fn mods_folder() -> Option<PathBuf> {
+    MODS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// `p` as a path in the library, when it lands there by another name (the folder a linked ~mods really is, say).
 fn in_library(p: &Path, mods: &Path) -> Option<PathBuf> {
     let there = p.ancestors().find(|a| a.exists())?;

@@ -981,7 +981,7 @@ static STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// the game is older than every download newer mappings would misread an older game's structs
 pub(crate) fn app_usmap() -> Option<PathBuf> {
     use crate::vfx_updater::commands::managed_usmap_dir;
-    let game = crate::xtra_vfx::LAST_GAME_CL.load(std::sync::atomic::Ordering::Relaxed);
+    let game = crate::xtra_vfx::installed_cl();
     compatible_mapping(&managed_usmap_dir(), game)
 }
 

@@ -584,7 +584,7 @@ pub async fn vfx_check_usmap_update(force: bool) -> Result<VfxUsmapUpdateResult,
     // repakxtra: automatic checks ask GitHub at most hourly, or every 5 minutes while the saved USMAP is older than the game
     static LAST_ASKED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
     // A valid custom selection does not mean the preview reader has a usable managed copy.
-    let game = crate::xtra_vfx::LAST_GAME_CL.load(std::sync::atomic::Ordering::Relaxed);
+    let game = crate::xtra_vfx::installed_cl();
     let build = settings.usmap_filename.as_deref().and_then(extract_usmap_build_number);
     let cached = !force && build.is_some_and(|cl| game == 0 || cl <= game)
         && settings.usmap_filename.as_deref().and_then(|n| usmap_file(n).ok())
@@ -733,7 +733,7 @@ async fn apply_listing(
         .ok_or_else(|| "[VFX] Unexpected listing format".to_string())?;
 
     // A manual Fetch still asks for the latest depot file.
-    let game = crate::xtra_vfx::LAST_GAME_CL.load(std::sync::atomic::Ordering::Relaxed);
+    let game = crate::xtra_vfx::installed_cl();
     let latest = entries
         .iter()
         .filter(|e| e.get("type").and_then(|t| t.as_str()) == Some("file"))

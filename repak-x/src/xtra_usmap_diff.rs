@@ -750,9 +750,15 @@ pub(crate) fn moves() -> Vec<Moved> {
     moves_in(&crate::vfx_updater::commands::managed_usmap_dir(), crate::xtra_datadir::saved("repakxtra-layout-moves.json").as_deref())
 }
 
-/// Every layout the game builds on disk moved (moves(), the newest few USMAPs).
+/// Every layout the game builds on disk moved (moves(), the newest few USMAPs), and the material classes however long ago they
+/// moved: mods from before that are still installed, and the scan reads materials itself only while they count as moved.
 pub(crate) fn moved_lately() -> std::collections::HashSet<String> {
-    moves().into_iter().flat_map(|m| m.structs).collect()
+    lately(moves())
+}
+
+fn lately(moves: Vec<Moved>) -> std::collections::HashSet<String> {
+    let materials = ["MaterialInstance", "MaterialInstanceConstant"].map(String::from);
+    moves.into_iter().flat_map(|m| m.structs).chain(materials).collect()
 }
 
 /// A move known for certain, for a PC that has no older mappings: the struct, the build, and when the build before it and the build
@@ -938,6 +944,13 @@ pub(crate) mod tests {
         assert!(moves_in(dir.path(), None).is_empty());
         rewrite(&b, &mapping(0), 100);
         assert_eq!(answers(), (0, true, false, expected(vec![])));
+    }
+
+    #[test]
+    fn materials_count_as_moved_after_their_last_move_left_the_newest_mappings() {
+        let later = vec![Moved { build: 4_300_021, from: 4_265_000, structs: vec!["MarvelHeroSkinSpec".into()] }];
+        let all = lately(later);
+        assert!(all.contains("MaterialInstanceConstant") && all.contains("MaterialInstance") && all.contains("MarvelHeroSkinSpec"));
     }
 
     #[test]
