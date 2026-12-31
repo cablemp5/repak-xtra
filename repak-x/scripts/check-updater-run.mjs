@@ -17,7 +17,7 @@ visit(tree)
 const pipeline = ts.createSourceFile('pipeline.ts', readFileSync(new URL('../src/custom/vfx/pipeline.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true)
 for (const statement of pipeline.statements.filter(ts.isVariableStatement)) for (const decl of statement.declarationList.declarations) {
   const name = decl.name.getText(pipeline)
-  if (['incompleteAssets', 'isPartialRepair'].includes(name)) parts.set(name, decl.initializer.getText(pipeline))
+  if (['omittedEffects', 'omittedAssets', 'incompleteAssets', 'isPartialRepair'].includes(name)) parts.set(name, decl.initializer.getText(pipeline))
 }
 const part = name => { assert.ok(parts.has(name), `${name} exists`); return parts.get(name) }
 
@@ -42,11 +42,11 @@ const part = name => { assert.ok(parts.has(name), `${name} exists`); return part
 }
 
 const code = ts.transpileModule([
-  part('runGroups'), ...['fileName', 'rowKey', 'isDone', 'bareReport', 'incompleteAssets', 'isPartialRepair', 'settled'].map(n => `const ${n} = ${part(n)}`), `globalThis.run = ${part('run')}`,
+  part('runGroups'), ...['fileName', 'rowKey', 'isDone', 'bareReport', 'omittedEffects', 'omittedAssets', 'incompleteAssets', 'isPartialRepair', 'settled'].map(n => `const ${n} = ${part(n)}`), `globalThis.run = ${part('run')}`,
 ].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText
 
 const norm = p => p.replace(/\\/g, '/').toLowerCase()
-const counts = { updated: 1, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, unreadable: 0, changes: 1, relaid: 0 }
+const counts = { updated: 1, same: 0, added: 0, passed: 0, left: 0, ownGame: 0, animations: 0, unreadable: 0, changes: 1, relaid: 0 }
 const mod = (name, more = {}) => ({ path: `C:/mods/${name}_9999999_P.pak`, utoc: `C:/mods/${name}_9999999_P.utoc`, enabled: true, name, ...more })
 
 /** One run over `mods`. `fix` answers for each. */
