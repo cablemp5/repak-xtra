@@ -750,8 +750,7 @@ pub(crate) fn moves() -> Vec<Moved> {
     moves_in(&crate::vfx_updater::commands::managed_usmap_dir(), crate::xtra_datadir::saved("repakxtra-layout-moves.json").as_deref())
 }
 
-/// Every layout the game builds on disk moved (moves(), the newest few USMAPs), and the material classes however long ago they
-/// moved: mods from before that are still installed, and the scan reads materials itself only while they count as moved.
+/// Every layout moved within the newest few USMAPs, and always the material classes: their last move can be older than those.
 pub(crate) fn moved_lately() -> std::collections::HashSet<String> {
     lately(moves())
 }
