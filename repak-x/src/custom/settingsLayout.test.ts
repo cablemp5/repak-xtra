@@ -5,8 +5,10 @@ import vfx from './vfx/vfx.css?raw'
 // Inline shortcut hints share their label's font. A real keycap keeps the global kbd style.
 console.assert(!/<kbd\b/i.test(prefs), 'Settings shortcut hints are plain text')
 console.assert(!/\.setting-shortcut\b[^{]*\{[^}]*\b(?:font-mono|monospace)\b/.test(theme), 'Settings shortcut hints use the label font')
-console.assert(/\.repakx-checkbox \+ \.setting-subtext\s*\{[^}]*margin-top: -6px/.test(theme), 'Checkbox descriptions line up with other Settings rows')
-console.assert(/\.setting-item:last-child > \.repakx-checkbox \+ \.setting-subtext\s*\{[^}]*padding-bottom: 3px/.test(theme), 'The last checkbox leaves the standard gap before the next section')
+// One spacing system for every Settings page: the gaps sit on the section, the group, and the row, never on one kind of row.
+console.assert(/\.settings-content \.setting-group \{ gap: 16px !important; \}/.test(theme) && /\.settings-content \.setting-item > \.setting-subtext \{ margin-top: 2px !important; \}/.test(theme), 'Settings rows share one gap, and a description sits 2px under its name')
+console.assert(!/\.setting-item:last-child|\.repakx-checkbox \+ \.setting-subtext/.test(theme), 'No Settings row has spacing of its own')
+console.assert([...theme.matchAll(/\+ \.setting-section[^{]*\{([^}]*)\}/g)].every(m => !/padding-top/.test(m[1] ?? '') || /padding-top: 24px/.test(m[1] ?? '')), 'Every Settings divider has the same space under it')
 
 // A toast's button never breaks inside a word: neither it nor its column gets narrower than the longest one.
 const rule = (name: string) => theme.match(new RegExp(`^\\.${name} \\{([^}]*)\\}`, 'm'))?.[1] ?? ''

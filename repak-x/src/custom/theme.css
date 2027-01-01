@@ -713,10 +713,10 @@ button.ml-badge:hover { color: var(--text-primary) !important; background: var(-
 .vf-foot .btn-primary .gal-logo { margin-right: 4px; }  /* like the footer button's Lucide icons */
 .ui-scale button { font-variant-numeric: tabular-nums; }
 .settings-report pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font: var(--fs-body) var(--font-mono); }
-.settings-motion-child { border: 0; padding: 0; margin: 4px 0 0; min-width: 0; }
+.settings-motion-child { border: 0; padding: 0; margin: 12px 0 0; min-width: 0; }
 .settings-motion-child:disabled { opacity: 0.45; }
-.settings-content .setting-item h4 { margin: 4px 0 8px; font-size: var(--fs-body); font-weight: 500; }
-.setting-shortcut { margin-left: 8px; color: var(--text-secondary); }
+.settings-content .setting-item h4 { margin: 0 0 8px; font-size: var(--fs-body); line-height: 20px; font-weight: 400; color: var(--text-primary); }
+.setting-shortcut { margin-left: 8px; font-weight: 400; color: var(--text-secondary); }
 .settings-content .setting-item .ui-scale { max-width: 100%; flex-wrap: wrap; }
 
 .lo-head-actions { display: inline-flex; gap: 2px; }
@@ -1913,7 +1913,7 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
 .beta-note.preview-change { flex: none; }
 .preview-change strong { font-weight: 500; color: var(--text-primary); }
 .preview-change .su-actions { margin-top: 8px; }
-.settings-content .preview-choice .segmented-control { width: 100%; margin-top: 8px; }
+.settings-content .preview-choice .segmented-control { width: 100%; max-width: 520px; }
 .settings-content .preview-choice .segmented-control + .setting-subtext { margin-top: 8px !important; padding-left: 0 !important; }
 .su-main { min-width: 96px; }
 /* fixed, so no parent clips the confirm card */
@@ -1959,21 +1959,24 @@ html[data-motion="off"] .lo-skel, html[data-motion="off"] .lo-media.is-running .
   display: inline-flex !important; align-items: center; justify-content: center; }
 .su-card > .t-acc-panel[data-open="false"] { margin-top: -12px; }
 
-/* one spacing rhythm for Settings: 24px between sections, the note flush with its heading */
+/* Settings spacing, one system: 24px around a divider, 12px under a title, 16px between rows, 2px to a description, 8px to a control */
 .settings-content { gap: 24px !important; }
-.settings-content .setting-section { gap: 12px !important; }
-.settings-content .setting-group { gap: 8px !important; }
+.settings-content .setting-section { gap: 0 !important; }
+.settings-content .setting-group { gap: 16px !important; }
 .settings-content .setting-item { gap: 0 !important; }
-/* a description sits close under its name, since more space would read as a new item */
-.settings-content .setting-item > .setting-subtext { margin-top: -8px !important; padding-bottom: 8px; }
-/* Account for the space above and below the label inside its 32px checkbox target. */
-.settings-content .setting-item:has(> .segmented-control) + .setting-item:has(> .repakx-checkbox) { margin-top: 2px; }
-.settings-content .setting-item > .repakx-checkbox + .setting-subtext { margin-top: -6px !important; }
-.settings-content .setting-item:last-child > .repakx-checkbox + .setting-subtext { padding-bottom: 3px; }
-.settings-content .setting-item > .setting-toggle-row + .setting-subtext { margin-top: -12px !important; }
-.settings-content .setting-section > .setting-subtext { padding-left: 0 !important; margin-top: -8px !important; }
-.settings-content .setting-group > .setting-hint:first-child { margin-top: -8px !important; }
-.settings-content .setting-group label.repakx-checkbox { min-height: 32px; padding-top: 0 !important; padding-bottom: 0 !important; }
+.settings-content .setting-group label.repakx-checkbox { position: relative; isolation: isolate; min-height: 20px; padding-top: 0 !important; padding-bottom: 0 !important; }
+.settings-content .setting-group label.repakx-checkbox::before { content: ''; position: absolute; z-index: -1; inset: -6px 0; }   /* the row stays a 32px target */
+.settings-content .setting-item > .setting-subtext { margin-top: 2px !important; }
+.settings-content .setting-section > .setting-subtext { padding-left: 0 !important; margin: -8px 0 12px !important; }
+.settings-content .setting-group > :is(.setting-hint, .xs-note, .setting-subtext):first-child, .settings-content .gm-stretch > .setting-hint:first-child { margin: -8px 0 -4px !important; padding-left: 0 !important; }
+.settings-content .setting-item > h4 + .setting-hint { margin: -6px 0 8px; }
+.settings-content .setting-item > :is(.segmented-control, .mod-state-filter) + :is(.setting-hint, .setting-subtext) { margin: 8px 0 0 !important; padding-left: 0 !important; }
+.settings-content .setting-warn { margin-top: 6px; }
+/* a section that is one action: the title heads its own row, with the button centered beside it */
+.settings-content .xs-row.is-head + :is(.setting-group, .confirm-pop) { margin-top: 16px; }
+.settings-content .xs-row.is-head h3 { margin: 0 !important; }
+.settings-content .xs-row.is-head .xs-text { gap: 4px; }
+.settings-content .setting-hint { line-height: 1.5; }
 .settings-content .mod-state-filter button { border: 1px solid transparent; }
 .settings-content .mod-state-filter.ui-scale { align-self: flex-start; width: auto !important; }
 .settings-content .setting-group:has(> .ui-scale) { align-items: flex-start; }
@@ -2281,12 +2284,11 @@ html[data-motion="off"] .t-matrix i { animation: none; opacity: 0.6; }
 .settings-content .setting-section h3 { text-transform: none !important; letter-spacing: -0.005em !important; font-size: var(--fs-group) !important;
   font-weight: 600 !important; color: var(--text-primary) !important; margin: 0 0 2px !important; }
 .settings-content .setting-section + .setting-section {
-  border-top: 1px solid var(--panel-border); padding-top: 20px; margin-top: 4px; }
+  border-top: 1px solid var(--panel-border); padding-top: 24px; margin-top: 0; }
 .settings-content .setting-hint { font-size: var(--fs-body) !important; color: var(--text-secondary) !important; }
 .settings-content .setting-group > div > span { font-size: var(--fs-body) !important; font-weight: 400 !important; opacity: 1 !important; color: var(--text-primary); }
 .settings-content .setting-group > div > span strong { font-weight: 600; }
 .settings-content .setting-item > p:first-child:not([class]) { font-size: var(--fs-body) !important; font-weight: 600 !important; margin-bottom: 4px !important; }
-.shortcut-setting { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .shortcut-done { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-body); color: var(--text-secondary); }
 .shortcut-done svg.lucide { color: #3ecf6e; }
 /* VFX Updater title: "xtra" in the app's blue, like the main window */
@@ -2464,7 +2466,7 @@ details[open] > summary::before { transform: rotate(90deg); }
 .settings-content .setting-item:has(.setting-toggle-label) > .setting-subtext { padding-left: 32px !important; }
 .rd-empty { margin: 0; font-size: var(--fs-body); color: var(--text-secondary); }
 /* the deleted loadouts start a section of their own, set apart from the mods above */
-.settings-content .rd-loadouts-head { margin-top: 36px; padding-top: 28px; border-top: 1px solid var(--panel-border); }
+.settings-content .rd-loadouts-head { margin-top: 24px !important; padding-top: 24px; border-top: 1px solid var(--panel-border); }
 .rd-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--panel-border); border-radius: 10px; }
 .rd-row { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 8px 8px 16px; }
 .rd-row + .rd-row { border-top: 1px solid var(--panel-border); }
@@ -2473,7 +2475,8 @@ details[open] > summary::before { transform: rotate(90deg); }
 .rd-meta { font-size: var(--fs-body); color: var(--text-secondary); }
 .rd-empty-btn { align-self: flex-start; margin-top: 4px; }
 /* Settings > Crash reports (custom/CrashReports.tsx): its folder button on the title's row, rows as Recently deleted */
-.crs-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.crs-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.settings-content .crs-head h3 { margin: 0 !important; }
 .crs-row { display: block; padding: 12px 16px; overflow-wrap: anywhere; }
 .crs-summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; width: 100%; gap: 8px; padding: 0; border: 0; background: none; text-align: left; color: var(--text-secondary); cursor: pointer; font: inherit; }
 .crs-summary:hover { color: var(--text-primary); }
@@ -2584,15 +2587,14 @@ button.btn-icon, .copy-paths-btn.icon-only { width: 36px !important; min-width: 
 .tags-toggle-more { width: 38px !important; min-width: 38px !important; padding: 0 !important; justify-content: center; }
 
 /* Settings > Help & Community: rows like every other section (label, gray note, button); buttons in regular weight */
-.settings-content .xs-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; }
-/* Settings > General > Game (GameGroup.tsx): the checkbox rows of the other pages, with a built-in's state in place of its description */
+.settings-content .xs-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.settings-content .xs-row > button { flex: none; }
+.settings-content .cd-card { margin-top: 0; }
+/* Settings > In-game > Game tweaks (GameGroup.tsx): the checkbox rows of the other pages, with a built-in's state in place of its description */
 .settings-content .gm-row.is-flash { box-shadow: 0 0 0 1px var(--accent-primary); transition: box-shadow var(--reveal-dur) var(--reveal-ease); }
 .settings-content .gm-state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .settings-content .gm-state .bi-status { font-size: inherit; white-space: normal; }
-.settings-content .gm-stretch { margin-top: 8px; }
-.gm-stretch h4 { display: flex; align-items: center; gap: 8px; }
-.gm-stretch .segmented-control { margin-top: 8px; }
-.gm-stretch .segmented-control + .setting-hint { margin-top: 8px; }
+.gm-stretch .segmented-control { margin-top: 16px; }
 .gm-stretch .setting-warn:has(button) { align-items: center; }   /* the button makes the line taller than the icon's */
 .gm-stretch .setting-warn button { vertical-align: middle; }
 /* Support and Star stand apart from the Discord servers above them: a group of their own (Common Region) */
@@ -2620,7 +2622,7 @@ button.btn-icon, .copy-paths-btn.icon-only { width: 36px !important; min-width: 
 .settings-content .xs-hash code { font: 11.5px var(--font-mono); color: var(--text-primary); }
 .settings-content .xs-hash svg { width: 12px !important; height: 12px !important; } /* Settings sizes every icon 16px: the chip's copy icon stays at its text's weight */
 .settings-content .xs-label-row .su-meta { font-size: var(--fs-small); }
-.settings-content .xs-note { margin: -4px 0 4px !important; padding: 0 !important; }
+.settings-content .xs-note { padding: 0 !important; }
 /* Settings > Updates > App files: below the auto-check box, its buttons side by side and never squeezed (Proximity) */
 .settings-content .xs-app-files { margin-top: 8px; }
 .settings-content .xs-buttons { display: flex; gap: 8px; flex-shrink: 0; }
@@ -3005,7 +3007,7 @@ html[data-motion="off"] .hdr-count { animation: none; }
 .lo-media-mute:hover { color: #fff !important; background: rgba(10, 11, 14, 0.85) !important; }
 
 .center-header .header-title h2 { font-size: var(--fs-page) !important; font-weight: 600 !important; letter-spacing: -0.01em; }
-.settings-content .setting-section h3 { font-size: var(--fs-group) !important; letter-spacing: -0.01em !important; margin-bottom: 4px !important; }
+.settings-content .setting-section h3 { font-size: var(--fs-group) !important; letter-spacing: -0.01em !important; line-height: 20px; margin-bottom: 12px !important; }
 /* settings save as they change, so the footer shows a note, not buttons */
 .settings-live-footer { justify-content: space-between !important; align-items: center; }
 .settings-live-note { font-size: var(--fs-body); color: var(--text-secondary); }
@@ -3084,7 +3086,7 @@ html[data-motion="off"] .mod-list-grid.is-end-bounce { animation: none; }
 /* The mod list sits further left: its checkboxes line up under the panel title ("All Mods", 14px in), not 26px */
 .center-panel .mod-list-grid { padding-left: 4px !important; padding-right: 8px !important; padding-top: 8px !important; }   /* and close under the header */
 /* Settings: a setting that belongs to the one above it, set in under it and dimmed while that one is off */
-.setting-sub { margin: 8px 0 0 32px; }   /* 8px above it, as the 8px gap under it to the next setting */
+.setting-sub { margin: 8px 0 0 28px; }   /* starts where the setting's words do */
 .setting-sub.is-off { opacity: 0.45; pointer-events: none; }
 .setting-icon-label { display: inline-flex; align-items: center; gap: 8px; }
 .setting-icon-label svg { flex: none; width: 20px !important; height: 20px !important; color: var(--text-secondary) !important; }
@@ -3313,7 +3315,7 @@ html[data-motion="off"] .ct-pop, html[data-motion="off"] .ct-btn svg { animation
 .settings-content [hidden] { display: none !important; }
 .settings-content .setting-section[data-first-shown] { border-top: none; padding-top: 0; margin-top: 0; }
 /* a page's start mark sits between two pages' sections while searching: the separator still goes between them */
-.settings-content [data-page] + .setting-section:not([data-first-shown]) { border-top: 1px solid var(--panel-border); padding-top: 20px; margin-top: 4px; }
+.settings-content [data-page] + .setting-section:not([data-first-shown]) { border-top: 1px solid var(--panel-border); padding-top: 24px; margin-top: 0; }
 /* while searching, pages with nothing that matches step back in the list (Enter opens the first page that matches) */
 .settings-nav-item.no-match { opacity: 0.45; }
 .settings-search-empty { margin: 0; color: var(--text-secondary); font-size: 0.9rem; }
@@ -3468,17 +3470,16 @@ body:has(:is(.modal-overlay, .install-mod-overlay, .input-prompt-overlay)) .toas
 .why-item .why-act { flex: none; width: auto !important; align-self: center; }   /* Setup's blue button size (the rule above), one look per button kind */
 
 /* repakxtra: Delete is drawn like Reset to defaults, the same destructive look */
-.xs-storage-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.xs-storage-list { display: flex; flex-direction: column; gap: 16px; }
 /* the Settings row-text rule is !important, so these group titles need !important to win */
-.settings-content .xs-storage-list > .xs-storage-group { display: block; font-size: var(--fs-small) !important; font-weight: 600 !important; color: var(--text-secondary) !important; margin-bottom: -2px; }
+.settings-content .xs-storage-list > .xs-storage-group { display: block; font-size: var(--fs-small) !important; font-weight: 600 !important; color: var(--text-secondary) !important; margin-bottom: -4px; }
 .xs-storage-group:not(:first-child) { margin-top: 8px; }
 .settings-content .xs-storage-list label.repakx-checkbox { align-items: flex-start; min-height: 0; }
 .settings-content .xs-storage-list .repakx-checkbox-control { margin-top: -1px; }   /* centered on the name line, measured */
 .settings-content .xs-storage-list .repakx-checkbox-label > span.xs-storage-name { display: block; color: var(--text-primary) !important; }
-.xs-storage-size { color: var(--text-secondary); margin-left: 6px; font-variant-numeric: tabular-nums; }
+.xs-storage-size { color: var(--text-secondary); margin-left: 6px; font-weight: 400; font-variant-numeric: tabular-nums; }
 /* the note under each name, gray (the base rule paints every span white) */
-.settings-content .xs-storage-list .repakx-checkbox-label > span.xs-storage-note { display: block; font-size: var(--fs-small) !important; color: var(--text-secondary) !important; }
-.xs-storage-actions { margin-top: 12px; }
+.settings-content .xs-storage-list .repakx-checkbox-label > span.xs-storage-note { display: block; margin-top: 2px; font-weight: 400 !important; color: var(--text-secondary) !important; }
 /* Settings paints every action-btn white: the red of Reset to defaults needs the section's weight */
 .settings-content .xs-storage .settings-reset-btn:not(.is-confirm), .settings-content .xs-storage .settings-reset-btn:not(.is-confirm) svg { color: #f2555a !important; }
 .settings-content .xs-storage .settings-reset-btn:not(.is-confirm) { border-color: color-mix(in srgb, #f2555a, transparent 60%) !important; }

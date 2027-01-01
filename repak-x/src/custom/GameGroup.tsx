@@ -1,10 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { useEffect, useRef } from 'react'
 import Checkbox from '../components/ui/Checkbox'
 import type { LoadoutProps } from './Loadouts'
 import { BLOCKED, BuiltinStatus, PartlyBuilt, TryAgain, builtinAbout, loadBuiltins, retryable, switchedOn, toggleBuiltin, useBuiltinStatus, useBuiltins, useFlash, useRevealed, type Builtin } from './BuiltinMods'
 import { inSettings } from './builtinHome'
-import StretchSetting, { supportsStretch } from './StretchSetting'
 
 type RowProps = { b: Builtin; busy: boolean; building: boolean; blocked: boolean; alert: LoadoutProps['alert']; revealed: boolean }
 
@@ -20,49 +18,25 @@ function GameRow({ b, busy, building, blocked, alert, revealed }: RowProps) {
   return (
     <div ref={row} className="setting-item gm-row" title={blocked ? BLOCKED : undefined}>
       <Checkbox checked={on} isDisabled={blocked} disabled={busy || blocked} onChange={toggle}><span>{name}<PartlyBuilt b={b} /></span></Checkbox>
-      {plain ? <p className="setting-subtext" title={text}>{what}</p>
+      {plain ? <p className="setting-subtext" title={text}>{what.replace(/\.?$/, '.')}</p>
         : <div className="setting-subtext gm-state"><BuiltinStatus text={text} warn={warn} building={building} />
           {warn && !building && retryable(b.error) && <TryAgain b={b} blocked={blocked} alert={alert} />}</div>}
     </div>
   )
 }
 
-function ShaderCache({ blocked, alert }: Pick<RowProps, 'blocked' | 'alert'>) {
-  const [busy, setBusy] = useState(false)
-  const clear = async () => {
-    setBusy(true)
-    try {
-      const description = await invoke<string>('xtra_clear_shader_cache')
-      alert.showAlert({ color: 'success', title: 'Shader cache', description, duration: 8000, keep: true })
-    } catch (e) {
-      alert.warning('Could not clear the shader cache', String(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return <div className="xs-row">
-    <div className="xs-text">
-      <span className="xs-label">Shader cache</span>
-      <span className="setting-subtext">{blocked ? 'Close Marvel Rivals to clear its shader cache.' : 'Can fix flicker and crashes. The next launch may stutter.'}</span>
-    </div>
-    <button type="button" className="action-btn" disabled={blocked || busy} onClick={() => void clear()}>{busy ? 'Clearing…' : 'Clear shader cache'}</button>
-  </div>
-}
-
-/** Settings > General > Game: the built-in mods as checkboxes, and stretched resolution with its own options. */
+/** Settings > In-game > Game tweaks: the built-in mods as checkboxes. */
 export default function GameGroup({ blocked, alert }: { blocked: boolean; alert: LoadoutProps['alert'] }) {
   const { list: all, busy, building } = useBuiltins()
   const list = all.filter(b => inSettings(b.id))
   const revealed = useRevealed(list)
   useEffect(() => { void loadBuiltins() }, [])
-  if (!list.length && !supportsStretch()) return null
+  if (!list.length) return null
   return (
     <div className="setting-section" data-search="built-in mods">
-      <h3>Game</h3>
+      <h3>Game tweaks</h3>
       <div className="setting-group">
         {list.map(b => <GameRow key={b.id} b={b} busy={busy.has(b.id)} building={building.has(b.id)} blocked={blocked} alert={alert} revealed={revealed === b.id} />)}
-        {supportsStretch() && <ShaderCache blocked={blocked} alert={alert} />}
-        {supportsStretch() && <StretchSetting gameRunning={blocked} alert={alert} />}
       </div>
     </div>
   )

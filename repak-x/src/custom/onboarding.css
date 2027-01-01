@@ -154,6 +154,10 @@ html[data-motion="off"] :is(.ob-tree li, .ob-spin, .ob-pop) { animation: none !i
 .fr-copy p { margin: 18px 0; color: var(--text-secondary); font-size: var(--fs-group); line-height: 1.55; text-wrap: pretty; overflow-wrap: anywhere; }
 .fr-actions, .fr-nav, .fr-modal .btn-primary { display: flex; align-items: center; gap: 8px; }
 .fr-actions { margin-top: 28px; flex-wrap: wrap; }
+/* Welcome: both buttons the same size, only the fill says which one comes first */
+.fr-cover .fr-actions { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.fr-cover .fr-actions > button { width: 100% !important; height: 34px !important; min-height: 0 !important; padding: 0 14px !important; justify-content: center; white-space: nowrap;
+  border-radius: 8px !important; font-size: var(--fs-body) !important; font-weight: 600 !important; }
 .fr-modal .fr-info { position: absolute; min-width: 0; padding: 0; z-index: 2; top: 14px; right: 50px; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; border: none; background: transparent; color: var(--text-secondary); cursor: pointer; }
 .fr-modal .fr-info:is(:hover, [aria-expanded=true]) { color: var(--text-primary); background: var(--quiet-hover); }
 .fr-setup .fr-copy { width: 53%; flex: none; }

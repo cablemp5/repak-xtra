@@ -97,8 +97,11 @@ export function ShortcutSetting() {
   const s = useShortcut()
   return (
     <div className="setting-section">
-      <h3>Desktop shortcut</h3>
-      <div className="setting-group shortcut-setting">
+      <div className="xs-row is-head">
+        <div className="xs-text">
+          <h3>Desktop shortcut</h3>
+          <span className="setting-subtext">Opens {APP_NAME} from your desktop.</span>
+        </div>
         <ShortcutButton s={s} className="action-btn" />
       </div>
     </div>

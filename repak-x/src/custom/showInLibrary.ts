@@ -14,7 +14,7 @@ export const showLoadout = (id: string) => { send(OVER); openLoadout(id) }
 export const showConflicts = (path: string) => send(CONFLICTS, path)
 
 /** Settings' pages (components/SettingsPanel.tsx CATEGORIES). */
-export type SettingsPage = 'general' | 'interface' | 'library' | 'storage' | 'trash' | 'crashes' | 'help'
+export type SettingsPage = 'general' | 'game' | 'interface' | 'library' | 'storage' | 'trash' | 'crashes' | 'help'
 /** Opens Settings at a page. */
 export const openSettings = (page: SettingsPage) => send(SETTINGS, page)
 /** The link a toast that mentions Recently deleted carries. */

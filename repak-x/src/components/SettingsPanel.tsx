@@ -4,7 +4,7 @@ import { WindowOpacitySection } from '../custom/WindowOpacity' // repakxtra
 import { UiScaleSection, MotionSection, InstallingSection, HeaderButtonsSection, SearchSection, ModPrefs, WarningPrefs, SectionsPref, AutoUpdatePref, resetUiPrefs } from '../custom/uiPrefs' // repakxtra
 import RecentlyDeleted from '../custom/RecentlyDeleted' // repakxtra: Settings > Recently deleted
 import CrashReports from '../custom/CrashReports' // repakxtra: Settings > Crash reports
-import { ArchiveRestore, BookOpen, Bug, FileText, Folder, FolderOpen, GraduationCap, HardDrive, Keyboard, List, Palette, RefreshCw, RotateCcw, Settings, Settings2, TriangleAlert } from 'lucide-react' // repakxtra: one icon set, brand logos below stay
+import { ArchiveRestore, BookOpen, Bug, FileText, Folder, FolderOpen, Gamepad2, GraduationCap, HardDrive, Keyboard, List, Palette, RefreshCw, RotateCcw, Settings, Settings2, TriangleAlert } from 'lucide-react' // repakxtra: one icon set, brand logos below stay
 import { useDialogFocus } from '../custom/dialogFocus' // repakxtra
 import { SettingsSearch, matches, matchesPage, pageKeywords, searchText, sectionMatches, useSettingsFilter } from '../custom/settingsSearch' // repakxtra: Settings search
 import { NeedsGalacta, useNeedsGalacta } from '../custom/galactaLock' // repakxtra
@@ -23,6 +23,8 @@ import { ShortcutSetting } from '../custom/shortcut' // repakxtra
 import { CardAppearance, PreviewSettings } from '../custom/PreviewSettings'
 import { APP_NAME } from '../custom/edition' // repakxtra
 import { ownCode, TOOL_FALLBACK } from '../custom/ownCode' // repakxtra
+import ShaderCache from '../custom/ShaderCache'
+import StretchSetting, { supportsStretch } from '../custom/StretchSetting'
 import './SettingsPanel.css'
 import GameGroup from '../custom/GameGroup'
 import { invoke } from '@tauri-apps/api/core'
@@ -31,6 +33,7 @@ import { motion } from 'framer-motion'
 
 const CATEGORIES = [
   { id: 'general', label: 'General', icon: Settings2 },
+  { id: 'game', label: 'In-game', icon: Gamepad2 },
   { id: 'interface', label: 'Interface', icon: Palette },
   { id: 'library', label: 'Library', icon: List }, // repakxtra: Interface's mod and Library settings, its own page
   { id: 'storage', label: 'Storage', icon: HardDrive }, // repakxtra: its own page, by the other housekeeping pages
@@ -328,8 +331,6 @@ export default function SettingsPanel({ page, settings, onSave, onClose, gamePat
                   </div>
                 </div>
 
-                <GameGroup blocked={gameRunning} alert={alert} />
-
                 <div className="setting-section" data-search="faster processing speed">
                   <h3>Performance</h3>
                   <div className="setting-group">
@@ -347,6 +348,28 @@ export default function SettingsPanel({ page, settings, onSave, onClose, gamePat
                   </div>
                 </div>
 
+                <div className="setting-section">
+                  <div className="xs-row is-head">
+                    <div className="xs-text">
+                      <h3>App updates</h3>
+                      <span className="setting-subtext" role="status">Version {REPAKXTRA_VERSION}.</span>
+                    </div>
+                    <div className="xs-buttons">
+                      <button type="button" onClick={onCheckForUpdates} disabled={isCheckingUpdates} className="action-btn" title="Check for updates now">
+                        <RefreshCw size={16} className={isCheckingUpdates ? 'spin-animation' : ''} aria-hidden="true" />
+                        {isCheckingUpdates ? 'Checking…' : 'Check now'}
+                      </button>
+                      <button type="button" onClick={onViewChangelog} className="action-btn" title="View changelog">
+                        <FileText size={16} aria-hidden="true" />
+                        View changelog
+                      </button>
+                    </div>
+                  </div>
+                  <div className="setting-group"><AutoUpdatePref check={autoCheckUpdates} setCheck={live('autoCheckUpdates', setAutoCheckUpdates)} /></div>
+                </div>
+
+                <ShortcutSetting />{/* repakxtra: desktop shortcut */}
+
                 <div className="setting-section" data-search="rich presence privacy">{/* repakxtra: Integrations, one setting, folded in here */}
                   <h3 className="setting-icon-label"><FaDiscord size={18} aria-hidden="true" />Discord</h3>
                   <div className="setting-group">
@@ -362,45 +385,22 @@ export default function SettingsPanel({ page, settings, onSave, onClose, gamePat
                   </div>
                 </div>
 
-
-                <ShortcutSetting />{/* repakxtra: desktop shortcut */}
-
-                <div className="setting-section">
-                  <h3>App updates</h3>
-                  <div className="setting-group">
-                    <div className="setting-item" style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', flexDirection: 'row' }}>
-                      <button
-                        onClick={onCheckForUpdates}
-                        disabled={isCheckingUpdates}
-                        className="action-btn"
-                        title="Check for updates now"
-                        style={{ minWidth: '140px' }}
-                      >
-                        <RefreshCw size={16} className={isCheckingUpdates ? 'spin-animation' : ''} aria-hidden="true" />
-                        {isCheckingUpdates ? 'Checking…' : 'Check now'}
-                      </button>
-                      <button
-                        onClick={onViewChangelog}
-                        className="action-btn"
-                        title="View changelog"
-                        style={{ minWidth: '160px' }}
-                      >
-                        <FileText size={16} aria-hidden="true" />
-                        View changelog
-                      </button>
-                      <span style={{ fontSize: '0.8rem', opacity: 0.6 }}>Current version v{REPAKXTRA_VERSION}</span>{/* repakxtra: repakxtra's version, which the updater checks */}
-                    </div>
-
-                    <AutoUpdatePref check={autoCheckUpdates} setCheck={live('autoCheckUpdates', setAutoCheckUpdates)} />
-                  </div>
-                </div>
               </>
             )}
+
+            {shows('game') && <>
+                {mark('game')}
+                <GameGroup blocked={gameRunning} alert={alert} />
+                {supportsStretch() && <StretchSetting gameRunning={gameRunning} alert={alert} />}
+            </>}
 
             {shows('interface') && (
               <>
                 {mark('interface')}
                 <UiScaleSection />
+                <WindowOpacitySection value={settings.windowOpacity ?? 100} />
+                <CardAppearance />
+                <HeaderButtonsSection />
                 <MotionSection extra={
                   <div className="setting-item">
                     <Checkbox
@@ -411,9 +411,6 @@ export default function SettingsPanel({ page, settings, onSave, onClose, gamePat
                     </Checkbox>
                   </div>
                 } />
-                <CardAppearance />
-                <HeaderButtonsSection />
-                <WindowOpacitySection value={settings.windowOpacity ?? 100} />
                 {resetSection}
               </>
             )}
@@ -422,29 +419,8 @@ export default function SettingsPanel({ page, settings, onSave, onClose, gamePat
             {shows('library') && (
               <>
                 {mark('library')}
-                <InstallingSection />
-                <SearchSection />
-                <div className="setting-section">{/* repakxtra: every badge and tag on a mod, in one place */}
-                  <h3>On each mod</h3>
-                  <div className="setting-group">
-                    <div className="setting-item">
-                      <Checkbox checked={showHeroIcons} onChange={(checked: boolean) => live('showHeroIcons', setShowHeroIcons)(checked)}>
-                        <span>Hero icon</span>
-                      </Checkbox>
-                    </div>
-                    <div className="setting-item">
-                      <Checkbox checked={showModType} onChange={(checked: boolean) => live('showModType', setShowModType)(checked)}>
-                        <span>Mod type tag (Mesh, Texture, VFX…)</span>
-                      </Checkbox>
-                    </div>
-                    <ModPrefs />
-                  </div>
-                </div>
-                <PreviewSettings />
-                <WarningPrefs />{/* repakxtra */}
-
-                <div className="setting-section">
-                  <h3>Library</h3>
+                <div className="setting-section" data-search="library">
+                  <h3>Mod list</h3>
                   <div className="setting-group">
                     <div className="setting-item">
                       <Checkbox checked={hideSuffix} onChange={(checked: boolean) => live('hideSuffix', setHideSuffix)(checked)}>
@@ -465,7 +441,27 @@ export default function SettingsPanel({ page, settings, onSave, onClose, gamePat
                     <SectionsPref />{/* repakxtra */}
                   </div>
                 </div>
+                <div className="setting-section">{/* repakxtra: every badge and tag on a mod, in one place */}
+                  <h3>On each mod</h3>
+                  <div className="setting-group">
+                    <div className="setting-item">
+                      <Checkbox checked={showHeroIcons} onChange={(checked: boolean) => live('showHeroIcons', setShowHeroIcons)(checked)}>
+                        <span>Hero icon</span>
+                      </Checkbox>
+                    </div>
+                    <div className="setting-item">
+                      <Checkbox checked={showModType} onChange={(checked: boolean) => live('showModType', setShowModType)(checked)}>
+                        <span>Mod type tag (Mesh, Texture, VFX…)</span>
+                      </Checkbox>
+                    </div>
+                    <ModPrefs />
+                  </div>
+                </div>
+                <WarningPrefs />{/* repakxtra */}
 
+                <SearchSection />
+                <PreviewSettings />
+                <InstallingSection />
                 <div className="setting-section">
                   <h3>Advanced</h3>
                   <div className="setting-group">
@@ -556,7 +552,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, gamePat
               </>
             )}
 
-            {shows('storage') && <>{mark('storage')}<StorageCleanup alert={alert} /></>}{/* repakxtra */}
+            {shows('storage') && <>{mark('storage')}<StorageCleanup alert={alert} />{supportsStretch() && <ShaderCache blocked={gameRunning} alert={alert} />}</>}{/* repakxtra */}
             {shows('trash') && <RecentlyDeleted />}{/* repakxtra */}
             {shows('crashes') && <CrashReports />}{/* repakxtra */}
 
@@ -569,7 +565,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, gamePat
                     <div className="xs-row">
                       <div className="xs-text">
                         <span className="xs-label">Guides</span>
-                        <span className="setting-subtext">Short demos for installing mods, previews and tools.</span>
+                        <span className="setting-subtext">Short demos for installing mods, previews, and tools.</span>
                       </div>
                       <button onClick={onGuides} className="action-btn" title="Open Guides">
                         <GraduationCap size={16} aria-hidden="true" /> Open Guides
@@ -638,12 +634,14 @@ function ResetInterface({ onReset }: { onReset: () => void }) {
   const close = () => { restoreFocus.current = true; setSure(false) }
   return (
     <div className="setting-section">
-      <h3>Reset</h3>
-      <div className="setting-group">
-        <p className="setting-hint">Resets display, search, preview, and mod preferences. General settings, mods, and loadouts stay unchanged.</p>
-        <div><button ref={btnRef} type="button" className="action-btn settings-reset-btn" onClick={() => setSure(true)}><RotateCcw size={15} aria-hidden="true" /> Reset Interface and Library to defaults</button></div>
-        {sure && <ConfirmRow text="Reset every Interface and Library setting?" yes="Reset" onYes={() => { onReset(); close() }} onNo={close} />}
+      <div className="xs-row is-head">
+        <div className="xs-text">
+          <h3>Reset Interface and Library</h3>
+          <span className="setting-subtext">Puts every setting on these two pages back to its default. Your mods and loadouts stay.</span>
+        </div>
+        <button ref={btnRef} type="button" className="action-btn settings-reset-btn" onClick={() => setSure(true)}><RotateCcw size={15} aria-hidden="true" /> Reset to defaults</button>
       </div>
+      {sure && <ConfirmRow anchor={btnRef} text="Reset every Interface and Library setting?" yes="Reset" onYes={() => { onReset(); close() }} onNo={close} />}
     </div>
   )
 }

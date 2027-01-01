@@ -584,7 +584,6 @@
 .settings-modal-split .modal-header h2 { font-size: var(--fs-title); letter-spacing: -0.005em; }
 .settings-modal-split .modal-close { width: 36px !important; height: 36px !important; border-radius: 8px; }
 .settings-modal-split .settings-content { gap: 24px; }
-.settings-modal-split .settings-content [data-page] + .setting-section:not([data-first-shown]) { padding-top: 24px; margin-top: 0; }
 .settings-modal-split .settings-content .setting-section h3 { font-size: var(--fs-group) !important; letter-spacing: -0.005em !important; }
 .settings-modal-split .settings-content :is(.setting-group > .setting-hint:first-child, h3 + .setting-subtext, h3 + .setting-group > .setting-subtext:first-child) { font-size: var(--fs-body) !important; }   /* a section's intro line, under its title */
 .settings-modal-split .settings-nav-item { height: 32px !important; min-height: 0 !important; font-size: var(--fs-body) !important; font-weight: 400 !important; }

@@ -27,7 +27,7 @@ export type Builtin = { id: string; on: boolean; current: boolean; active: boole
 const ABOUT: Record<string, { name: string; what: string; icon: BuiltinIconComponent }> = {
   'skip-intro-movies': { name: 'Skip startup logos', what: 'The game opens faster, without the Marvel, NetEase, and Unreal Engine logo videos that play each time it starts', icon: ClapperboardIcon },
   'attack-or-defend': { name: 'Attack or defend', what: 'Your objective reads ATTACK or DEFEND at every step, on maps where one team attacks', icon: ShieldHalfIcon },
-  'full-color-mvps': { name: 'Mod compatible MVPs', what: 'Modded skins keep their real colors in MVP scenes, without the flashes, color filters, and end overlay', icon: TrophyIcon },
+  'full-color-mvps': { name: 'Mod compatible MVPs', what: 'Modded skins look correct in MVP scenes, without the flashes, color filters, and end overlay', icon: TrophyIcon },
   'stretched-hud': { name: 'Stretched resolution HUD', what: 'Fits the HUD and menus to stretched resolution', icon: ClapperboardIcon },
   'stretched-view': { name: 'Wider people', what: 'Makes people wider in stretched resolution, with less view at the sides', icon: ClapperboardIcon },
 }
@@ -115,7 +115,7 @@ let reveal: string | null = null
 /** Opens the place a built-in is switched, with its row in view. */
 export function revealBuiltin(id: string) {
   reveal = id
-  if (inSettings(id)) openSettings('general')
+  if (inSettings(id)) openSettings('game')
   else setView('home')
   emit()
 }

@@ -60,7 +60,7 @@ const CLOSE_FIRST = 'Close Rivals to change this'
 const nameOf = (id: string) => id === STRETCH_HUD ? 'bigger HUD' : 'wider people mod'
 const BARS = [{ value: 'keep', label: 'Keep them, normal HUD' }, { value: 'remove', label: 'Take them off, bigger HUD' }]
 
-/** The last row of Settings' Game group. */
+/** Settings > In-game > Stretched resolution. */
 export default function StretchSetting({ gameRunning, alert }: { gameRunning: boolean; alert: ReturnType<typeof useAlert> }) {
   const { stretch, busy, building } = useBuiltins()
   const [choice, setChoice] = useState(() => stretchChoice())
@@ -118,8 +118,9 @@ export default function StretchSetting({ gameRunning, alert }: { gameRunning: bo
     : stale ? `The ${nameOf(stale.id)} is waiting to rebuild for this game version. Close Rivals and it rebuilds by itself.`
     : gameRunning ? `${CLOSE_FIRST}.${choice ? ' You can still turn it off.' : ''}`
     : choice && partial ? 'Only some of your monitors support this shape.' : '')
-  return <div className="setting-item gm-stretch">
-      <h4>Stretched resolution<span className="exp-tag"><TriangleAlert size={12} aria-hidden="true" />Experimental</span></h4>
+  return <div className="setting-section">
+    <h3>Stretched resolution <span className="exp-tag"><TriangleAlert size={12} aria-hidden="true" />Experimental</span></h3>
+    <div className="setting-group"><div className="setting-item gm-stretch">
       <p className="setting-hint">Launching from here switches Rivals to Borderless. Your desktop stretches too, from Launch until you close the game.</p>
       <div className="segmented-control" role="group" aria-label="Stretched resolution on launch" style={{ maxWidth: '520px' }}>
         {['Off', '16:10', '4:3'].map(label => {
@@ -159,5 +160,6 @@ export default function StretchSetting({ gameRunning, alert }: { gameRunning: bo
           </div>
         </div>
       </div>}
+    </div></div>
   </div>
 }
