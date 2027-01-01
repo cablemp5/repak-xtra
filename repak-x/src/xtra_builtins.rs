@@ -90,6 +90,13 @@ fn goes_in(id: &str, dir: &Path, bare: bool, utoc: &Path) -> Result<(), String> 
     Ok(())
 }
 
+/// What the finished build that waits for the game to close says of itself, when it is made for these options and still goes in.
+fn kept(id: &str, dir: &Path, pending: &Path, bare: bool, made_for: &str) -> Option<String> {
+    (std::fs::read_to_string(pending.join("made-for")).ok()? == made_for).then_some(())?;
+    goes_in(id, dir, bare, &pending.join(format!("{}.utoc", stem(id)))).ok()?;
+    std::fs::read_to_string(pending.join("summary")).ok()
+}
+
 /// Empties a work folder. A file left in it could end up in the next build.
 fn empty(dir: &Path) -> Result<(), String> {
     match std::fs::remove_dir_all(dir) {
@@ -160,6 +167,9 @@ struct Saved {
     /// What its last build put in each mods folder (`folder_key`). The fields above are the newest build's, wherever it went.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     folders: std::collections::BTreeMap<String, Installed>,
+    /// Its files go without the warning screen for a Project Galacta that is gone: they still run, and are made again (`here`)
+    #[serde(skip)]
+    warns_again: bool,
     /// Anything else saved here (another edition shares this file): kept as it is when the state is saved again
     #[serde(flatten)]
     other: serde_json::Map<String, Value>,
@@ -175,6 +185,9 @@ struct Installed {
     waiting_files: usize,
     /// .pak, .utoc, and .ucas
     sizes: [u64; 3],
+    /// Made without the warning screen
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    bare: bool,
     /// Anything else another edition saved about its build
     #[serde(flatten)]
     other: serde_json::Map<String, Value>,
@@ -201,6 +214,7 @@ fn here(id: &str, s: &Saved, dir: &Path) -> Saved {
         built_recipe: files.built_recipe,
         waited_usmap: files.waited_usmap,
         waiting_files: files.waiting_files,
+        warns_again: files.bare && !no_warning(id, dir),
         ..s.clone()
     }
 }
@@ -464,7 +478,7 @@ fn parked(dir: &Path, id: &str) -> PathBuf {
 
 /// fits when made for this game build at this recipe or newer, so two editions sharing the folder do not rebuild on each switch
 fn fits(id: &str, s: &Saved, build: &str) -> bool {
-    s.built_for.as_deref() == Some(build) && !usmap_moved(s) && s.built_recipe >= recipe(id)
+    s.built_for.as_deref() == Some(build) && !usmap_moved(s) && s.built_recipe >= recipe(id) && !s.warns_again
 }
 
 /// Off: the .pak goes aside, the rest stays, so turning it on again needs no rebuild.
@@ -509,7 +523,7 @@ fn view(id: &str, s: &Saved, dir: &Path, build: &str) -> BuiltinView {
         active: s.on && for_build && present,
         built_at: s.built_at,
         summary: s.summary.clone(),
-        error: s.error.clone().or_else(|| failed.clone()),
+        error: failed.clone().or_else(|| s.error.clone()),
         path: files_of(dir, id)[0].to_string_lossy().to_string(),
         size: files_of(dir, id).iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum(),
         gave_up: failed.is_some(),
@@ -979,8 +993,7 @@ async fn build(app: &tauri::AppHandle, id: &str, dir: &Path, paks: &Path) -> Res
     let bare = no_warning(id, dir);
     let made_for = made_for(id, &build_at_start, bare);
     let failed_key = failed_key(id, &build_at_start, bare);
-    let kept = std::fs::read_to_string(pending.join("made-for")).ok().filter(|k| *k == made_for).and_then(|_| std::fs::read_to_string(pending.join("summary")).ok());
-    let (made, from, elapsed) = match kept {
+    let (made, from, elapsed) = match kept(id, dir, &pending, bare, &made_for) {
         Some(summary) => (Ok(summary), pending.join(stem(id)), None),
         None => {
             let start = std::time::Instant::now();
@@ -1041,7 +1054,7 @@ async fn build(app: &tauri::AppHandle, id: &str, dir: &Path, paks: &Path) -> Res
                 s.last_built_for = None;
                 s.built_recipe = recipe(id);
                 (s.waited_usmap, s.waiting_files) = waited.clone();
-                s.folders.insert(folder_key(dir), Installed { built_for: s.built_for.clone(), built_recipe: s.built_recipe, waited_usmap: waited.0.clone(), waiting_files: waited.1, sizes: sizes(dir, id), ..Default::default() });
+                s.folders.insert(folder_key(dir), Installed { built_for: s.built_for.clone(), built_recipe: s.built_recipe, waited_usmap: waited.0.clone(), waiting_files: waited.1, sizes: sizes(dir, id), bare, ..Default::default() });
                 s.built_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
                 s.summary = Some(summary.clone());
                 s.error = None;
@@ -1965,8 +1978,25 @@ mod tests {
         let (new, both) = (t.path().join("made/new.utoc"), t.path().join("made/both.utoc"));
         assert!(goes_in(SKIP_INTRO, &dir, true, &new).is_ok() && goes_in(SKIP_INTRO, &dir, false, &both).is_err());
         assert!(goes_in(SKIP_INTRO, &dir, true, &both).is_err(), "a finished build is looked into, not trusted");
+        for (from, waits) in [(&new, true), (&both, false)] {
+            let pending = t.path().join("pending");
+            std::fs::create_dir_all(&pending).unwrap();
+            for ext in ["pak", "utoc", "ucas"] { std::fs::copy(from.with_extension(ext), pending.join(format!("{}.{ext}", stem(SKIP_INTRO)))).unwrap(); }
+            std::fs::write(pending.join("summary"), "12 off").unwrap();
+            std::fs::write(pending.join("made-for"), "key").unwrap();
+            assert_eq!(kept(SKIP_INTRO, &dir, &pending, true, "key").is_some(), waits, "one that never goes in is made again");
+            assert!(kept(SKIP_INTRO, &dir, &pending, true, "other key").is_none());
+        }
+
+        place(&t.path().join("made/new"), &dir, SKIP_INTRO).unwrap();
+        let mut s = known(&dir, SKIP_INTRO, true, "b1");
+        s.folders.values_mut().for_each(|f| f.bare = true);
+        assert!(view(SKIP_INTRO, &s, &dir, "b1").current);
         galacta(&install("With0"), false);
         assert!(goes_in(SKIP_INTRO, &dir, false, &both).is_ok(), "no Project Galacta");
+        let v = view(SKIP_INTRO, &s, &dir, "b1");
+        assert!(!v.current && !v.ready && v.active, "Project Galacta is gone: made again with the warning skipped, and in use until then");
+        assert!(outdated(&dir, &[(SKIP_INTRO.to_string(), s.clone())].into(), "b1", &[]).is_empty(), "a launch keeps it");
     }
 
     #[cfg(windows)]
@@ -2005,6 +2035,8 @@ mod tests {
         drop(held);
         ended(key.clone(), false, Err("Could not pack".into()), record()).unwrap_err();
         assert!(now().gave_up);
+        let old = Saved { on: true, error: Some("Not active yet.".into()), ..Default::default() };
+        assert_eq!(view(id, &old, &dir, "save-b1").error.as_deref(), Some("Could not pack"), "an older saved error does not hide why it stopped");
         ended(key, false, Ok(()), record()).unwrap();
         assert!(!now().gave_up);
     }

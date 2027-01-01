@@ -130,13 +130,16 @@ pub(crate) fn galacta_on(mods: &Path) -> bool {
     find_enabled_loader(mods, GALACTA_STEM).is_some()
 }
 
-/// Whether the game loads a Project Galacta, which checks the other mods: under any name that still says so, in ~mods or right in Paks. One that cannot be read now counts.
+/// Whether the game loads a Project Galacta, which checks the other mods: in ~mods or right in Paks. One that cannot be read now counts while its name says so, a renamed one is told by what is in it.
 pub(crate) fn galacta_checks_mods(mods: &Path) -> bool {
     let beside = mods.parent().into_iter().flat_map(|p| walkdir::WalkDir::new(p).max_depth(1));
     walkdir::WalkDir::new(mods).into_iter().chain(beside).flatten().any(|e| {
         let n = e.file_name().to_string_lossy().to_lowercase();
-        let utoc = || Some(e.path().with_extension("utoc")).filter(|u| u.is_file());
-        n.contains("projectgalacta") && e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("pak")) && !e.file_type().is_dir() && utoc().is_some_and(|u| crate::xtra_lock::may_be_loader(&u))
+        let named = n.contains("projectgalacta");
+        // a loader's .utoc is far under 1 MB, and the game's own are not read
+        let utoc = || Some(e.path().with_extension("utoc")).filter(|u| fs::metadata(u).is_ok_and(|m| m.is_file() && (named || m.len() < 1 << 20)));
+        n.ends_with(".pak") && !n.contains("projectsigeon") && !e.file_type().is_dir()
+            && utoc().is_some_and(|u| crate::xtra_lock::may_be_loader(&u) && (named || crate::xtra_lock::holds_loader(e.path())))
     })
 }
 
@@ -560,6 +563,11 @@ mod tests {
             (paks, "ProjectGalactaCompatibilityPatch.pak", None, false),
             (paks, "ProjectGalactaCompatibilityPatch.pak", Some("Marvel/Content/Marvel/Other.uasset"), false),
             (mods, "Some other mod_P.pak", Some("Marvel/Content/Marvel/Other.uasset"), false),
+            (mods, "zzMine_9999999_P.pak", Some(menu), true),
+            (paks, "zzMine_9999999_P.pak", Some(menu), true),
+            (mods, "zzMine_9999999_P.bak_repak", Some(menu), false),
+            (mods, "zzMine_9999999_P.pak", Some("unreadable"), false),
+            (mods, "!ProjectSigeon_9999999_P.pak", Some(menu), false),
         ] {
             let t = tempfile::tempdir().unwrap();
             let (game, dir) = (t.path().join("Paks"), t.path().join("Paks").join(at));
