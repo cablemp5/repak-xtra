@@ -618,6 +618,7 @@ html:has(.lb[open] .lb-controls) { overflow: hidden; }
   .vs tbody tr:nth-child(10) svg.yes path { transition-delay: 0.87s; }
   .vs tbody tr:nth-child(11) svg.yes path { transition-delay: 0.95s; }
   .vs tbody tr:nth-child(12) svg.yes path { transition-delay: 1.03s; }
+  .vs tbody tr:nth-child(13) svg.yes path { transition-delay: 1.11s; }
   .shot-img { transition: translate 0.3s var(--ease-out), border-color 0.3s; }
   .shot-img:hover { translate: 0 -4px; border-color: var(--line-strong); }
 }
