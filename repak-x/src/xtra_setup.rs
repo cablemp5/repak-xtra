@@ -138,7 +138,7 @@ pub(crate) fn galacta_checks_mods(mods: &Path) -> bool {
         let named = n.contains("projectgalacta");
         // a loader's .utoc is far under 1 MB, and the game's own are not read
         let utoc = || Some(e.path().with_extension("utoc")).filter(|u| fs::metadata(u).is_ok_and(|m| m.is_file() && (named || m.len() < 1 << 20)));
-        n.ends_with(".pak") && !n.contains("projectsigeon") && !e.file_type().is_dir()
+        e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("pak")) && !n.contains("projectsigeon") && !e.file_type().is_dir()
             && utoc().is_some_and(|u| crate::xtra_lock::may_be_loader(&u) && (named || crate::xtra_lock::holds_loader(e.path())))
     })
 }
