@@ -124,7 +124,7 @@ export async function updateVfxModInPlace(mod: Mod, alert: Alert, reload: () => 
       keepName: naming === 'broken', turnOffOriginal: originals !== 'keep', trashOriginal: originals === 'trash',
       safeOff: readSafety() !== 'on' && ['broken', 'vfx', 'risky'].includes(rawVerdictOf(mod.path)?.kind ?? ''), keepEncrypted: readKeepEncrypted(),
       decryptOnly, ownFilesOnly: Boolean(auto), automatic: Boolean(auto), installedAs,
-      onStep: s => { if (id !== null) alert.updateToast(id, { description: `Step ${s.step} of ${STEPS.length}: ${s.title}`, progressValue: ((s.step - 0.5) / STEPS.length) * 100 }) },
+      onStep: s => { if (id !== null) alert.updateToast(id, { description: `${s.title}…`, progressValue: ((s.step - 0.5) / STEPS.length) * 100 }) },
     })
     if (r.status === 'fixed' && r.placed) {
       // a new name (_UPDATED) moves the loadouts that held the original; with the name kept they already hold the update
@@ -156,21 +156,22 @@ export async function updateVfxModInPlace(mod: Mod, alert: Alert, reload: () => 
   }
 }
 
-/** The result, as a new toast: Show report keeps every warning and asset one click away (the VFX Updater shows it). */
+/** The result, as a new toast. Show report keeps every warning and asset one click away (the VFX Updater shows it), and a clean update has nothing to report. */
 export function resultToast(r: VfxReport, name: string, alert: Alert, path: string) {
   const show = { label: 'Show report', onClick: () => { sendReport(r); openUpdater() } }
   if (r.decrypted) {
     alert.showAlert({ color: 'success', duration: 6000, title: `Decrypted: ${name}`, description: "The game's Season 11 check can read it now. The encrypted copy is kept for 7 days in", link: RECENTLY_DELETED })
   } else if (r.status === 'fixed' && r.placed) {
     const warned = r.warnings.length, partial = isPartialRepair(r)
-    const where = r.counts.left ? 'The original is off and kept for a full update later.' : r.placed.trashed ? 'The original is in Recently deleted.' : r.placed.turnedOff ? 'The original is off.' : ''
+    const where = r.counts.left ? 'The original is off and kept for a full update later.' : r.placed.trashed ? 'The original is in' : r.placed.turnedOff ? 'The original is off.' : ''
+    const clean = !warned && !partial
     alert.showAlert({
-      color: warned || partial ? 'warning' : 'success', duration: warned || partial ? 0 : 6000, title: `${repairOutcome(r)}: ${name}`, action: show, link: r.placed.trashed ? RECENTLY_DELETED : undefined,
+      color: clean ? 'success' : 'warning', duration: clean ? 6000 : 0, title: clean ? `Updated ${name}` : `${repairOutcome(r)}: ${name}`, action: clean ? undefined : show, link: r.placed.trashed && !r.counts.left ? RECENTLY_DELETED : undefined,
       description: [
-        r.counts.updated ? `Rebuilt ${plural(r.counts.updated, 'asset')}.` : '',
+        !clean && r.counts.updated ? `Rebuilt ${plural(r.counts.updated, 'asset')}.` : '',
         omittedText(r.counts),
         r.gray ? `${plural(r.gray, 'material')} may show gray in the game.` : '',
-        where, warned ? `${plural(warned, 'warning')} in the report.` : '',
+        warned ? `${plural(warned, 'warning')} in the report.` : '', where,   // last: its link ends the sentence
       ].filter(Boolean).join(' '),
     })
   } else if (r.status === 'mappings') {

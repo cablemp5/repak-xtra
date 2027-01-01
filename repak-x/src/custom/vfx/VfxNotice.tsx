@@ -121,7 +121,7 @@ export default function VfxNotice({ mods, reload }: { mods: Mod[]; reload: () =>
   return (
     <div className={`vfx-notice is-${tone}`} role="status">
       <Icon size={20} className="vfx-notice-icon" aria-hidden="true" />
-      <p><strong className="vfx-notice-head"><span className={tone === 'run' ? 't-shimmer' : undefined}>{head}</span></strong><span className="vfx-notice-sub">{sub}</span></p>
+      <p><strong className="vfx-notice-head"><span>{head}</span></strong><span className={`vfx-notice-sub${tone === 'run' ? ' t-shimmer' : ''}`}>{sub}</span></p>
       {!run && <>
         <button type="button" className="lo-text-btn" onClick={() => { localStorage.setItem(DISMISSED, seen); setDismissed(seen) }}
           title="Hide this until another mod needs an update or the game changes">Not now</button>

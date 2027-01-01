@@ -548,6 +548,7 @@ html[data-show-header-icons] .header-actions-right .btn-settings { width: 36px; 
   backdrop-filter: none !important;
 }
 .toast-icon { color: var(--toast-color); }
+.toast-title { font-weight: 500; }
 .toast-description { color: var(--text-secondary); }
 :root:not([data-theme="light"]) .toast-action-btn { background: #ededed; color: #0a0a0a; font-weight: 600; }
 :root:not([data-theme="light"]) .toast-action-btn:hover { background: #fff; transform: none; }
