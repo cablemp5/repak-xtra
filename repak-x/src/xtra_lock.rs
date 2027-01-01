@@ -322,34 +322,36 @@ fn loader_name(stem: &str) -> bool {
     s.contains("projectgalacta") || s.contains("projectsigeon")
 }
 
+/// Whether a .utoc or pak holds a loader's menu, whatever its name is. One that cannot be listed may.
+pub(crate) fn may_be_loader(p: &Path) -> bool {
+    type Seen = HashMap<PathBuf, ((u64, Option<SystemTime>), bool)>;
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    let Ok(m) = std::fs::metadata(p) else { return true };
+    let print = (m.len(), m.modified().ok());
+    if let Some((old, is)) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().get(p) {
+        if *old == print {
+            return *is;
+        }
+    }
+    // one that cannot be listed could be it, for now: not remembered, a program can hold it for a moment
+    let Some(files) = listing(p) else { return true };
+    let is = files.iter().any(|f| low(f).contains("wbp_galacta"));
+    SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(p.to_path_buf(), (print, is));
+    is
+}
+
 /// the toggle key never unloads a loader; found by name or contents, and one whose files cannot be listed counts as one
 fn is_loader(dir: &Path, stem: &str, names: &HashMap<String, bool>) -> bool {
     let s = low(stem);
     if loader_name(&s) {
         return true;
     }
-    type Seen = HashMap<PathBuf, ((u64, Option<SystemTime>), bool)>;
-    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
     let file = |x: &str| names.contains_key(&format!("{s}{x}")).then(|| dir.join(format!("{stem}{x}")));
-    let look = |p: &Path| {
-        let Ok(m) = std::fs::metadata(p) else { return true };
-        let print = (m.len(), m.modified().ok());
-        if let Some((old, is)) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().get(p) {
-            if *old == print {
-                return *is;
-            }
-        }
-        // one that cannot be listed could be it, for now: not remembered, a program can hold it for a moment
-        let Some(files) = listing(p) else { return true };
-        let is = files.iter().any(|f| low(f).contains("wbp_galacta"));
-        SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(p.to_path_buf(), (print, is));
-        is
-    };
     // a container's contents are its .utoc's. Its .pak is a stub then, read too when it holds something (a hybrid)
     let pak = PAKS.iter().find_map(|x| file(x));
     match file(".utoc") {
-        Some(u) => look(&u) || pak.is_some_and(|p| std::fs::metadata(&p).map_or(true, |m| m.len() > 4096) && look(&p)),
-        None => pak.is_some_and(|p| look(&p)), // a .ucas alone mounts nothing
+        Some(u) => may_be_loader(&u) || pak.is_some_and(|p| std::fs::metadata(&p).map_or(true, |m| m.len() > 4096) && may_be_loader(&p)),
+        None => pak.is_some_and(|p| may_be_loader(&p)), // a .ucas alone mounts nothing
     }
 }
 

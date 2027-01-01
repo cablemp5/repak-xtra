@@ -130,6 +130,16 @@ pub(crate) fn galacta_on(mods: &Path) -> bool {
     find_enabled_loader(mods, GALACTA_STEM).is_some()
 }
 
+/// Whether the game loads a Project Galacta, which checks the other mods: under any name that still says so, in ~mods or right in Paks. One that cannot be read now counts.
+pub(crate) fn galacta_checks_mods(mods: &Path) -> bool {
+    let beside = mods.parent().into_iter().flat_map(|p| walkdir::WalkDir::new(p).max_depth(1));
+    walkdir::WalkDir::new(mods).into_iter().chain(beside).flatten().any(|e| {
+        let n = e.file_name().to_string_lossy().to_lowercase();
+        let utoc = || Some(e.path().with_extension("utoc")).filter(|u| u.is_file());
+        n.contains("projectgalacta") && e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("pak")) && !e.file_type().is_dir() && utoc().is_some_and(|u| crate::xtra_lock::may_be_loader(&u))
+    })
+}
+
 /// The bundled loader or bypass, or an older bypass release.
 fn is_ours(b: &[u8]) -> bool {
     b == LOADER_BYTES || b == BYPASS_BYTES || is_old_bypass(b)
@@ -536,6 +546,32 @@ pub async fn setup_galacta_install(app: AppHandle, folder: Option<String>, state
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn project_galacta_is_told_by_its_name_and_what_it_holds() {
+        let menu = "Marvel/Content/Marvel/UI/WBP_Galacta.uasset";
+        let (mods, paks) = ("~mods/Sub/Deeper", ".");
+        for (at, name, utoc, on) in [
+            (mods, "!ProjectGalacta_9999999_P.pak", Some(menu), true),
+            (mods, "ProjectGalacta_9999999_P.pak", Some(menu), true),
+            (paks, "PROJECTGALACTA (1).pak", Some(menu), true),
+            (mods, "ProjectGalacta_9999999_P.pak", Some("unreadable"), true),
+            (mods, "ProjectGalacta_9999999_P.bak_repak", Some(menu), false),
+            (mods, "ProjectGalacta_9999999_P.pak", None, false),
+            (paks, "ProjectGalactaCompatibilityPatch.pak", None, false),
+            (paks, "ProjectGalactaCompatibilityPatch.pak", Some("Marvel/Content/Marvel/Other.uasset"), false),
+            (mods, "Some other mod_P.pak", Some("Marvel/Content/Marvel/Other.uasset"), false),
+        ] {
+            let t = tempfile::tempdir().unwrap();
+            let (game, dir) = (t.path().join("Paks"), t.path().join("Paks").join(at));
+            std::fs::create_dir_all(game.join("~mods")).unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(name), "pak").unwrap();
+            if let Some(files) = utoc { std::fs::write(dir.join(name).with_extension("utoc"), files).unwrap(); }
+            println!("R {name} {utoc:?} in {at}: {}", super::galacta_checks_mods(&game.join("~mods")));
+            assert!(super::galacta_checks_mods(&game.join("~mods")) == on, "{name} {utoc:?} in {at}");
+        }
+    }
+
     #[test]
     fn a_galacta_download_must_match_githubs_checksum() {
         let zip = b"release bytes";
