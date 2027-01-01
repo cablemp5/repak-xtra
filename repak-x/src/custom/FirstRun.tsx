@@ -208,7 +208,8 @@ export default function FirstRun({ again, alert, gamePath, installing, onAutoDet
       <motion.div ref={focus.ref} onKeyDown={focus.onKeyDown} tabIndex={-1} className="modal-content fr-modal" role="dialog" aria-modal="true"
         {...(at === 'welcome' ? { 'aria-label': `Set up ${APP_NAME}` } : { 'aria-labelledby': at === 'setup' ? 'fr-setup-title' : 'fr-title' })}
         initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }}>
-        <button className="modal-close fr-intro-close" aria-disabled={busy} onClick={close} title={busy ? 'You can close this when setup finishes' : 'Close'} aria-label="Close">×</button>
+        {/* a new button when setup starts or ends: an open tooltip keeps its first text until its button goes */}
+        <button key={String(busy)} className="modal-close fr-intro-close" aria-disabled={busy} onClick={close} title={busy ? 'You can close this when setup finishes' : 'Close'} aria-label="Close">×</button>
         {at === 'welcome' && <WelcomeIntro onNext={() => setAt('setup')} onSkip={close} />}
         {at !== 'welcome' && <div hidden={at === 'loadout'} className="fr-setup-slot">
           <ModSetup gamePath={gamePath} onAutoDetect={onAutoDetect} onPickInstall={onPickInstall} onBrowse={onBrowse}
