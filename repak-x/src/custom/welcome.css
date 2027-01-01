@@ -1,6 +1,7 @@
 /* repakxtra: each element's own style is its finished state, so Animations off shows the result */
 .fr-modal { position: relative; }
 .fr-intro-close.modal-close { position: absolute; top: 14px; right: 14px; z-index: 2; }
+.fr-intro-close.modal-close[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; background: transparent; color: var(--text-secondary); }
 .wi { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
 .wi-head { padding: 24px 28px 8px; }
 .wi-title { display: flex; align-items: baseline; gap: 0.28em; margin: 0; font: 800 28px/1.15 var(--font-primary); letter-spacing: -0.025em; color: var(--text-primary); }

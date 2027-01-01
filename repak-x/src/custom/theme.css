@@ -549,6 +549,7 @@ html[data-show-header-icons] .header-actions-right .btn-settings { width: 36px; 
 }
 .toast-icon { color: var(--toast-color); }
 .toast-title { font-weight: 500; }
+.toast-title:last-child { font-weight: 400; }   /* the whole message, not a title over one */
 .toast-description { color: var(--text-secondary); }
 :root:not([data-theme="light"]) .toast-action-btn { background: #ededed; color: #0a0a0a; font-weight: 600; }
 :root:not([data-theme="light"]) .toast-action-btn:hover { background: #fff; transform: none; }
@@ -2595,6 +2596,8 @@ button.btn-icon, .copy-paths-btn.icon-only { width: 36px !important; min-width: 
 .settings-content .gm-state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .settings-content .gm-state .bi-status { font-size: inherit; white-space: normal; }
 .gm-stretch .segmented-control { margin-top: 16px; }
+.settings-content .gm-stretch .setting-warn { grid-template-columns: 16px 1fr; margin-top: 12px; }   /* under the selector, so the icon starts at its edge */
+.gm-stretch .setting-warn svg { margin-top: 1px; }
 .gm-stretch .setting-warn:has(button) { align-items: center; }   /* the button makes the line taller than the icon's */
 .gm-stretch .setting-warn button { vertical-align: middle; }
 /* Support and Star stand apart from the Discord servers above them: a group of their own (Common Region) */
@@ -2611,7 +2614,8 @@ button.btn-icon, .copy-paths-btn.icon-only { width: 36px !important; min-width: 
 [data-theme="light"] .exp-tag { color: #9a5b00; }
 .exp-tag.is-super { color: #f2555a; }
 [data-theme="light"] .exp-tag.is-super { color: #c4282e; }
-.setting-section h3 .exp-tag { margin-left: 4px; letter-spacing: 0; vertical-align: middle; }
+.setting-section h3 .exp-tag { margin-left: 4px; letter-spacing: 0; align-items: baseline; }
+.setting-section h3 .exp-tag svg { transform: translateY(3.5px); }   /* its 16px box stands on the baseline, its middle belongs at the capitals' middle */
 .settings-content .xs-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .settings-content .xs-label { font-size: var(--fs-body); font-weight: 400; color: var(--text-primary); }
 .settings-content .xs-text .setting-subtext { padding: 0 !important; margin: 0 !important; }
@@ -2985,9 +2989,7 @@ html.is-dragging-mods .folder-tree .node-content { transition: background-color 
 .mod-type-badge.broken-badge.is-risky, .mod-type-badge.broken-badge.is-vfx { background: transparent !important; }
 /* Needs VFX update that waits for the game's new USMAP: grey, nothing to do yet (custom/VerdictBadge.tsx) */
 .mod-type-badge.broken-badge.is-waiting, [data-theme="light"] .mod-type-badge.broken-badge.is-waiting { color: var(--text-secondary) !important; border-color: color-mix(in srgb, var(--text-secondary), transparent 60%) !important; }
-/* the Mod Updater tab's count while mods need an update (custom/vfx/VfxNotice.tsx) */
-.view-tabs .hdr-count { margin-left: 8px; }
-/* a header button's count: the filter chip in yellow (mods to update) or red (conflicts) */
+/* a header button's count, spaced by the button's own gap: the filter chip in yellow (mods to update) or red (conflicts) */
 .hdr-count { margin-left: 0; font-weight: 600; pointer-events: none; animation: t-rise-in var(--stagger-dur) var(--stagger-ease) backwards; }
 .hdr-count.is-amber { background: color-mix(in srgb, #f5d342, transparent 84%); color: #f5d342; }   /* .vfx-notice's yellow (vfx.css) */
 .hdr-count.is-red { background: color-mix(in srgb, #f2555a, transparent 84%); color: #ff7b7f; }

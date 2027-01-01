@@ -20,6 +20,10 @@ const shimmers = [...theme.matchAll(/([^{}]*)\{[^}]*animation: t-shimmer\b/g)].f
 console.assert(shimmers.some(s => s.includes('.toast-description')), 'The second line of a running toast shimmers')
 console.assert(shimmers.every(s => !s.includes('.toast-title') || s.trim().endsWith('.toast-title:last-child')), 'A running toast title stays still over its second line')
 
+console.assert(/font-weight: 500/.test(rule('toast-title')) && /font-weight: 400/.test(rule('toast-title:last-child')), 'Only a toast title over a second line is heavier')
+
+// The tab button's gap already spaces the count from its name.
+console.assert(/margin-left: 0;/.test(rule('hdr-count')) && !/\.view-tabs \.hdr-count[^{]*\{[^}]*margin/.test(theme), 'The Mod Updater count adds no space of its own')
 // The Mod Updater count is the yellow of the banner it counts for.
 const yellow = (css: string, from: string) => css.slice(css.indexOf(from)).match(/#[0-9a-f]{6}/)?.[0]
 console.assert(yellow(theme, '\n.hdr-count.is-amber {') === yellow(vfx, '\n.vfx-notice {'), 'The Mod Updater count matches its banner')
