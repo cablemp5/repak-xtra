@@ -53,7 +53,7 @@ impl Game {
 }
 
 /// A built-in at `out_base`. The inner error is final, the outer one leaves it to UAssetTool.
-pub(super) fn make(id: &str, paks: &Path, usmap: &str, out_base: &Path) -> Res<Res<String>> {
+pub(super) fn make(id: &str, no_warning: bool, paks: &Path, usmap: &str, out_base: &Path) -> Res<Res<String>> {
     match id {
         crate::xtra_attack_defend::ID => return match usmap_ready(paks, usmap, &[crate::xtra_attack_defend::MODES.to_string()]) {
             Err(wait) => Ok(Err(wait)),
@@ -65,12 +65,12 @@ pub(super) fn make(id: &str, paks: &Path, usmap: &str, out_base: &Path) -> Res<R
         SKIP_INTRO => {}
         _ => return Err("the app has no build of its own for it".into()),
     }
-    if let Err(wait) = usmap_ready(paks, usmap, &[LOGO.to_string(), WARN.to_string()]) {
+    if let Err(wait) = usmap_ready(paks, usmap, &super::intro_files(no_warning)) {
         return Ok(Err(wait));
     }
     let game = Game::open(paks, usmap)?;
     let logo = game.package(LOGO)?.ok_or("the game has no startup logo table")?;
-    let warn = game.package(WARN)?;
+    let warn = if no_warning { None } else { game.package(WARN)? };
     let packages = [Some(&logo), warn.as_ref()].into_iter().flatten().map(|b| Pkg::read(b).ok_or("a package of no known shape")).collect::<Result<Vec<_>, _>>()?;
     let layouts = game.layouts(&packages)?;
 

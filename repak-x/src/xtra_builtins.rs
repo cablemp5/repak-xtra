@@ -43,11 +43,23 @@ async fn wait_for_build(id: &str) {
 /// builds that failed this run are left alone by automatic checks until the game build or app run changes; the switch still retries
 static FAILED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-/// What a build of `id` is made from: the game build (a kept build and a failed try are keyed on it).
-fn made_for(id: &str, build: &str) -> String {
+/// Whether `id` in this mods folder is made without the warning screen: Project Galacta brings its own and turns every mod off when another mod holds one.
+fn no_warning(id: &str, dir: &Path) -> bool {
+    id == SKIP_INTRO && dir.parent().is_some_and(crate::xtra_setup::galacta_on)
+}
+
+/// Whether its files, on or set aside, would make Project Galacta turn every mod off. Ones that cannot be listed may too.
+fn refused(id: &str, dir: &Path) -> bool {
+    let name = WARN.rsplit('/').next().unwrap_or(WARN).to_ascii_lowercase();
+    let holds = |utoc: &Path| crate::utoc_utils::list_raw(utoc).map_or(true, |files| files.iter().any(|f| f.to_ascii_lowercase().contains(&name)));
+    id == SKIP_INTRO && sets(dir, id).iter().any(|[_, utoc, ..]| utoc.is_file() && holds(utoc)) && no_warning(id, dir)
+}
+
+/// What a build of `id` is made from: the game build and whether it goes without the warning screen (a kept build and a failed try are keyed on it).
+fn made_for(id: &str, build: &str, no_warning: bool) -> String {
     // repakxtra: keyed on the recipe and saved USMAP too, so an older one is rebuilt, and a failure retries with a new USMAP
     let usmap = crate::vfx_updater::commands::saved_usmap_path().map(|u| Path::new(&u).file_name().unwrap_or_default().to_string_lossy().to_string()).unwrap_or_default();
-    format!("{build}|r{}|{usmap}", recipe(id))
+    format!("{build}|r{}|{usmap}{}", recipe(id), if no_warning { "|no warning" } else { "" })
 }
 
 /// repakxtra: the files a build left out for want of a newer USMAP (its file name and count), saved with the build only once it is in the game
@@ -60,8 +72,8 @@ fn take_waited(id: &str) -> (Option<String>, usize) {
 }
 
 /// The setting is in it: a build refused without UAssetTool is tried again once UAssetTool may help.
-fn failed_key(id: &str, build: &str) -> String {
-    format!("{id}|{}|{}", crate::xtra_switches::fallback(), made_for(id, build))
+fn failed_key(id: &str, build: &str, no_warning: bool) -> String {
+    format!("{id}|{}|{}", crate::xtra_switches::fallback(), made_for(id, build, no_warning))
 }
 
 /// Clears IN_FLIGHT when a build ends, whichever way.
@@ -136,9 +148,9 @@ fn sizes(dir: &Path, id: &str) -> [u64; 3] {
     [if pak.is_file() { size(&pak) } else { size(&parked(dir, id)) }, size(&utoc), size(&ucas)]
 }
 
-/// The state with the build of the files in `dir`: none when this folder has no record or a file is not the size that build made.
+/// The state with the build of the files in `dir`: none when this folder has no record, a file is not the size that build made, or they are `refused`.
 fn here(id: &str, s: &Saved, dir: &Path) -> Saved {
-    let files = s.folders.get(&folder_key(dir)).filter(|f| f.sizes == sizes(dir, id)).cloned().unwrap_or_default();
+    let files = s.folders.get(&folder_key(dir)).filter(|f| f.sizes == sizes(dir, id) && !refused(id, dir)).cloned().unwrap_or_default();
     Saved {
         last_built_for: s.built_for.clone().or_else(|| s.last_built_for.clone()),
         built_for: files.built_for,
@@ -455,7 +467,7 @@ fn view(id: &str, s: &Saved, dir: &Path, build: &str) -> BuiltinView {
         error: s.error.clone(),
         path: files_of(dir, id)[0].to_string_lossy().to_string(),
         size: files_of(dir, id).iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum(),
-        gave_up: s.error.is_some() && FAILED.lock().unwrap_or_else(|e| e.into_inner()).contains(&failed_key(id, build)),
+        gave_up: s.error.is_some() && FAILED.lock().unwrap_or_else(|e| e.into_inner()).contains(&failed_key(id, build, no_warning(id, dir))),
         partial: if s.on && s.waited_usmap.is_some() { s.waiting_files.max(1) } else { 0 },
         left_on: false,
     }
@@ -721,7 +733,7 @@ pub(crate) fn usmap_arrived(paks: &Path) -> bool {
     let here = crate::vfx_updater::commands::saved_usmap_path().is_some_and(|u| Path::new(&u).is_file() && crate::xtra_niagara::usmap_mismatch(&u, paks).is_none());
     if here {
         let build = game_build(paks);
-        let waited: Vec<String> = load().iter().filter(|(_, s)| s.error.as_deref().is_some_and(|e| e.starts_with(WAITING))).map(|(id, _)| failed_key(id, &build)).collect();
+        let waited: Vec<String> = load().iter().filter(|(_, s)| s.error.as_deref().is_some_and(|e| e.starts_with(WAITING))).flat_map(|(id, _)| [false, true].map(|n| failed_key(id, &build, n))).collect();
         FAILED.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| !waited.contains(k));
     }
     here
@@ -785,13 +797,13 @@ pub(crate) fn usmap_ready(paks: &Path, usmap: &str, inputs: &[String]) -> Result
 const WAITING: &str = "Not active yet.";
 
 /// Extracts, edits, checks and packs one built-in into `out_dir`. Returns the summary.
-async fn make(tool: Result<PathBuf, String>, id: &str, paks: &Path, work: &Path, out_base: &Path) -> Result<String, String> {
+async fn make(tool: Result<PathBuf, String>, id: &str, no_warning: bool, paks: &Path, work: &Path, out_base: &Path) -> Result<String, String> {
     if !IDS.contains(&id) { return Err(format!("No built-in mod called {id}")); }
     let mut early = None;
     if crate::xtra_native_route::enabled() {
         let usmap = usmap().await?;
         let job = (id.to_string(), paks.to_path_buf(), usmap.clone(), out_base.to_path_buf());
-        if let Some(made) = crate::xtra_ko::natively(&format!("The built-in {id}"), move || native::make(&job.0, &job.1, &job.2, &job.3)).await? {
+        if let Some(made) = crate::xtra_ko::natively(&format!("The built-in {id}"), move || native::make(&job.0, no_warning, &job.1, &job.2, &job.3)).await? {
             return made;
         }
         early = Some(usmap);
@@ -800,7 +812,7 @@ async fn make(tool: Result<PathBuf, String>, id: &str, paks: &Path, work: &Path,
     let (session, mappings) = tokio::join!(ensure_vfx_uat_session(&tool), async { match early { Some(u) => Ok(u), None => usmap().await } });
     session?;
     let usmap = mappings?;
-    let summary = make_with_tool(&tool, &usmap, id, paks, work, out_base).await?;
+    let summary = make_with_tool(&tool, &usmap, id, no_warning, paks, work, out_base).await?;
     let (from, toc) = (paks.to_path_buf(), out_base.with_extension("utoc"));
     tauri::async_runtime::spawn_blocking(move || {
         let key = crate::xtra_iostore_read::aes_key();
@@ -810,7 +822,7 @@ async fn make(tool: Result<PathBuf, String>, id: &str, paks: &Path, work: &Path,
     Ok(summary)
 }
 
-async fn make_with_tool(tool: &Path, usmap: &str, id: &str, paks: &Path, work: &Path, out_base: &Path) -> Result<String, String> {
+async fn make_with_tool(tool: &Path, usmap: &str, id: &str, no_warning: bool, paks: &Path, work: &Path, out_base: &Path) -> Result<String, String> {
     let s = |p: &Path| p.to_string_lossy().to_string();
     if id == crate::xtra_stretch_hud::ID {
         return crate::xtra_stretch_hud::make(tool, usmap, paks, work, out_base).await;
@@ -825,12 +837,12 @@ async fn make_with_tool(tool: &Path, usmap: &str, id: &str, paks: &Path, work: &
         return crate::xtra_mvp::make(tool, usmap, paks, work, out_base).await;
     }
     // repakxtra: the game files it reads must be ones no patch newer than the USMAP rewrote
-    usmap_ready(paks, usmap, &[LOGO.to_string(), WARN.to_string()])?;
+    let inputs = intro_files(no_warning);
+    usmap_ready(paks, usmap, &inputs)?;
     let tables: &[&str] = &[LOGO];
     let (legacy, json, edited, rt, staged) = (work.join("legacy"), work.join("json"), work.join("edited"), work.join("rt"), work.join("mod"));
     let sink = NoOpProgressSink;
-    let filters = [LOGO.to_string(), WARN.to_string()];
-    extract_vanilla_assets(tool, &s(paks), &s(&legacy), &filters, &sink).await?;
+    extract_vanilla_assets(tool, &s(paks), &s(&legacy), &inputs, &sink).await?;
     convert_uassets_to_json(tool, usmap, &s(&legacy), &s(&json), &sink).await?;
 
     let (summary, flipped);
@@ -896,6 +908,11 @@ async fn make_with_tool(tool: &Path, usmap: &str, id: &str, paks: &Path, work: &
     Ok(summary)
 }
 
+/// The game files SKIP_INTRO is made from.
+fn intro_files(no_warning: bool) -> Vec<String> {
+    [LOGO, WARN].iter().take(if no_warning { 1 } else { 2 }).map(ToString::to_string).collect()
+}
+
 fn intro_summary(flipped: usize, warned: bool) -> String {
     format!("{flipped} startup logo videos turned off{}", if warned { ", and the photosensitivity warning skipped" } else { "" })
 }
@@ -917,14 +934,15 @@ async fn build(app: &tauri::AppHandle, id: &str, dir: &Path, paks: &Path) -> Res
     let out_base = work.join("out").join(stem(id));
     // a finished build the game kept out last time (it opened while it built): made for this game and these options
     let pending = std::env::temp_dir().join("repak-x").join("xbuiltin-pending").join(id);
-    let made_for = made_for(id, &build_at_start);
-    let failed_key = failed_key(id, &build_at_start);
+    let bare = no_warning(id, dir);
+    let made_for = made_for(id, &build_at_start, bare);
+    let failed_key = failed_key(id, &build_at_start, bare);
     let kept = std::fs::read_to_string(pending.join("made-for")).ok().filter(|k| *k == made_for).and_then(|_| std::fs::read_to_string(pending.join("summary")).ok());
     let (made, from, elapsed) = match kept {
         Some(summary) => (Ok(summary), pending.join(stem(id)), None),
         None => {
             let start = std::time::Instant::now();
-            let result = make(get_uasset_tool_path(app), id, paks, &work, &out_base).await;
+            let result = make(get_uasset_tool_path(app), id, bare, paks, &work, &out_base).await;
             let elapsed = result.as_ref().ok().map(|_| start.elapsed().as_secs());
             (result, out_base.clone(), elapsed)
         }
@@ -947,7 +965,11 @@ async fn build(app: &tauri::AppHandle, id: &str, dir: &Path, paks: &Path) -> Res
     // the game or Repak X may have opened while it built: checked again before any file moves
     use tauri::Manager;
     let blocked = gate.as_ref().err().cloned().or_else(|| app.try_state::<Arc<Mutex<AppState>>>().map_or(Ok(()), |st| game_guard(st.inner(), &[id])).and_then(|_| crate::xtra_identity::upstream_guard()).err());
-    let made = if game_build(paks) != build_at_start { Err("The game updated during the build. Check again to rebuild from the new game files".into()) } else { made };
+    let made = if game_build(paks) != build_at_start {
+        Err("The game updated during the build. Check again to rebuild from the new game files".into())
+    } else if !bare && no_warning(id, dir) {
+        Err("Project Galacta was turned on during the build. Check again to rebuild it to go with it".into())
+    } else { made };
     let result = match (made, &blocked) {
         (Ok(summary), Some(_)) if gate.is_err() => Err(match keep(&from, &pending, id, &made_for, &summary, &waited) {
             Ok(()) => "A backup, restore, storage cleanup, or encryption was running, so the new build waits. Try again when it is done".to_string(),
@@ -1508,8 +1530,8 @@ mod tests {
 
     #[test]
     fn off_then_on_puts_the_same_files_back_without_a_rebuild() {
-        let dir = std::env::temp_dir().join(format!("xbuiltin-park-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join(FOLDER);
         std::fs::create_dir_all(&dir).unwrap();
         files_of(&dir, SKIP_INTRO).iter().for_each(|f| std::fs::write(f, b"x").unwrap());
         let mut s = known(&dir, SKIP_INTRO, false, "b1");
@@ -1536,7 +1558,6 @@ mod tests {
         park(&dir, SKIP_INTRO).unwrap();
         remove(&dir, SKIP_INTRO).unwrap();
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
 
@@ -1681,21 +1702,23 @@ mod tests {
 
     #[test]
     fn launching_without_the_wait_leaves_out_only_the_stale_ones() {
-        let d = tempfile::tempdir().unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join(FOLDER);
+        std::fs::create_dir_all(&dir).unwrap();
         for id in IDS {
-            files_of(d.path(), id).iter().for_each(|f| std::fs::write(f, id).unwrap());
+            files_of(&dir, id).iter().for_each(|f| std::fs::write(f, id).unwrap());
         }
-        let all: HashMap<String, Saved> = [(IDS[0], true, "old"), (IDS[1], true, "now"), (IDS[2], false, "now")].map(|(id, on, built)| (id.to_string(), known(d.path(), id, on, built))).into();
+        let all: HashMap<String, Saved> = [(IDS[0], true, "old"), (IDS[1], true, "now"), (IDS[2], false, "now")].map(|(id, on, built)| (id.to_string(), known(&dir, id, on, built))).into();
         let open = || Err("Repak X is open too".to_string());
-        assert_eq!(leave_out(d.path(), &all, "now", &[], open).unwrap_err(), "Close Repak X, then launch again, because a built-in mod that is switched off or may not fit this game version would still load");
-        assert!(IDS.iter().all(|id| files_of(d.path(), id)[0].exists()), "nothing moves while another app may change the same files");
-        leave_out(d.path(), &all, "now", &[], || Ok(())).unwrap();
-        leave_out(d.path(), &all, "now", &[], open).unwrap(); // all current: nothing holds up the launch
-        let there = IDS.map(|id| files_of(d.path(), id)[0].exists());
+        assert_eq!(leave_out(&dir, &all, "now", &[], open).unwrap_err(), "Close Repak X, then launch again, because a built-in mod that is switched off or may not fit this game version would still load");
+        assert!(IDS.iter().all(|id| files_of(&dir, id)[0].exists()), "nothing moves while another app may change the same files");
+        leave_out(&dir, &all, "now", &[], || Ok(())).unwrap();
+        leave_out(&dir, &all, "now", &[], open).unwrap(); // all current: nothing holds up the launch
+        let there = IDS.map(|id| files_of(&dir, id)[0].exists());
         assert_eq!(there, [false, true, false, false, false], "only the one known to fit this game stays, one with no record may be from any game version");
-        let v = view(IDS[0], &all[IDS[0]], d.path(), "now");
+        let v = view(IDS[0], &all[IDS[0]], &dir, "now");
         assert!(v.on && !v.current && !v.active, "still on, so the next check makes it again");
-        assert_eq!(std::fs::read_to_string(parked(d.path(), IDS[0])).unwrap(), IDS[0]);
+        assert_eq!(std::fs::read_to_string(parked(&dir, IDS[0])).unwrap(), IDS[0]);
     }
 
     #[cfg(windows)]
@@ -1844,11 +1867,66 @@ mod tests {
     }
 
     #[test]
+    fn project_galacta_is_never_given_the_warning_screen() {
+        use crate::xtra_container_write::{chunk_id, package_id, store_of, write, Chunk};
+        let t = tempfile::tempdir().unwrap();
+        let install = |name: &str| t.path().join(name).join("Paks/~mods");
+        let build = |dir: &Path, stem: &str, files: &[&str]| {
+            let p = crate::xtra_zen::tests::sample();
+            let chunks: Vec<_> = files.iter().map(|f| Chunk { id: chunk_id(package_id(f), 1), path: Some(format!("{f}.uasset")), data: p.write().unwrap(), store: Some(store_of(&p).unwrap()) }).collect();
+            std::fs::create_dir_all(dir).unwrap();
+            write(&dir.join(format!("{stem}.utoc")), &chunks, &|_| None).unwrap();
+            std::fs::write(dir.join(format!("{stem}.pak")), "pak").unwrap();
+        };
+        let galacta = |mods: &Path, on: bool| {
+            let at = mods.join("Loader");
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join("!ProjectGalacta_9999999_P.utoc"), "g").unwrap();
+            if on { std::fs::write(at.join("!ProjectGalacta_9999999_P.pak"), "g").unwrap() } else { let _ = std::fs::remove_file(at.join("!ProjectGalacta_9999999_P.pak")); }
+        };
+        for (n, name) in stems(SKIP_INTRO).iter().enumerate() {
+            let (with, without) = (install(&format!("With{n}")), install(&format!("Without{n}")));
+            let (dir, other) = (with.join(FOLDER), without.join(FOLDER));
+            for d in [&dir, &other] { build(d, name, &[LOGO, WARN]); }
+            let mut s = known(&dir, SKIP_INTRO, true, "b1");
+            s.folders.extend(known(&other, SKIP_INTRO, true, "b1").folders);
+            let all: HashMap<String, Saved> = [(SKIP_INTRO.to_string(), s.clone())].into();
+            assert!(view(SKIP_INTRO, &s, &dir, "b1").current && outdated(&dir, &all, "b1", &[]).is_empty(), "no Project Galacta");
+            galacta(&with, false);
+            assert!(view(SKIP_INTRO, &s, &dir, "b1").current, "Project Galacta is off");
+
+            galacta(&with, true);
+            let v = view(SKIP_INTRO, &s, &dir, "b1");
+            assert!(v.on && !v.current && !v.ready && !v.active && !v.gave_up && !v.game_changed, "on, and made again");
+            assert!(view(SKIP_INTRO, &s, &other, "b1").current, "the other install has no Project Galacta");
+            leave_out(&dir, &all, "b1", &[], || Ok(())).unwrap();
+            assert!(active(&dir, SKIP_INTRO).is_empty(), "not in the game before it is made again");
+            let off = here(SKIP_INTRO, &s, &dir);
+            assert!(!fits(SKIP_INTRO, &off, "b1") && !view(SKIP_INTRO, &s, &dir, "b1").ready, "the set-aside files never go back in");
+
+            let made = t.path().join("made");
+            build(&made, "new", &[LOGO]);
+            place(&made.join("new"), &dir, SKIP_INTRO).unwrap();
+            let s = known(&dir, SKIP_INTRO, true, "b1");
+            assert!(view(SKIP_INTRO, &s, &dir, "b1").current && outdated(&dir, &[(SKIP_INTRO.to_string(), s.clone())].into(), "b1", &[]).is_empty());
+            std::fs::write(&files_of(&dir, SKIP_INTRO)[1], "damaged").unwrap();
+            assert!(!view(SKIP_INTRO, &known(&dir, SKIP_INTRO, true, "b1"), &dir, "b1").current, "one that cannot be listed may hold it");
+            galacta(&with, false);
+        }
+        let dir = install("With0").join(FOLDER);
+        assert!(!no_warning(SKIP_INTRO, &dir));
+        galacta(&install("With0"), true);
+        assert!(no_warning(SKIP_INTRO, &dir) && !IDS.iter().any(|id| *id != SKIP_INTRO && no_warning(id, &dir)));
+        assert_ne!(made_for(SKIP_INTRO, "b1", true), made_for(SKIP_INTRO, "b1", false), "a waiting build of the other kind is not put in");
+        assert_eq!((intro_files(true), intro_files(false)), (vec![LOGO.to_string()], vec![LOGO.to_string(), WARN.to_string()]));
+    }
+
+    #[test]
     fn a_failed_build_waits_for_a_new_game() {
         let mut s = Saved { on: true, error: Some("Could not pack".into()), ..Default::default() };
         let dir = Path::new("nowhere");
         assert!(!view(SKIP_INTRO, &s, dir, "b1").gave_up, "not failed in this run yet");
-        FAILED.lock().unwrap().push(failed_key(SKIP_INTRO, "b1"));
+        FAILED.lock().unwrap().push(failed_key(SKIP_INTRO, "b1", false));
         assert!(view(SKIP_INTRO, &s, dir, "b1").gave_up);
         assert!(!view(SKIP_INTRO, &s, dir, "b2").gave_up, "a game update tries again");
         s.error = None;
@@ -1896,15 +1974,19 @@ mod tests {
         let paks = PathBuf::from(std::env::var("REPAKXTRA_PAKS").expect("REPAKXTRA_PAKS"));
         let rt = tokio::runtime::Runtime::new().unwrap();
         let only = std::env::var("REPAKXTRA_BUILTIN").ok();
+        let bare = std::env::var_os("REPAKXTRA_NO_WARNING").is_some();
         for id in IDS.iter().filter(|id| only.as_deref().is_none_or(|o| o == **id)) {
             let work = std::env::temp_dir().join("repak-x").join("xbuiltin-test").join(id);
             let _ = std::fs::remove_dir_all(&work);
             std::fs::create_dir_all(work.join("out")).unwrap();
             let out = work.join("out").join(stem(id));
             let started = std::time::Instant::now();
-            let made = rt.block_on(make(Ok(PathBuf::from(".")), id, &paks, &work, &out));
+            let made = rt.block_on(make(Ok(PathBuf::from(".")), id, bare && *id == SKIP_INTRO, &paks, &work, &out));
             println!("{id}: {made:?} in {:.3}s -> {}", started.elapsed().as_secs_f32(), out.display());
             assert!(made.is_ok() && out.with_extension("utoc").exists());
+            let files = crate::utoc_utils::list_raw(&out.with_extension("utoc")).unwrap();
+            println!("{} files, starting with {:#?}", files.len(), &files[..files.len().min(4)]);
+            if *id == SKIP_INTRO { assert_eq!(files.iter().any(|f| f.contains("WBP_Login_Panel_Warn")), !bare); }
         }
     }
 }

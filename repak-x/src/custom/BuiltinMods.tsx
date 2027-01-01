@@ -196,6 +196,8 @@ export function watchBuiltins(alert: LoadoutProps['alert']) {
   watching = true
   window.addEventListener('focus', () => { void refreshBuiltins() })
   void listen('game_files_changed', () => { void refreshBuiltins() })
+  // Project Galacta put in or turned on makes one stale. Not for a leftOn one: a switch-off that keeps failing moves files, and so would ask again
+  void listen('mods_dir_changed', () => { void load().then(() => { if (list.some(b => !b.leftOn && needsRefresh(b))) void refreshBuiltins() }) })
 }
 
 /** Turning it on builds only when no build for this game is kept: otherwise the switch just moves files. Pure. */

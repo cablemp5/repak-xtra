@@ -317,9 +317,9 @@ fn find_enabled_loader(mods: &Path, stem: &str) -> Option<PathBuf> {
         let name = stem.trim_start_matches('!').split('_').next()?.to_ascii_lowercase();
         fs::read_dir(paks).ok()?.flatten().find(|entry| {
             let path = entry.path();
-            path.is_file()
-                && path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("pak"))
+            path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("pak"))
                 && path.file_stem().is_some_and(|s| s.to_string_lossy().to_ascii_lowercase().contains(&name))
+                && path.is_file()
         }).map(|_| paks.to_path_buf())
     })
 }
