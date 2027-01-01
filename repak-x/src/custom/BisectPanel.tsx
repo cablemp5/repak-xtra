@@ -11,6 +11,7 @@ import { isModLoader, nameKey } from './loadoutStore'
 import { recentCrashes } from './setupReport'
 import { ModName, plural } from './modName'
 import { cue } from './sounds'
+import { stretchModsUnwanted } from './StretchSetting'
 import { APP_NAME } from './edition'
 
 type Mod = { path: string; enabled?: boolean }
@@ -22,8 +23,9 @@ type Hint = { time: number; asset: string; likely: string[] }
 type Listed = { id?: string; time: number; crash_type?: string | null; asset_path?: string | null }
 const when = (secs: number) => new Date(secs * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
-export default function BisectPanel({ deps, mods }: { deps: KeepDeps; mods: Mod[] }) {
-  const [view, setView] = useState<View | null>(() => { const r = readBisect(); return r ? { step: 'test', run: r, resumed: true } : null })
+/** `asked`: the event it was opened with, none when a saved test brings it back. */
+export default function BisectPanel({ asked, deps, mods }: { asked: Event | null; deps: KeepDeps; mods: Mod[] }) {
+  const [view, setView] = useState<View | null>(() => { const r = readBisect(); return r ? { step: 'test', run: r, resumed: true } : asked && { step: 'intro', reportId: (asked as CustomEvent<string>).detail } })
   const [busy, setBusy] = useState(false)
   // what went wrong stays in the dialog, next to the controls it is about, not in a toast behind or over it
   const [note, setNote] = useState<{ title: string; text: string } | null>(null)
@@ -66,6 +68,7 @@ export default function BisectPanel({ deps, mods }: { deps: KeepDeps; mods: Mod[
       const r = readBisect()
       setView(r ? { step: 'test', run: r, resumed: true } : { step: 'intro', reportId: (event as CustomEvent<string>).detail })
     }
+    if (asked) cue('open')
     window.addEventListener(OPEN_BISECT, open)
     return () => window.removeEventListener(OPEN_BISECT, open)
   }, [])
@@ -263,7 +266,7 @@ function Test({ run, resumed, busy, deps, loader, answer, undo, pause, clearNote
     setStarting(true)
     since.current = Math.floor(Date.now() / 1000)   // whole seconds, as the crash report's time
     clearTimeout(unseen.current)
-    try { await invoke('launch_game'); unseen.current = setTimeout(() => setLaunched(true), 20000) } catch (e) { setStarting(false); deps.alert.error('Game did not launch', String(e)) }
+    try { await invoke('launch_game', { unwanted: stretchModsUnwanted() }); unseen.current = setTimeout(() => setLaunched(true), 20000) } catch (e) { setStarting(false); deps.alert.error('Game did not launch', String(e)) }
   }
   const offNow = testOff(run)
   const found = run.found ?? []

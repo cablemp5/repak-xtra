@@ -1,11 +1,13 @@
 //! repakxtra: a deleted mod's files go to their own folder in app data, not under ~mods (the game loads subfolder paks), so Undo restores exactly them
 //! Entries past a week go at start (after recovery), on a delete, and when Recently deleted opens, but never one a journaled change still names
 
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// held while a delete, restore or folder move moves files. None of them holds the settings meanwhile
 pub(crate) static ONE_MOVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -38,6 +40,7 @@ pub(crate) fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &d
         return Ok(());
     }
     let id = crate::xtra_galacta::id_before_copy(from);
+    let was = crate::xtra_copy::stamp(from); // the file copied: only that one may go once the copy is whole
     let part = part_of(to);
     // the copy is whole on disk before it takes its name, and named before the original goes, so a power loss cannot leave half a file
     // A file already under the part's name is never touched, since it is not this run's
@@ -46,6 +49,10 @@ pub(crate) fn move_file_if(from: &Path, to: &Path, same_drive: bool, allowed: &d
     if let Err(e) = copied {
         let _ = fs::remove_file(&part); // a partial copy is not data: the original is still there
         return Err(e);
+    }
+    // another file took the original's name while it copied: it is not the file copied, so it stays, and so does the copy
+    if was.is_none() || crate::xtra_copy::stamp(from) != was {
+        return Err(io::Error::other(format!("{} changed while it was copied, so it was kept. The copy made is at {}", from.display(), to.display())));
     }
     // the original is still in use: drop the copy, or it would sit in the trash forever with no record
     sync(to).and_then(|()| fs::remove_file(from)).map_err(|e| {
@@ -76,12 +83,62 @@ fn gone(p: &Path) -> bool {
     matches!(p.try_exists(), Ok(false))
 }
 
+/// deletions (and an old version's loose files) that a running change moves or deletes, each as often as it was noted
+static BUSY: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// while it lives, no other change restores its deletion or deletes it for good: either would take half of a mod
+#[derive(Debug)]
+pub(crate) struct Busy(PathBuf);
+
+/// those of `paths` no other change is busy with, asked and marked in one step, so they are the caller's until the marks drop
+fn claim(paths: impl IntoIterator<Item = PathBuf>) -> Vec<Busy> {
+    let mut all = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    let free: Vec<PathBuf> = paths.into_iter().filter(|p| !all.contains(p)).collect();
+    all.extend_from_slice(&free);
+    free.into_iter().map(Busy).collect()
+}
+
+/// marks a deletion this change reserved, which nobody else knows yet
+pub(crate) fn busy(dir: &Path) -> Busy {
+    BUSY.lock().unwrap_or_else(|e| e.into_inner()).push(dir.to_path_buf());
+    Busy(dir.to_path_buf())
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        let mut all = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = all.iter().position(|d| *d == self.0) {
+            all.swap_remove(i);
+        }
+    }
+}
+
+pub(crate) fn is_busy(dir: &Path) -> bool {
+    BUSY.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|d| d == dir)
+}
+
 /// reserves one deletion's folder; a supplied id that already exists is an error before anything moves
 pub fn reserve(id: Option<String>) -> Result<PathBuf, String> {
     reserve_in(&trash_dir(), id)
 }
 
+/// Looking for expired deletions reads every one's folder, and changing many mods reserves one after the other.
+fn purge_due(last: &mut HashMap<PathBuf, Instant>, root: &Path, now: Instant) -> bool {
+    let due = last.get(root).is_none_or(|at| now.saturating_duration_since(*at) >= Duration::from_secs(60));
+    if due { last.insert(root.to_path_buf(), now); }
+    due
+}
+
+/// `reserve` in the trash at `root`, whose expired deletions go first, looked for at most once a minute.
 pub(crate) fn reserve_in(root: &Path, id: Option<String>) -> Result<PathBuf, String> {
+    static LAST: LazyLock<Mutex<HashMap<PathBuf, Instant>>> = LazyLock::new(Default::default);
+    if purge_due(&mut LAST.lock().unwrap_or_else(|e| e.into_inner()), root, Instant::now()) {
+        purge_old(root);
+    }
+    take(root, id)
+}
+
+fn take(root: &Path, id: Option<String>) -> Result<PathBuf, String> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     if let Some(id) = &id {
         if !valid_id(id) {
@@ -89,7 +146,6 @@ pub(crate) fn reserve_in(root: &Path, id: Option<String>) -> Result<PathBuf, Str
         }
     }
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
-    purge_old(root);
     loop {
         let name = id.clone().unwrap_or_else(|| {
             let t = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -153,6 +209,20 @@ pub fn put_back(dir: &Path, path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Puts `files` back, main files last, and gives those that stay: all of a mod with one of `landed` in its place, so no two mods mix
+pub(crate) fn put_set_back(dir: &Path, files: &[impl AsRef<Path>], landed: &[impl AsRef<Path>]) -> Vec<String> {
+    use crate::xtra_bundle::{mod_base, mounts, same_name};
+    let mut order: Vec<&Path> = files.iter().map(|p| p.as_ref()).collect();
+    order.sort_by_key(|p| mounts(p));
+    let mut stays: Vec<PathBuf> = landed.iter().map(|p| mod_base(p.as_ref())).collect();
+    order.into_iter().filter(|p| {
+        let of = mod_base(p);
+        let stuck = stays.iter().any(|s| same_name(s, &of)) || put_back(dir, p).is_err();
+        if stuck { stays.push(of) }
+        stuck
+    }).map(|p| p.display().to_string()).collect()
+}
+
 /// Where a plan's entry can be: where it says, in the trash of now, and in the one the data move left (a file of it in use).
 pub(crate) fn places(entry: &Path) -> Vec<PathBuf> {
     let name = entry.file_name().unwrap_or_default();
@@ -193,9 +263,10 @@ pub fn discard_all(dir: &Path, paths: &[&Path]) -> Result<(), (PathBuf, io::Erro
         abandon(dir);
         return Err((first.to_path_buf(), e));
     }
+    let _busy = busy(dir);
     for (i, p) in paths.iter().enumerate() {
         if let Err(e) = discard(dir, p) {
-            let stuck: Vec<String> = paths[..i].iter().rev().filter(|d| put_back(dir, d).is_err()).map(|d| d.display().to_string()).collect();
+            let stuck = put_set_back(dir, &paths[..i], &[] as &[&Path]);
             abandon(dir);
             let e = if stuck.is_empty() { e } else { io::Error::new(e.kind(), crate::xtra_lock::stayed(format!("{e}."), "Still in Recently deleted", &stuck)) };
             return Err((p.to_path_buf(), e));
@@ -228,8 +299,8 @@ fn discard_tree_in(root: &Path, folder: &Path) -> Result<DeletedFolder, String> 
     list_tree(folder, &mut dirs, &mut links)?;
     crate::xtra_lock::folder(folder)?; // every mod in it, before the first file moves
     crate::xtra_ops::all_free(&dirs.iter().flat_map(|d| d.1.clone()).collect::<Vec<_>>())?;
-    let mut ids = Vec::new();
-    if let Err(e) = discard_listed(root, &dirs, &mut ids) {
+    let (mut ids, mut marks) = (Vec::new(), Vec::new()); // the marks go once every file is there, or back
+    if let Err(e) = discard_listed(root, &dirs, &mut ids, &mut marks) {
         let stuck: Vec<String> = ids.iter().flat_map(|id| put_all_back(&root.join(id))).collect();
         return Err(if stuck.is_empty() { e } else { crate::xtra_lock::stayed(e, "Still in Recently deleted", &[crate::xtra_lock::names_of(&stuck)]) });
     }
@@ -275,11 +346,12 @@ fn list_tree(folder: &Path, dirs: &mut Vec<(PathBuf, Vec<PathBuf>)>, links: &mut
     subs.iter().try_for_each(|sub| list_tree(sub, dirs, links))
 }
 
-fn discard_listed(root: &Path, dirs: &[(PathBuf, Vec<PathBuf>)], ids: &mut Vec<String>) -> Result<(), String> {
+fn discard_listed(root: &Path, dirs: &[(PathBuf, Vec<PathBuf>)], ids: &mut Vec<String>, marks: &mut Vec<Busy>) -> Result<(), String> {
     for (folder, files) in dirs.iter().filter(|d| !d.1.is_empty()) {
         crate::xtra_lock::folder(folder)?; // and again before each folder's files
         let dir = reserve_in(root, None)?;
         ids.push(file_name(&dir));
+        marks.push(busy(&dir));
         for f in files {
             discard(&dir, f).map_err(|e| {
                 let refused = e.to_string(); // the lock's own words
@@ -372,15 +444,16 @@ pub(crate) fn purge_expired() {
 /// The trash entries a change that was cut short still needs (xtra_journal::needed): None when that cannot be told.
 type Needed = Option<std::collections::HashSet<String>>;
 
-/// What can be deleted for good: every entry no plan names, and nothing when a plan could not be read.
-fn purgeable(root: &Path, needed: &Needed) -> Vec<PathBuf> {
+/// Every entry no plan names, and nothing when a plan could not be read. Only what is claimed too can be deleted for good.
+fn unneeded(root: &Path, needed: &Needed) -> Vec<PathBuf> {
     let Some(needed) = needed else { return Vec::new() };
     fs::read_dir(root).into_iter().flatten().flatten().filter(|e| !needed.contains(&e.file_name().to_string_lossy().to_lowercase())).map(|e| e.path()).collect()
 }
 
-/// `purgeable` for Settings > Storage, which empties the whole trash.
-pub(crate) fn clearable(root: &Path) -> Vec<PathBuf> {
-    purgeable(root, &crate::xtra_journal::needed())
+/// What Settings > Storage, which empties the whole trash, can delete for good while it holds the marks.
+pub(crate) fn clearable(root: &Path) -> (Vec<PathBuf>, Vec<Busy>) {
+    let mine = claim(unneeded(root, &crate::xtra_journal::needed()));
+    (mine.iter().map(|b| b.0.clone()).collect(), mine)
 }
 
 fn purge_old(root: &Path) {
@@ -388,15 +461,18 @@ fn purge_old(root: &Path) {
 }
 
 pub(crate) fn purge_in(root: &Path, needed: Needed) {
-    for path in purgeable(root, &needed) {
+    let old = |dir: &Path| deleted_at(dir).map_or(false, too_old);
+    for path in unneeded(root, &needed) {
         if path.is_dir() {
-            if deleted_at(&path).map_or(false, too_old) {
-                let _ = fs::remove_dir_all(&path);
+            if old(&path) {
+                claim([path]).iter().filter(|dir| old(&dir.0)).for_each(|dir| { let _ = fs::remove_dir_all(&dir.0); });
             }
         } else if path.extension().map_or(false, |x| x == "from") && expired(&path) {
             // older builds wrote the pair flat, without a folder per deletion
-            let _ = fs::remove_file(path.with_extension(""));
-            let _ = fs::remove_file(&path);
+            let pair = claim([path.with_extension(""), path]);
+            if pair.len() == 2 {
+                pair.iter().for_each(|f| { let _ = fs::remove_file(&f.0); });
+            }
         }
     }
 }
@@ -443,7 +519,13 @@ fn adopt_flat(root: &Path) {
         }
     }
     for (_, sidecars) in by_mod {
+        // not while one of its files is being deleted for good
+        let mine = claim(sidecars.iter().flat_map(|s| [s.with_extension(""), s.clone()]));
+        if mine.len() < 2 * sidecars.len() {
+            continue;
+        }
         let Ok(dir) = reserve_in(root, None) else { continue };
+        let _busy = busy(&dir);
         for sidecar in sidecars {
             let trashed = sidecar.with_extension("");
             let (Some(t), Some(s)) = (trashed.file_name(), sidecar.file_name()) else { continue };
@@ -494,18 +576,25 @@ fn list_in(root: &Path) -> Vec<TrashedMod> {
 /// Deletes the given deletions from the trash for good (they cannot be restored after this).
 #[tauri::command]
 pub async fn empty_trashed_mods(ids: Vec<String>) -> Result<usize, String> {
-    crate::blocking(move || empty_in(&trash_dir(), &ids, crate::xtra_journal::needed())).await // repakxtra: off the async workers
+    crate::blocking(move || empty_in(&trash_dir(), &ids, crate::xtra_journal::needed)).await // repakxtra: off the async workers
 }
 
-fn empty_in(root: &Path, ids: &[String], needed: Needed) -> Result<usize, String> {
+/// `needed` is asked after the claim: a change that ended by then has no plan any more
+fn empty_in(root: &Path, ids: &[String], needed: impl FnOnce() -> Needed) -> Result<usize, String> {
     if let Some(bad) = ids.iter().find(|id| !valid_id(id)) {
         return Err(format!("Invalid trash id: {bad}"));
     }
-    let mut gone = 0;
-    let mut errors = Vec::new();
-    let (ids, kept): (Vec<&String>, Vec<&String>) = ids.iter().partition(|id| needed.as_ref().is_some_and(|n| !n.contains(&id.to_lowercase())));
-    for id in ids {
-        match fs::remove_dir_all(root.join(id)) {
+    let mine = claim(ids.iter().map(|id| root.join(id)));
+    let busy = ids.len() - mine.len();
+    let needed = needed();
+    let (mut gone, mut kept, mut errors) = (0, busy, Vec::new());
+    for dir in mine {
+        let id = file_name(&dir.0);
+        if needed.as_ref().is_none_or(|n| n.contains(&id.to_lowercase())) {
+            kept += 1;
+            continue;
+        }
+        match fs::remove_dir_all(&dir.0) {
             Ok(()) => gone += 1,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => errors.push(format!("{id}: {e}")),
@@ -514,9 +603,10 @@ fn empty_in(root: &Path, ids: &[String], needed: Needed) -> Result<usize, String
     if !errors.is_empty() {
         return Err(format!("Could not delete {}", errors.join("; ")));
     }
-    let (n, it) = if kept.len() == 1 { ("1 deletion was".to_string(), "it") } else { (format!("{} deletions were", kept.len()), "them") };
+    let (n, it) = if kept == 1 { ("1 deletion was".to_string(), "it") } else { (format!("{kept} deletions were"), "them") };
     match needed {
-        _ if kept.is_empty() => Ok(gone),
+        _ if kept == 0 => Ok(gone),
+        _ if busy > 0 => Err(format!("{n} kept. Another change is still working in Recently deleted. Try again in a moment.")),
         None => Err(format!("{n} kept. A change to mods that was cut short could need {it}, and it cannot be read now. Try again in a moment.")),
         Some(_) => Err(format!("{n} kept. A change to mods that was cut short needs {it}, and each start of the app tries to put {it} back.")),
     }
@@ -537,7 +627,7 @@ pub async fn restore_trashed_mods(ids: Vec<String>, mode: Option<String>, state:
 /// mode answers a name taken in the mods folder since the delete: replace sends the mod there to Recently deleted, keep_both restores it as Name (1)
 /// Without a mode, a taken name is a collision error
 #[cfg(test)]
-fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize, String> {
+pub(crate) fn restore_from(root: &Path, ids: &[String], mode: Option<&str>) -> Result<usize, String> {
     restore_with_tags(root, ids, mode, None)
 }
 
@@ -548,6 +638,10 @@ fn restore_with_tags(root: &Path, ids: &[String], mode: Option<&str>, state: Opt
     // every deletion's records are checked first, so a taken name stops the restore before any file moves. One restore at a time
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mine = claim(ids.iter().map(|id| root.join(id)));
+    if mine.len() < ids.len() {
+        return Err("Another change is still working in Recently deleted. Nothing was changed. Try again in a moment.".into());
+    }
     let mut plans = Vec::new();
     // a deletion an earlier try restored before a later one was refused: the dialog's retry sends all of them again
     static RESTORED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
@@ -595,7 +689,7 @@ fn restore_with_tags(root: &Path, ids: &[String], mode: Option<&str>, state: Opt
         }
         // a cut-short cross-drive delete leaves a copy in place, so a file counts as restored only when every container matches the .pak
         let same = |r: &(PathBuf, PathBuf, PathBuf)| crate::xtra_datadir::same_content(&r.1, &r.2);
-        let of = |o: &Path| crate::xtra_bundle::companion(o, "pak").to_string_lossy().to_lowercase();
+        let of = |o: &Path| crate::xtra_bundle::mod_base(o).to_string_lossy().to_lowercase();
         // a main file under another name, with this deletion's containers, is another copy of it; without them it is a pair's other half, left alone
         let mains = |o: &Path| ["pak", "bak_repak", "pak_disabled", "pak.bak_repak"].map(|x| crate::xtra_bundle::companion(o, x));
         let others: std::collections::HashSet<String> = records.iter()
@@ -639,25 +733,21 @@ fn restore_with_tags(root: &Path, ids: &[String], mode: Option<&str>, state: Opt
             _ => None,
         // and again right before this deletion's files: refused, what it replaced goes back
         }).or_else(|| crate::xtra_lock::change(&mods_of(&records)).err());
+        let back = |aside: Vec<crate::xtra_ops::Aside>, e: String| aside.into_iter().fold(e, |e, a| a.put_back(e));
         if let Some(p) = problem {
-            aside.into_iter().for_each(crate::xtra_ops::Aside::put_back);
-            errors.push(p);
+            errors.push(back(aside, p));
             continue;
         }
         if let Some(state) = state {
             let s = state.lock().unwrap();
             if let Err(e) = aside.iter().try_for_each(|a| a.save_tags(&s)) {
-                aside.into_iter().for_each(crate::xtra_ops::Aside::put_back);
-                return Err(e);
+                return Err(back(aside, e));
             }
         }
         if let Err(e) = restore_whole(&records, true) {
             // what Replace moved aside goes back, unless part of the new one had to stay: never half of each
-            let kept = e.partly && !aside.is_empty();
-            if !e.partly {
-                aside.into_iter().for_each(crate::xtra_ops::Aside::put_back);
-            }
-            errors.push(if kept { format!("{} The mod it replaces is in Settings > Recently deleted.", e.error) } else { e.error });
+            errors.push(if !e.partly { back(aside, e.error) } else if aside.is_empty() { e.error }
+                else { format!("{} The mod it replaces is in Settings > Recently deleted.", e.error) });
             continue;
         }
         if let Some(state) = state {
@@ -743,7 +833,7 @@ struct NotRestored {
 /// Each file's record goes as the file does, so after a crash part way the rest can still be restored
 fn restore_whole(records: &[(PathBuf, PathBuf, PathBuf)], same_drive: bool) -> Result<(), NotRestored> {
     let mut order: Vec<&(PathBuf, PathBuf, PathBuf)> = records.iter().collect();
-    order.sort_by_key(|r| crate::xtra_bundle::is_main(&r.2));
+    order.sort_by_key(|r| crate::xtra_bundle::mounts(&r.2));
     // two files never land on one place (the copies below are kept by it)
     let mut places = std::collections::HashSet::new();
     if let Some(r) = records.iter().find(|r| !places.insert(r.2.to_string_lossy().to_lowercase())) {
@@ -832,10 +922,11 @@ fn restore_whole(records: &[(PathBuf, PathBuf, PathBuf)], same_drive: bool) -> R
 /// a mod whose name is taken again gets one new place: replace moves the old mod aside, keep both finds a free name, and every file follows it
 fn retarget(records: &mut [(PathBuf, PathBuf, PathBuf)], mode: &str, aside: &mut Vec<crate::xtra_ops::Aside>) -> Result<(), String> {
     let mut done: std::collections::HashMap<(PathBuf, String), String> = std::collections::HashMap::new();
-    let key = |o: &Path| (o.parent().map(Path::to_path_buf).unwrap_or_default(), crate::xtra_bundle::stem(&o.file_name().unwrap_or_default().to_string_lossy()).to_lowercase());
+    let own_name = |o: &Path| file_name(&crate::xtra_bundle::mod_base(o));
+    let key = |o: &Path| (o.parent().map(Path::to_path_buf).unwrap_or_default(), own_name(o).to_lowercase());
     // where each mod of this deletion was: a name Keep both must not give another one of them
     let home: std::collections::HashMap<(PathBuf, String), String> = records.iter().filter(|r| crate::xtra_lock::is_mod_file(&r.2))
-        .map(|r| (key(&r.2), crate::xtra_bundle::stem(&r.2.file_name().unwrap_or_default().to_string_lossy()).to_string())).collect();
+        .map(|r| (key(&r.2), own_name(&r.2))).collect();
     for i in 0..records.len() {
         let original = records[i].2.clone();
         // not a mod (a readme in a deleted folder): nothing of the library is in its way, it gets the next free name
@@ -848,8 +939,8 @@ fn retarget(records: &mut [(PathBuf, PathBuf, PathBuf)], mode: &str, aside: &mut
             continue;
         }
         let k = key(&original);
-        let name = original.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let stem_len = crate::xtra_bundle::stem(&name).len();
+        let name = file_name(&original);
+        let stem_len = own_name(&original).len();
         let new_stem = match done.get(&k) {
             Some(s) => s.clone(),
             None => {
@@ -858,12 +949,11 @@ fn retarget(records: &mut [(PathBuf, PathBuf, PathBuf)], mode: &str, aside: &mut
                 let planned: Vec<String> = home.iter().filter(|(h, _)| **h != k && h.0 == k.0).map(|(_, s)| s.clone())
                     .chain(done.iter().filter(|(h, _)| **h != k && h.0 == k.0).map(|(_, s)| s.clone())).collect();
                 let placed = if in_use {
-                    let (to, old) = crate::xtra_ops::place(&original, &records[i].1, Some(mode))?;
+                    let (to, old) = crate::xtra_ops::place(&crate::xtra_bundle::main_of(&original), &records[i].1, Some(mode))?;
                     aside.push(old);
                     to
                 } else { original.clone() };
-                let placed_name = placed.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                let s = crate::xtra_bundle::stem(&placed_name).to_string();
+                let s = own_name(&placed);
                 let s = if in_use && mode == "keep_both" { crate::install_mod::install_mod_logic::free_name_beside(&k.0, &s, &planned) } else { s };
                 done.insert(k, s.clone());
                 s
@@ -877,6 +967,33 @@ fn retarget(records: &mut [(PathBuf, PathBuf, PathBuf)], mode: &str, aside: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expired_entries_are_looked_for_once_for_many_deletes() {
+        let (start, mut last) = (Instant::now(), HashMap::new());
+        let due = [0, 1, 59, 60, 61, 120].map(|s| purge_due(&mut last, Path::new("a"), start + Duration::from_secs(s)));
+        assert_eq!(due, [true, false, false, true, false, true]);
+        assert!(purge_due(&mut last, Path::new("b"), start), "another trash is looked through for itself");
+    }
+
+    #[test]
+    fn a_batch_of_updates_looks_for_expired_entries_once() {
+        let (_, trash, base) = roots("batchpurge");
+        let expired = || {
+            let old = trash.join("old");
+            put(&old.join("A.pak"), b"x");
+            put(&old.join("A.pak.from"), b"C:/x/A.pak");
+            fs::File::options().write(true).open(old.join("A.pak.from")).unwrap().set_modified(SystemTime::now() - KEEP - Duration::from_secs(60)).unwrap();
+            old
+        };
+        let old = expired();
+        reserve_in(&trash, None).unwrap();
+        assert!(!old.exists(), "the first update of a batch clears what expired");
+        let old = expired();
+        (0..5).for_each(|_| drop(reserve_in(&trash, None).unwrap()));
+        assert!(old.exists(), "the rest of the batch does not look again");
+        let _ = fs::remove_dir_all(&base);
+    }
 
     /// Unique temp root per test: (mods folder, trash root)
     fn roots(test: &str) -> (PathBuf, PathBuf, PathBuf) {
@@ -1073,6 +1190,75 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn a_mod_a_replace_still_moves_here_is_neither_restored_nor_emptied() {
+        use std::{cell::Cell, rc::Rc};
+        let d = tempfile::tempdir().unwrap();
+        let p = |n: &str| d.path().join(n);
+        let old = ["B_P.pak", "B_P.utoc", "B_P.ucas"];
+        old.iter().chain(&["A_P.pak"]).for_each(|n| put(&p(n), n.as_bytes()));
+        let refused = |entry: &Path| {
+            let ids = [file_name(entry)];
+            for said in [restore_from(&trash_dir(), &ids, None), empty_in(&trash_dir(), &ids, || Some(Default::default()))] {
+                assert!(said.as_ref().is_err_and(|e| e.contains("Try again in a moment")), "{said:?}");
+            }
+            assert!(claim([entry.to_path_buf()]).is_empty(), "Storage and the expiry leave it too");
+        };
+        let asked = Rc::new(Cell::new(0));
+        let a = asked.clone();
+        crate::xtra_bundle::RACE.set(Some(Box::new(move |to: &Path| if to.extension().is_some_and(|x| x == "ucas") {
+            let entry = to.parent().unwrap();
+            assert!(entry.join("B_P.pak").exists() && entry.join("B_P.utoc").exists(), "the .ucas is the last one here");
+            refused(entry);
+            a.set(a.get() + 1);
+        })));
+        let (_, aside) = crate::xtra_ops::place(&p("B_P.pak"), &p("A_P.pak"), Some("replace")).unwrap();
+        crate::xtra_bundle::RACE.set(None);
+        assert_eq!(asked.get(), 1);
+        let entry = fs::read_dir(trash_dir()).unwrap().map(|e| e.unwrap().path()).find(|e| fs::read_to_string(e.join("B_P.ucas.from")).is_ok_and(|f| Path::new(&f) == p("B_P.ucas"))).unwrap();
+        refused(&entry); // the new mod has yet to take the name
+        drop(aside);
+        assert_eq!(restore_from(&trash_dir(), &[file_name(&entry)], None).unwrap(), 3);
+        assert!(old.iter().all(|n| fs::read_to_string(p(n)).unwrap() == *n) && !entry.exists());
+    }
+
+    #[test]
+    fn what_a_restore_is_moving_is_never_emptied() {
+        let d = tempfile::tempdir().unwrap();
+        let (root, home) = (d.path().join("trash"), d.path().join("mods/A_P.pak"));
+        put(&home, b"a");
+        let dir = reserve_in(&root, None).unwrap();
+        discard(&dir, &home).unwrap();
+        let ids = [file_name(&dir)];
+        let (trash, id) = (root.clone(), ids.clone());
+        crate::xtra_bundle::RACE.set(Some(Box::new(move |_| assert!(empty_in(&trash, &id, || Some(Default::default())).is_err()))));
+        assert_eq!(restore_from(&root, &ids, None).unwrap(), 1);
+        crate::xtra_bundle::RACE.set(None);
+        assert!(home.exists() && !dir.exists());
+    }
+
+    #[test]
+    fn what_empty_is_deleting_is_never_restored() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("trash");
+        let ids = ["A_P.pak", "B_P.pak"].map(|n| {
+            let home = d.path().join("mods").join(n);
+            put(&home, n.as_bytes());
+            let dir = reserve_in(&root, None).unwrap();
+            discard(&dir, &home).unwrap();
+            file_name(&dir)
+        });
+        // Undo pressed on the last one while Empty is at the first
+        let gone = empty_in(&root, &ids, || {
+            let said = restore_from(&root, &ids[1..], None);
+            assert!(said.as_ref().is_err_and(|e| e.contains("Try again in a moment")), "{said:?}");
+            Some(Default::default())
+        });
+        assert_eq!(gone.unwrap(), 2);
+        assert!(!d.path().join("mods/B_P.pak").exists() && list_in(&root).is_empty());
+        assert!(BUSY.lock().unwrap().iter().all(|p| !p.starts_with(&root)), "every mark is gone");
+    }
+
+    #[test]
     fn what_a_restore_had_to_leave_never_blocks_the_rest() {
         use crate::xtra_lock::test::*;
         use std::os::windows::fs::OpenOptionsExt;
@@ -1122,6 +1308,24 @@ mod tests {
         assert_eq!((fs::read(&from).unwrap(), fs::read_dir(&root).unwrap().count()), (b"big".to_vec(), 0), "the copy goes, the mod stays");
         move_file_if(&from, &to, false, &|| Ok(())).unwrap();
         assert!(!from.exists() && fs::read(&to).unwrap() == b"big" && fs::read_dir(&root).unwrap().count() == 1);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_move_to_another_drive_never_deletes_a_file_that_took_the_name_while_it_copied() {
+        let (mods, root, base) = roots("other-drive-swap");
+        fs::create_dir_all(&root).unwrap();
+        let (from, to) = (mods.join("A.pak"), root.join("A.pak"));
+        put(&from, b"old");
+        // the copy is whole, then a new file takes the original's name before the delete
+        let swap = || {
+            fs::remove_file(&from)?;
+            fs::write(&from, b"new version")
+        };
+        let e = move_file_if(&from, &to, false, &swap).unwrap_err();
+        assert_eq!(fs::read(&from).unwrap(), b"new version", "the file that took the name stays");
+        assert_eq!(fs::read(&to).unwrap(), b"old", "and so does the copy");
+        assert!(e.to_string().contains(&to.display().to_string()), "and the error says where the copy is: {e}");
         let _ = fs::remove_dir_all(base);
     }
 
@@ -1203,7 +1407,19 @@ mod tests {
         }
         put(&root.join("Stray.pak"), b"x"); // data without a record is left alone
         let when = fs::metadata(root.join("Old_9999999_P.ucas.from")).unwrap().modified().unwrap();
+        let free = |root: &Path| claim(unneeded(root, &Some(Default::default()))); // as Storage takes them
+        let clearing = free(&root);
         adopt_flat(&root);
+        assert!(list_in(&root).is_empty(), "Storage is deleting them");
+        drop(clearing);
+        let trash = root.clone();
+        crate::xtra_bundle::RACE.set(Some(Box::new(move |to: &Path| {
+            let (dir, of) = (to.parent().unwrap(), |p: &Path| mod_stem(&file_name(p)));
+            let taken = free(&trash);
+            assert!(!taken.iter().any(|p| p.0 == dir || of(&p.0) == of(to)), "half of it could go: {taken:?}");
+        })));
+        adopt_flat(&root);
+        crate::xtra_bundle::RACE.set(None);
         let list = list_in(&root);
         assert_eq!(list.len(), 2, "{list:?}");
         let old = list.iter().find(|t| t.paths.len() == 3).expect("the three files of Old are one deletion");
@@ -1310,6 +1526,15 @@ mod tests {
         let as_before = || files.iter().all(|f| fs::read(hulk.join(f)).is_ok_and(|b| b == f.as_bytes()));
         let nothing_in_trash = || fs::read_dir(&root).map_or(true, |mut l| l.next().is_none());
         files.iter().for_each(|f| put(&hulk.join(f), f.as_bytes()));
+        // Empty pressed as each file goes back: it keeps all of them
+        let back = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (b, trash, home) = (back.clone(), root.clone(), hulk.clone());
+        crate::xtra_bundle::RACE.set(Some(Box::new(move |to: &Path| if to.starts_with(&home) {
+            let ids: Vec<String> = fs::read_dir(&trash).unwrap().map(|e| file_name(&e.unwrap().path())).collect();
+            let said = empty_in(&trash, &ids, || Some(Default::default()));
+            assert!(said.as_ref().is_err_and(|e| e.contains("Try again in a moment")), "{said:?}");
+            b.set(b.get() + 1);
+        })));
         // shared for writing too, so it looks free and only its rename fails, and not shared at all (no file moves then)
         for share in [3, 0] {
             let held = fs::OpenOptions::new().read(true).share_mode(share).open(hulk.join("Sub/Held_P.pak")).unwrap();
@@ -1318,6 +1543,8 @@ mod tests {
             assert!(crate::xtra_ops::tagged(&e) && !e.contains("heldtree"), "{e}"); // in use by a program, or by a game that runs
             assert!(as_before() && nothing_in_trash(), "no half deletion stays in the trash");
         }
+        crate::xtra_bundle::RACE.set(None);
+        assert_eq!(back.get(), 2);
         // any other failure too: a file that is gone by the time it is its turn
         let held = hulk.join("Sub/Held_P.pak");
         let e = before_check(3, move || fs::rename(&held, held.with_extension("away")).unwrap(), || discard_tree_in(&root, &hulk)).unwrap_err();
@@ -1385,8 +1612,8 @@ mod tests {
         assert!(list[0].paths[0].ends_with("Skin_9999999_P.pak"), "the .pak first: {:?}", list[0].paths);
         assert_eq!((list[0].paths.len(), list[0].size), (2, 7));
         assert_eq!(list[0].expires - list[0].deleted, KEEP.as_secs());
-        assert!(empty_in(&root, &["../x".into()], Some(Default::default())).is_err(), "ids never leave the trash");
-        assert_eq!(empty_in(&root, &["a".into(), "gone".into()], Some(Default::default())).unwrap(), 1);
+        assert!(empty_in(&root, &["../x".into()], || Some(Default::default())).is_err(), "ids never leave the trash");
+        assert_eq!(empty_in(&root, &["a".into(), "gone".into()], || Some(Default::default())).unwrap(), 1);
         assert!(!a.exists() && list_in(&root).is_empty());
         let _ = fs::remove_dir(empty);
         let _ = fs::remove_dir_all(base);
@@ -1471,6 +1698,22 @@ mod tests {
         assert!(restore_from(&trash, &["b3".into()], None).unwrap_err().starts_with("[collision]"));
         assert_eq!(restore_from(&trash, &["b3".into()], Some("keep_both")).unwrap(), 2);
         assert!(fs::read(mods.join("M (1)_9999999_P.ucas")).unwrap() == b"u" && mods.join("M (1)_9999999_P.pak").exists());
+        // a mod an older tool switched off, containers and all: Keep both gives every file of it the same new name
+        let old_off = ["bak_repak", "utoc.bak_repak", "ucas.bak_repak"].map(|x| mods.join(format!("O_9999999_P.{x}")));
+        for order in [[0, 1, 2], [2, 1, 0]] {
+            old_off.iter().for_each(|f| put(f, b"old"));
+            let dir = reserve_in(&trash, Some("off".into())).unwrap();
+            order.iter().for_each(|i| discard(&dir, &old_off[*i]).unwrap());
+            old_off.iter().for_each(|f| put(f, b"new"));
+            assert_eq!(restore_from(&trash, &["off".into()], Some("keep_both")).unwrap(), 3);
+            assert!(old_off.iter().all(|f| fs::read(f).unwrap() == b"new"));
+            for x in ["bak_repak", "utoc.bak_repak", "ucas.bak_repak"] {
+                let f = mods.join(format!("O (1)_9999999_P.{x}"));
+                assert_eq!(fs::read(&f).unwrap_or_default(), b"old", "{x}");
+                fs::remove_file(f).unwrap();
+            }
+        }
+        old_off.iter().for_each(|f| fs::remove_file(f).unwrap());
         // a power loss left a readme's record unwritten: it goes where the mod goes
         let dir = reserve_in(&trash, Some("r".into())).unwrap();
         let (a, readme) = (mods.join("Skins").join("A_P.pak"), mods.join("Skins").join("readme.txt"));
@@ -1689,7 +1932,7 @@ mod tests {
         let needs = |n: &[&str]| Some(n.iter().map(|s| s.to_string()).collect());
         purge_in(&trash, None);
         assert!(old.exists() && trash.join("Flat.pak").exists());
-        assert!(empty_in(&trash, &["old".into()], None).is_err() && empty_in(&trash, &["old".into()], needs(&["old"])).is_err() && old.exists());
+        assert!(empty_in(&trash, &["old".into()], || None).is_err() && empty_in(&trash, &["old".into()], || needs(&["old"])).is_err() && old.exists());
         purge_in(&trash, needs(&["old"]));
         assert!(old.exists() && !trash.join("Flat.pak").exists());
         purge_in(&trash, needs(&["other"]));

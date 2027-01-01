@@ -58,10 +58,10 @@ pub fn all_free(paths: &[PathBuf]) -> Result<(), String> {
 
 /// The mod files under `dest`'s name (on, off, and IoStore), other than `own`'s.
 pub(crate) fn taken(dest: &Path, own: &Path) -> Vec<PathBuf> {
-    const EXTS: [&str; 6] = ["pak", "bak_repak", "pak.bak_repak", "pak_disabled", "utoc", "ucas"];
+    let exts = || ["pak", "bak_repak", "pak.bak_repak", "pak_disabled"].into_iter().chain(crate::xtra_bundle::PARTS);
     let low = |p: &Path| p.to_string_lossy().to_lowercase();
-    let mine: Vec<String> = EXTS.iter().map(|x| low(&crate::xtra_bundle::companion(own, x))).collect();
-    let mut all: Vec<PathBuf> = EXTS.iter().map(|x| crate::xtra_bundle::companion(dest, x)).collect();
+    let mine: Vec<String> = exts().map(|x| low(&crate::xtra_bundle::companion(own, x))).collect();
+    let mut all: Vec<PathBuf> = exts().map(|x| crate::xtra_bundle::companion(dest, x)).collect();
     all.dedup(); // both off names of X.pak.pak are one file, discarded once
     all.into_iter().filter(|p| p.is_file() && !mine.contains(&low(p))).collect()
 }
@@ -83,10 +83,18 @@ pub fn place(dest: &Path, own: &Path, mode: Option<&str>) -> Result<(PathBuf, As
             }
             // repakxtra: one that cannot move puts the ones before it back, so the mod there is never left half in the trash
             let trash = crate::xtra_trash::reserve(None)?;
+            // noted with the move that follows. A file from Recently deleted stays out: its record there goes as it leaves
+            let deleted = PathBuf::from(format!("{}.from", own.display())).exists();
+            let renames = if deleted { Vec::new() } else { crate::xtra_bundle::set_moves(own, dest) };
+            let plan = crate::xtra_journal::begin(&crate::xtra_journal::Plan { trash: Some(trash.clone()), trashed: there.clone(), renames, ..Default::default() })
+                .inspect_err(|_| crate::xtra_trash::release_if_empty(&trash))?;
             if let Err((p, e)) = crate::xtra_trash::discard_all(&trash, &there.iter().map(|p| p.as_path()).collect::<Vec<_>>()) {
+                if e.to_string().contains("Still in Recently deleted") {
+                    plan.keep();
+                }
                 return Err(io(&e).unwrap_or_else(|| format!("{}: {e}", p.display())));
             }
-            Ok((dest.to_path_buf(), Aside(Some((trash, there)))))
+            Ok((dest.to_path_buf(), Aside(Some((trash, there, plan, own.to_path_buf())))))
         }
         Some("keep_both") => {
             let dir = dest.parent().unwrap_or(Path::new(""));
@@ -99,32 +107,34 @@ pub fn place(dest: &Path, own: &Path, mode: Option<&str>) -> Result<(PathBuf, As
     }
 }
 
-/// What a Replace moved aside, so a move that is refused after it puts it back.
+/// What a Replace moved aside, so a move that is refused after it puts it back. Dropped once the new files are in place.
 #[derive(Debug)]
-pub struct Aside(Option<(PathBuf, Vec<PathBuf>)>);
+pub struct Aside(Option<(PathBuf, Vec<PathBuf>, crate::xtra_journal::Open, PathBuf)>);
 impl Aside {
     pub fn replaced(&self) -> bool { self.0.is_some() }
 
     pub fn displaced_path(&self) -> Option<&PathBuf> {
-        self.0.as_ref()?.1.iter().find(|p| !matches!(p.extension().and_then(|e| e.to_str()), Some("utoc" | "ucas")))
+        self.0.as_ref()?.1.iter().find(|p| !crate::xtra_bundle::is_part(p))
     }
 
     pub fn save_tags(&self, state: &crate::AppState) -> Result<(), String> {
-        if let (Some((dir, _)), Some(main)) = (&self.0, self.displaced_path()) {
+        if let (Some((dir, ..)), Some(main)) = (&self.0, self.displaced_path()) {
             return crate::xtra_trash::save_tags(dir, main, state);
         }
         Ok(())
     }
 
-    pub fn put_back(self) {
-        let Some((trash, files)) = self.0 else { return };
-        for f in &files {
-            if let Err(e) = crate::xtra_trash::put_back(&trash, f) {
-                log::warn!("{} stays in Recently deleted: {e}", f.display());
-            }
+    /// Gives `e` with the files that had to stay in Recently deleted, as beside a file of the new mod that could not leave.
+    pub fn put_back(self, e: String) -> String {
+        let Some((trash, files, plan, own)) = self.0 else { return e };
+        let landed = taken(&crate::xtra_bundle::main_of(&files[0]), &own);
+        let stuck = crate::xtra_trash::put_set_back(&trash, &files, &landed);
+        if !stuck.is_empty() {
+            plan.keep();
         }
         if files.iter().all(|p| !trash.join(p.file_name().unwrap_or_default()).exists()) { crate::xtra_trash::drop_saved_tags(&trash); }
         crate::xtra_trash::release_if_empty(&trash);
+        crate::xtra_lock::stayed(e, "Still in Settings > Recently deleted", &stuck)
     }
 }
 

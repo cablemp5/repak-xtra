@@ -131,6 +131,10 @@ pub fn get_character_mod_skin(file: &str) -> Option<ModType> {
 }
 /// Get detailed mod characteristics including mod type and all detected heroes
 pub fn get_pak_characteristics_detailed(mod_contents: Vec<String>) -> ModCharacteristics {
+    classify_files(&mod_contents)
+}
+
+pub(crate) fn classify_files(mod_contents: &[String]) -> ModCharacteristics {
     let mut fallback: Option<String> = None;
 
     // Track what content types we find
@@ -148,15 +152,15 @@ pub fn get_pak_characteristics_detailed(mod_contents: Vec<String>) -> ModCharact
     let mut detected_char_id: Option<String> = None; // Track the 4-digit character ID
     let mut has_wbp_galacta = false; // Forces the 4017 (Galacta) icon regardless of other detection
 
-    for file in &mod_contents {
+    for file in mod_contents {
         let path = file
             .strip_prefix("Marvel/Content/Marvel/")
             .or_else(|| file.strip_prefix("/Game/Marvel/"))
             .unwrap_or(file);
 
-        let filename = path.split('/').last().unwrap_or("");
-        let filename_lower = filename.to_lowercase();
+        let filename = path.rsplit('/').next().unwrap_or("");
         let path_lower = path.to_lowercase();
+        let filename_lower = path_lower.rsplit('/').next().unwrap_or("");
 
         // WBP_Galacta has no numeric hero ID in its path/filename for the
         // regexes below to pick up, so it's special-cased directly by name.
@@ -180,32 +184,26 @@ pub fn get_pak_characteristics_detailed(mod_contents: Vec<String>) -> ModCharact
 
         // VFX: MI_ files in VFX path (e.g. /Game/Marvel/VFX/Materials/...)
         // Check both original file path and stripped path
-        let file_lower = file.to_lowercase();
         if filename_lower.starts_with("mi_")
             && (path_lower.contains("/vfx/")
-                || path_lower.starts_with("vfx/")
-                || file_lower.contains("/vfx/"))
+                || path_lower.starts_with("vfx/"))
         {
             has_material = true;
         }
 
         // Check path-based categories
-        if path_lower.contains("wwiseaudio") || file_lower.contains("wwiseaudio") {
+        if path_lower.contains("wwiseaudio") {
             has_audio = true;
         }
 
         // UI: Files in UI folder
-        if path_lower.contains("/ui/")
-            || path_lower.starts_with("ui/")
-            || file_lower.contains("/ui/")
-        {
+        if path_lower.contains("/ui/") || path_lower.starts_with("ui/") {
             has_ui = true;
         }
 
         // Movies: Files in Movies folder (placeholder - user to research exact criteria)
         if path_lower.contains("/movies/")
             || path_lower.starts_with("movies/")
-            || file_lower.contains("/movies/")
             || path_lower.ends_with(".bik")
             || path_lower.ends_with(".mp4")
         {
@@ -213,11 +211,7 @@ pub fn get_pak_characteristics_detailed(mod_contents: Vec<String>) -> ModCharact
         }
 
         // Text: StringTable files (localization/text mods)
-        if path_lower.contains("/stringtable/")
-            || path_lower.starts_with("stringtable/")
-            || file_lower.contains("/stringtable/")
-            || path_lower.contains("/data/stringtable/")
-        {
+        if path_lower.contains("/stringtable/") || path_lower.starts_with("stringtable/") {
             has_text = true;
         }
 
@@ -308,7 +302,7 @@ pub fn get_pak_characteristics_detailed(mod_contents: Vec<String>) -> ModCharact
 
     // repakxtra: several heroes named, but every skeletal mesh is one hero's: it is that hero's skin
     if hero_names.len() > 1 {
-        let mesh = crate::xtra_classify::mesh_of_one_hero(&mod_contents);
+        let mesh = crate::xtra_classify::mesh_of_one_hero(mod_contents);
         let id = mesh.and_then(|m| CHAR_ID_REGEX.captures(m)).and_then(|c| c.get(1)).map(|m| m.as_str().to_string());
         if let Some((id, name)) = id.and_then(|id| character_data::get_character_name_from_id(&id).map(|n| (id, n))) {
             hero_names = HashSet::from([name]);
@@ -367,7 +361,7 @@ pub fn get_pak_characteristics_detailed(mod_contents: Vec<String>) -> ModCharact
     } else if has_text {
         // Text-only mod (no other primary category detected)
         "Text"
-    } else if let Some(c) = crate::xtra_classify::fallback_category(&mod_contents) {
+    } else if let Some(c) = crate::xtra_classify::fallback_category(mod_contents) {
         c // repakxtra: Animation / Material / Audio / Data instead of Unknown
     } else {
         "Unknown"
@@ -416,7 +410,7 @@ pub fn get_pak_characteristics_detailed(mod_contents: Vec<String>) -> ModCharact
     if has_text && category != "Text" {
         additional_categories.push("Text".to_string());
     }
-    if crate::xtra_classify::is_galacta_compatible(&mod_contents) {
+    if crate::xtra_classify::is_galacta_compatible(mod_contents) {
         additional_categories.push("Project Galacta".to_string()); // repakxtra
     }
 
@@ -587,6 +581,16 @@ fn get_steam_path_from_registry() -> Option<PathBuf> {
 #[cfg(test)]
 mod skin_identity_tests {
     use super::*;
+    #[test]
+    fn root_asset_folders_classify_the_same_under_each_mount() {
+        crate::character_data::init_test_cache();
+        for file in ["UI/Übung.uasset", "VFX/MI_Sparks.uasset", "Movies/Intro.bik", "StringTable/Hero.uasset", "WwiseAudio/Bank.bnk"] {
+            let category = |prefix: &str| classify_files(&[format!("{prefix}{file}")]).category;
+            assert_eq!(category("Marvel/Content/Marvel/"), category(""), "{file}");
+            assert_eq!(category("/Game/Marvel/"), category(""), "{file}");
+        }
+    }
+
     #[test]
     fn real_asset_paths_preserve_default_skin_without_inventing_unknown_skins() {
         crate::character_data::init_test_cache();

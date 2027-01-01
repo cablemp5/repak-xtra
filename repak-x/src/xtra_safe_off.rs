@@ -48,10 +48,11 @@ fn remember_in(store: &Path, mod_path: &Path, reason: &str, game: u64) {
     save(store, &all);
 }
 
-fn blocked_in(store: &Path, mod_path: &Path, game: u64) -> Option<String> {
+/// `game` reads the game folder, so it is asked only for a mod that has a block.
+fn blocked_in(store: &Path, mod_path: &Path, game: impl FnOnce() -> u64) -> Option<String> {
     if crate::xtra_setup::is_managed_loader(mod_path) { return None; }
     let k = key(mod_path)?;
-    load(store).get(&k).filter(|o| !o.allowed && o.game == game).map(|o| o.reason.clone())
+    load(store).remove(&k).filter(|o| !o.allowed && o.game == game()).map(|o| o.reason)
 }
 
 fn allow_in(store: &Path, mod_path: &Path) {
@@ -70,7 +71,7 @@ pub(crate) fn remember(mods_dir: &Path, mod_path: &Path, reason: &str) {
 
 /// Why the mod at `mod_path` must stay off, if it must.
 pub(crate) fn blocked(mods_dir: &Path, mod_path: &Path) -> Option<String> {
-    blocked_in(&store(), mod_path, crate::xtra_broken::game_updated(mods_dir))
+    blocked_in(&store(), mod_path, || crate::xtra_broken::game_updated(mods_dir))
 }
 
 /// Why the mod at `mod_path` is kept off, if it is: an update that makes it safe goes in on (custom/vfx/pipeline.ts).
@@ -97,10 +98,10 @@ mod tests {
         let ordinary = dir.path().join("OrdinaryMod.bak_repak");
         std::fs::write(ordinary.with_extension("utoc"), b"toc").unwrap();
         remember_in(&store, &ordinary, "Old date warning", 200);
-        assert!(blocked_in(&store, &ordinary, 200).is_some());
+        assert!(blocked_in(&store, &ordinary, || 200).is_some());
         let loader = dir.path().join(format!("{}.bak_repak", crate::xtra_setup::GALACTA_STEM));
         std::fs::rename(ordinary.with_extension("utoc"), loader.with_extension("utoc")).unwrap();
-        assert_eq!(blocked_in(&store, &loader, 200), None, "an old block must not prevent enabling the loader");
+        assert_eq!(blocked_in(&store, &loader, || 200), None, "an old block must not prevent enabling the loader");
         let saved = std::fs::read(&store).unwrap();
         remember_in(&store, &loader, "New date warning", 200);
         assert_eq!(std::fs::read(&store).unwrap(), saved, "no new loader block is written");
@@ -113,16 +114,36 @@ mod tests {
         let a = dir.path().join("A_9999999_P.bak_repak");
         std::fs::write(a.with_extension("utoc"), b"toc").unwrap();
         remember_in(&store, &a, "May crash", 200);
-        assert_eq!(blocked_in(&store, &a, 200).as_deref(), Some("May crash"));
+        assert_eq!(blocked_in(&store, &a, || 200).as_deref(), Some("May crash"));
         let renamed = dir.path().join("B_9999999_P.bak_repak");
         std::fs::rename(a.with_extension("utoc"), renamed.with_extension("utoc")).unwrap();
-        assert!(blocked_in(&store, &renamed, 200).is_some(), "a rename keeps the block");
-        assert_eq!(blocked_in(&store, &renamed, 300), None, "a game update clears it");
+        assert!(blocked_in(&store, &renamed, || 200).is_some(), "a rename keeps the block");
+        assert_eq!(blocked_in(&store, &renamed, || 300), None, "a game update clears it");
         allow_in(&store, &renamed);
-        assert_eq!(blocked_in(&store, &renamed, 200), None, "turned on anyway");
+        assert_eq!(blocked_in(&store, &renamed, || 200), None, "turned on anyway");
         std::fs::write(renamed.with_extension("utoc"), b"toc, a new version").unwrap();
         remember_in(&store, &renamed, "again", 200);
         std::fs::write(renamed.with_extension("utoc"), b"toc, the author's update").unwrap();
-        assert_eq!(blocked_in(&store, &renamed, 200), None, "a changed file is judged again");
+        assert_eq!(blocked_in(&store, &renamed, || 200), None, "a changed file is judged again");
+    }
+
+    #[test]
+    fn the_game_is_read_only_for_a_mod_with_a_block() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("off.json");
+        let (kept, free) = (dir.path().join("Kept_P.pak"), dir.path().join("Free_P.pak"));
+        std::fs::write(kept.with_extension("utoc"), b"kept").unwrap();
+        std::fs::write(free.with_extension("utoc"), b"another").unwrap();
+        remember_in(&store, &kept, "May crash", 200);
+        let asked = std::cell::Cell::new(0);
+        let game = || { asked.set(asked.get() + 1); 200 };
+        assert_eq!(blocked_in(&store, &free, game), None);
+        assert_eq!(blocked_in(&store, &dir.path().join("Gone_P.pak"), game), None);
+        assert_eq!(asked.get(), 0, "no block, so the game folder is not read");
+        assert!(blocked_in(&store, &kept, game).is_some());
+        assert_eq!(asked.get(), 1);
+        allow_in(&store, &kept);
+        assert_eq!(blocked_in(&store, &kept, game), None);
+        assert_eq!(asked.get(), 1, "allowed by hand");
     }
 }

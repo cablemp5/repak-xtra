@@ -169,6 +169,18 @@ fn settle_unchanged_failures(failed: &mut Vec<String>, orig_json: &Path, fixed_j
     });
 }
 
+/// a rewrite written here in place of the tool's JSON write, into `to`
+fn native_write(mod_extract: &Path, r: &str, json: &Value, to: &Path) -> Result<(), String> {
+    if mod_extract.join(format!("{r}.ubulk")).exists() {
+        return Err("bulk data".into());
+    }
+    let read = |x: &str| std::fs::read(mod_extract.join(format!("{r}.{x}"))).map_err(|e| e.to_string());
+    let (ua, ue) = crate::xtra_layout_write::write(&read("uasset")?, &read("uexp")?, json)?;
+    let at = to.join(format!("{r}.uasset"));
+    std::fs::create_dir_all(at.parent().unwrap_or(to)).map_err(|e| e.to_string())?;
+    std::fs::write(&at, ua).and_then(|_| std::fs::write(to.join(format!("{r}.uexp")), ue)).map_err(|e| e.to_string())
+}
+
 /// every name's base goes in the NameMap, since the tool cannot write a numbered name when only the whole string is listed
 pub(crate) fn to_tool_json(j: &mut Value) -> Vec<u8> {
     if let Some(names) = j.get_mut("NameMap").and_then(Value::as_array_mut) {
@@ -349,8 +361,11 @@ async fn relayout_with_moves(usmap: &str, mod_extract: &Path, rels: &[String], a
     use crate::xtra_usmap_diff::{layout, moved_between, reads_alike, Mapping};
     let current = Mapping::load(Path::new(usmap))?;
     let new_layout = layout(&current);
-    let fixed_json = work.join("fixed_json");
-    let _ = std::fs::remove_dir_all(&fixed_json);
+    let (fixed_json, tool_json, fixed) = (work.join("fixed_json"), work.join("tool_json"), work.join("fixed"));
+    for d in [&fixed_json, &tool_json, &fixed] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+    let native = crate::xtra_native_route::enabled();
     let mut reasons: std::collections::HashMap<String, String> = Default::default();
     let mut read_any = false;
     // an older USMAP that cannot be had ends the search: what is left stays untold and is asked again, never told by an older one
@@ -397,24 +412,38 @@ async fn relayout_with_moves(usmap: &str, mod_extract: &Path, rels: &[String], a
         };
         moved.extend(pair.iter().cloned());
         lap("older mappings compared with today's");
-        let (input, json) = (work.join("old"), work.join("old_json"));
+        let (input, json, here) = (work.join("old"), work.join("old_json"), work.join("old_native"));
         let names: Vec<String> = pending.iter().map(|(r, ..)| r.clone()).collect();
-        stage_links(mod_extract, &input, &names)?;
-        if to_json(&old, &input, &json, progress).await.is_err() {
-            continue;
+        // read here what is proven to read as the tool reads it; the tool reads the rest
+        let _ = std::fs::remove_dir_all(&here);
+        let (read_here, declined) = if native { crate::xtra_mi_read::decode_all(&previous, mod_extract, &names, &here) } else { Default::default() };
+        let rest: Vec<String> = names.iter().filter(|r| !read_here.contains(*r)).cloned().collect();
+        if !rest.is_empty() {
+            stage_links(mod_extract, &input, &rest)?;
+            if to_json(&old, &input, &json, progress).await.is_err() {
+                continue;
+            }
+        }
+        if native {
+            let line = format!("[vfx relayout] {} read here, {} by the tool{}", read_here.len(), rest.len(), declined.first().map_or(String::new(), |(r, e)| format!(", as {r}: {e}")));
+            log::info!("{line}");
+            if std::env::var_os("REPAKXTRA_TIMING").is_some() {
+                eprintln!("{line}");
+            }
         }
         asked.push((old.clone(), previous));
         lap("decode with older mappings");
-        // each file is told on its own, several at a time, then taken in list order so the result is the same
-        let told: Vec<Told> = pending.par_iter().map(|(r, today, two)| {
-            let Some(j) = decode(&json, r) else { return Told::Unread };
-            match tell(today.as_ref(), &j, game.get(r), &moved, age, *two) {
+        // told several at a time, then taken in list order; None: read here, but its rewrite needs the tool's reading
+        let one = |r: &String, today: &Option<Value>, two: Option<(u64, bool)>, dir: &Path, ours: bool| -> Option<Told> {
+            let Some(j) = decode(dir, r) else { return Some(Told::Unread) };
+            match tell(today.as_ref(), &j, game.get(r), &moved, age, two) {
                 Told::Rewritten => {}
-                told => return told,
+                told => return Some(told),
             }
             // the file as the tool read it, headers and all: the moved structs' headers go, the exports' are remapped
             let mut same_layout = false;
-            let rewritten = read_json(&json.join(format!("{r}.json"))).and_then(|mut raw| {
+            let mut tool_needed = false;
+            let rewritten = read_json(&dir.join(format!("{r}.json"))).and_then(|mut raw| {
                 let stripped = bare_moved(&mut raw, &pair);
                 let remapped = crate::xtra_usmap_diff::remap_headers(&mut raw, &old_layout, new_layout.as_ref().map_err(String::clone)?)?;
                 // nothing of it moved between the two layouts: it reads the same in both, and stays as it is
@@ -423,14 +452,48 @@ async fn relayout_with_moves(usmap: &str, mod_extract: &Path, rels: &[String], a
                     return Ok(());
                 }
                 let to = fixed_json.join(format!("{r}.json"));
-                std::fs::create_dir_all(to.parent().unwrap_or(&fixed_json)).and_then(|_| std::fs::write(&to, to_tool_json(&mut raw))).map_err(|e| e.to_string())
+                let bytes = to_tool_json(&mut raw);
+                // the tool writes what this cannot: a moved nested struct's new header, bulk data, or anything not proven equal to its write
+                let own = (native && !stripped).then(|| native_write(mod_extract, r, &raw, &fixed));
+                if ours && !matches!(own, Some(Ok(()))) {
+                    tool_needed = true;
+                    return Ok(());
+                }
+                std::fs::create_dir_all(to.parent().unwrap_or(&fixed_json)).and_then(|_| std::fs::write(&to, &bytes)).map_err(|e| e.to_string())?;
+                if native && !matches!(own, Some(Ok(()))) {
+                    if let Some(Err(e)) = &own {
+                        log::info!("[vfx relayout] {r}: the tool writes it: {e}");
+                    }
+                    let tool = tool_json.join(format!("{r}.json"));
+                    let _ = std::fs::remove_file(&tool);
+                    std::fs::create_dir_all(tool.parent().unwrap_or(&tool_json))
+                        .and_then(|_| std::fs::hard_link(&to, &tool).or_else(|_| std::fs::copy(&to, &tool).map(|_| ())))
+                        .map_err(|e| e.to_string())?;
+                }
+                Ok(())
             });
             match rewritten {
-                Ok(()) if same_layout => Told::Settled,
-                Ok(()) => Told::Rewritten,
-                Err(e) => Told::Failed(e),
+                Ok(()) if tool_needed => None,
+                Ok(()) if same_layout => Some(Told::Settled),
+                Ok(()) => Some(Told::Rewritten),
+                Err(e) => Some(Told::Failed(e)),
             }
+        };
+        let mut told: Vec<Option<Told>> = pending.par_iter().map(|(r, today, two)| {
+            let here_too = read_here.contains(r);
+            one(r, today, *two, if here_too { &here } else { &json }, here_too)
         }).collect();
+        let redo: Vec<String> = pending.iter().zip(&told).filter(|(_, t)| t.is_none()).map(|((r, ..), _)| r.clone()).collect();
+        if !redo.is_empty() {
+            let whole = work.join("old_json_tool");
+            stage_links(mod_extract, &input, &redo)?;
+            let read = to_json(&old, &input, &whole, progress).await.is_ok();
+            for ((r, today, two), t) in pending.iter().zip(told.iter_mut()).filter(|(_, t)| t.is_none()) {
+                *t = Some(if read { one(r, today, *two, &whole, false).unwrap_or(Told::Unread) } else { Told::Unread });
+            }
+            lap(&format!("decode {} files with older mappings for the tool's write", redo.len()));
+        }
+        let told: Vec<Told> = told.into_iter().map(|t| t.unwrap_or(Told::Unread)).collect();
         let mut left = Vec::new();
         // what this USMAP told, in the app's log: (settled, rewritten, read whole in two layouts, kept untold against an older reading, unread)
         let mut tally = [0usize; 5];
@@ -489,11 +552,13 @@ async fn relayout_with_moves(usmap: &str, mod_extract: &Path, rels: &[String], a
         return Ok(out);
     }
     // a rewrite is read back with today's USMAP, and only a file with the same values goes into the mod
-    let (fixed, check) = (work.join("fixed"), work.join("check_json"));
-    let _ = std::fs::remove_dir_all(&fixed);
+    let check = work.join("check_json");
     // one that cannot be written fails the batch but not the others: the check below keeps only what reads back right
-    if let Err(e) = crate::vfx_updater::pipeline::step_convert_json_to_uassets(Path::new(""), usmap, &fixed_json.to_string_lossy(), &fixed.to_string_lossy(), progress).await {
-        log::warn!("[vfx relayout] {e}");
+    let input = if native { &tool_json } else { &fixed_json };
+    if input.is_dir() {
+        if let Err(e) = crate::vfx_updater::pipeline::step_convert_json_to_uassets(Path::new(""), usmap, &input.to_string_lossy(), &fixed.to_string_lossy(), progress).await {
+            log::warn!("[vfx relayout] {e}");
+        }
     }
     lap(&format!("write {} files in today's layout", out.files.len()));
     let written: Vec<&str> = out.files.iter().filter(|r| fixed.join(format!("{r}.uasset")).is_file()).map(String::as_str).collect();

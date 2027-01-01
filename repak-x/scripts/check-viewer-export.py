@@ -1,10 +1,12 @@
 """Exercise app renderer fixes against a local reader without loading any game files."""
 import json
+import math
 import os
 from pathlib import Path
 import runpy
 import shutil
 import sys
+import threading
 import wave
 from unittest.mock import patch
 from tempfile import TemporaryDirectory
@@ -24,6 +26,32 @@ def check_textures(reader, root):
         assert reader["viewer_files"](root, None, dest, False) == (1, 0, [])
     info = json.loads((dest / "Materials" / "MI_Suit.json").read_text())
     assert info["Textures"] == {"Mask": None, "Normal": "/Game/T_N", "Color": "/Game/T_C"}
+
+
+def check_vfx_colors(reader, root):
+    """The game's own effect colors are kept for the next mod, however the reader split its files, and a cut off line is read again."""
+    work = root / "vfx"
+    work.mkdir()
+    (work / "config.json").write_text("{}")
+    red, blue, gone = "/Game/VFX/MI_Red", "/Game/VFX/MI_Blue", "/Game/VFX/MI_Gone"
+    asked = []
+
+    def export_vectors(work, mis, name, out, config):
+        asked.append(sorted(mis))
+        out.mkdir(exist_ok=True)
+        objs = [{"Package": p, "Properties": {"VectorParameterValues": [{"ParameterInfo": {"Name": "Color"}, "ParameterValue": {"R": v}}]}}
+                for p, v in ((red, 1.0), (blue, 2.0)) if p in mis]
+        (out / f"{len(asked)}.json").write_text(json.dumps(objs))
+        return out
+
+    colors = lambda *mis: {k[0]: v[0] for k, v in reader["vanilla_vectors"](work, list(mis)).items()}
+    with patch.dict(reader, export_vectors=export_vectors, vanilla_dir=lambda work: root / "vfx_kept"):
+        assert colors(red, gone) == {red: 1.0} and colors(red, gone) == {red: 1.0}
+        assert colors(red, blue) == {red: 1.0, blue: 2.0}
+        assert asked == [sorted([red, gone]), [blue]], f"only what is not kept is read: {asked}"
+        kept, = (root / "vfx_kept").rglob("*.jsonl")
+        kept.write_bytes(kept.read_bytes()[:-9])
+        assert colors(red, blue) == {red: 1.0, blue: 2.0} == colors(red, blue) and asked[2:] == [[blue]], asked
 
 
 def check_effects(reader, root):
@@ -317,6 +345,33 @@ def check_audio(reader, root):
         assert f.readframes(3).hex() == "ff7fff7f0080008002000200"
 
 
+def check_lamps(reader, root):
+    lamp = lambda **p: {"Type": "SpotLightComponent", "Name": "Fill_Light", "Properties": {"LightingChannels": {"bChannel1": True}, **p}}
+    cd = [round(r["intensity"] * math.pi, 3) for r in reader["rig_lights"]([
+        lamp(Intensity=2000.0), lamp(Intensity=10.0, IntensityUnits="ELightUnits::Candelas"), lamp()])]
+    assert cd == [3.2, 10, 8], f"a lamp without a unit is not in candelas: {cd}"
+
+    # a skin's own lamps, not those of its second form
+    own = "/Game/Marvel/Characters/1029/1029001/1029001_HeroDetail_LightBP"
+    form = own.replace("1029001_Hero", "1029001_10291_Hero")
+    picked, orig = [], reader["export"]
+    try:
+        def fake(w, steps, *a, **k):
+            if steps[0]["op"] == "list":
+                Path(steps[0]["out"]).write_text(f"{form}\n{own}\n", encoding="utf-8")
+            else:
+                picked.extend(steps[0]["paths"])
+                raise RuntimeError("stop")   # nothing is read here
+        reader["export"] = fake
+        work = root / "lamp_work"
+        work.mkdir()
+        (work / "config.json").write_text('{"paks": ""}', encoding="utf-8")
+        reader["lobby_rig"](work, "/Game/Marvel/Characters/1029/1029001/Meshes/SK_1029_1029001", root)
+    finally:
+        reader["export"] = orig
+    assert picked[:1] == [own], f"lamps of {picked}"
+
+
 def check_optimizations(reader, root):
     # 1. preview=True skips viewer_sounds and viewer_physics, preview=False calls all three.
     calls = []
@@ -374,6 +429,11 @@ def _make_glb(path, mat_names):
     body += b" " * (-len(body) % 4)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"glTF" + struct.pack("<III", 2, 20 + len(body), len(body)) + b"JSON" + body)
+
+
+def list_idles(cfg):
+    assert threading.current_thread() is threading.main_thread(), "listing the idles ends the exporters another step may be using"
+    return []
 
 
 def check_phase21_cache_and_hidden(reader, root):
@@ -448,7 +508,7 @@ def check_phase21_cache_and_hidden(reader, root):
         (w / "config.json").write_text('{"paks": ""}', encoding="utf-8")
     d1, d2 = root / "p21_d1.3d", root / "p21_d2.3d"
 
-    with patch.dict(reader, export=fake_export, game_idles=lambda cfg: [],
+    with patch.dict(reader, export=fake_export, game_idles=list_idles,
                     lobby_prop=lambda *a: None, viewer_lobby=lambda *a: None,
                     idle_paths=lambda t: ["/Game/Marvel/Characters/1014/1014001/Anim/Lobby_Stand_Idle"]):
         # First export: vanilla skin (no mod overrides). Mesh exported with mesh_materials=False;
@@ -646,9 +706,11 @@ if __name__ == "__main__":
         check_cancel_keeps_entry(reader, root)
         check_stop_keeps_clip(reader, root)
         check_effects(reader, root)
+        check_vfx_colors(reader, root)
         check_dance(reader, root)
         check_staging(reader, root)
         check_index_lock(reader, root)
+        check_lamps(reader, root)
         check_optimizations(reader, root)
         check_phase21_cache_and_hidden(reader, root)
         check_lobby_prop_cache(reader, root)

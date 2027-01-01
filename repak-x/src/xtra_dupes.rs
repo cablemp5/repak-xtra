@@ -164,8 +164,9 @@ pub fn mod_files(root: &Path, unread: &mut bool, off: bool) -> Vec<PathBuf> {
 }
 
 fn installed(root: &Path) -> Vec<Installed> {
+    use rayon::prelude::*;
     mod_files(root, &mut false, false)
-        .into_iter()
+        .into_par_iter() // each mod asks the disk about its companions and sizes, and every install waits for all of them
         .map(|pak| {
             let mut files = vec![pak.clone()];
             files.extend(crate::xtra_bundle::existing_companions(&pak));
@@ -203,8 +204,8 @@ pub enum Pending {
     Nth(usize),
 }
 
-/// hashed now only when a record or installed mod has its size, since no other can match; otherwise beside the install
-pub fn check(root: &Path, mods: &[Installed], m: &crate::install_mod::InstallableMod) -> Check {
+/// hashed now only when a record or installed mod has its size, since no other can match; otherwise beside the install. After such a hash `mods` is listed again, for the next mods too
+pub fn check(root: &Path, mods: &mut Vec<Installed>, m: &crate::install_mod::InstallableMod) -> Check {
     let (files, base) = source_files(m);
     let size: u64 = files.iter().map(|f| std::fs::metadata(f).map_or(0, |m| m.len())).sum();
     let opts = [m.repak, m.force_legacy_pak, m.obfuscate, m.hybrid].map(|b| if b { '1' } else { '0' }).iter().collect::<String>();
@@ -222,7 +223,7 @@ pub fn check(root: &Path, mods: &[Installed], m: &crate::install_mod::Installabl
     let Ok(plain) = hash_files(&files, base.as_deref()) else { return Check { same: None, source: None } };
     let source = source_of(&plain);
     // listed again after the hash, so an install that finished meanwhile still counts
-    let mods = &installed(root);
+    *mods = installed(root);
     let by_key: HashMap<String, &Installed> = mods.iter().map(|i| (key(root, &i.pak), i)).collect();
     let recorded = with_sources(|map| {
         map.iter().find(|(k, s)| s.size == source.size && s.hash == source.hash && by_key.get(*k).is_some_and(|i| fresh(s, i))).map(|(k, _)| by_key[k].pak.clone())
@@ -396,7 +397,7 @@ mod tests {
     }
 
     fn chk(root: &Path, m: &crate::install_mod::InstallableMod) -> Check {
-        check(root, &installed(root), m)
+        check(root, &mut installed(root), m)
     }
 
     #[test]
@@ -439,6 +440,10 @@ mod tests {
         }
         let m = crate::install_mod::InstallableMod { mod_path: src.join("Skin.pak"), iostore: true, ..Default::default() };
         assert_eq!(chk(&root, &m).same, Some(root.join("Skin_9999999_P.pak")));
+        let mut listed = installed(&root);
+        put(&root.join("Late_9999999_P.pak"), b"late"); // an install that finished while the source was hashed
+        check(&root, &mut listed, &m);
+        assert_eq!(listed.len(), 2, "the next mods are checked against it, with no walk of their own");
         put(&root.join("Skin_9999999_P.ucas"), b"xx");
         assert_eq!(chk(&root, &m).same, None, "a changed file is another mod");
     }
@@ -461,10 +466,7 @@ pub fn leave_out_installed(root: &Path, mods: &mut Vec<crate::install_mod::Insta
             sources.push(None);
             return true;
         }
-        let c = check(root, &listed, m);
-        if matches!(c.source, Some(Pending::Done(_))) {
-            listed = installed(root); // that hash took a while: an install that finished meanwhile counts for the next mods too
-        }
+        let c = check(root, &mut listed, m);
         match c.same {
             Some(p) => {
                 same.push(serde_json::json!({ "name": m.mod_name, "path": p, "source": m.source, "index": m.request_index }));

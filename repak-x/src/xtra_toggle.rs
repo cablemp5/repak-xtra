@@ -166,7 +166,7 @@ mod tests {
         let before = f.tree();
         f.loaded(&["Sub/C_P"]);
         let e = f.run(|| run(&f, &["A_P.pak", "B_P.bak_repak", "Sub/C_P.pak"])).unwrap_err();
-        assert!(e.starts_with("[loaded] The game has C_P loaded: press F7 in the game"), "{e}");
+        assert!(e.starts_with("[loaded] The game has C_P loaded. Press F7 in the game"), "{e}");
         assert_eq!(f.tree(), before, "nothing was touched");
         f.state("mounted|");
         assert!(f.run(|| run(&f, &["A_P.pak"])).unwrap_err().starts_with("[game_running]"));

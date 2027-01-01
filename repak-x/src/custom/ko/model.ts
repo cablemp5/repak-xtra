@@ -7,6 +7,8 @@ export type Rgba = { R: number; G: number; B: number; A: number }
 export type Channel = { times: number[]; values: number[]; arrive: number[]; leave: number[]; interp: string[]; def: number | null; tick: number }
 
 const num = (v: any) => (typeof v === 'number' ? v : Number(v) || 0)
+/** UAssetTool writes a zero as the text "+0" or "-0", and a position added to a text is no position */
+const zeros = (v: any): any => v === '+0' ? 0 : v === '-0' ? -0 : Array.isArray(v) ? v.map(zeros) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, zeros(x)])) : v
 const leaf = (t: string) => !/StructPropertyData|ArrayPropertyData/.test(t)
 
 /** a struct holding one value of its own name is that value; a static array keeps its slots as its name plus an index */
@@ -23,7 +25,7 @@ function value(p: Prop): any {
     return props(v)
   }
   if (p.$type.includes('MovieSceneFloatChannelPropertyData')) return channel(p.Value)
-  return p.Value
+  return zeros(p.Value)
 }
 function channel(c: any): Channel {
   const vals = c?.Values ?? []
@@ -280,6 +282,7 @@ export function readMaterial(a: Asset): Material {
 
 if (import.meta.env?.DEV) {
   const c: Channel = { times: [0, 100], values: [0, 10], arrive: [0, 0], leave: [0, 0], interp: ['RCIM_Linear', 'RCIM_Linear'], def: null, tick: 60000 }
+  console.assert(props([{ $type: 'Vector2DPropertyData', Name: 'Translation', Value: { X: 72.5, Y: '+0' } }]).Translation.Y + 5 === 5, 'a zero is a number')
   console.assert(evaluate(c, 50) === 5 && evaluate(c, -1) === 0 && evaluate(c, 200) === 10, 'linear keys')
   console.assert(evaluate({ ...c, interp: ['RCIM_Cubic', 'RCIM_Cubic'] }, 50) === 5, 'flat cubic is smooth step')
   console.assert(hexOf({ R: 1, G: 0, B: 0, A: 1 }) === '#FF0000' && Math.abs(linearOf('#808080')[0] - 0.2158) < 0.001, 'color round trip')

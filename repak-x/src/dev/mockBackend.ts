@@ -74,8 +74,10 @@ const setCovers = new Map<string, { covers: string[]; members: string[] | null }
 const previewMode = (): string => (Array.isArray(mock.__previewMock) ? mock.__previewMock.shift() : mock.__previewMock) ?? 'ok'
 
 // repakxtra: the built-in mods' saved state (xtra_builtins.rs BuiltinView)
-const builtins: any[] = ['skip-intro-movies', 'attack-or-defend', 'full-color-mvps', 'stretched-hud'].map(id => ({ id, on: false, current: false, active: false,
-  path: `C:/Mock/Paks/~mods/.repakxtra-builtin/repakxtra-${id}_9999999_P.pak`, size: 150000 }))
+const builtins: any[] = ['skip-intro-movies', 'attack-or-defend', 'full-color-mvps', 'stretched-hud', 'stretched-view'].map(id => ({ id, on: false, current: false, active: false,
+  path: `C:/Mock/Paks/~mods/.repakxtra-builtin/repakxtra-${id}_9999999_P.pak`, size: 150000,
+  ...JSON.parse(localStorage.getItem('mock.builtins') ?? '{}')[id] })) // their first state: {"attack-or-defend":{"on":true}}
+const buildMs = () => Number(localStorage.getItem('mock.buildMs') ?? 2500)
 
 if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
   mockWindows('main')
@@ -90,7 +92,8 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'get_folders': return data.folders
       case 'get_app_settings':
         return localStorage.getItem('mock.bypass') === 'false' ? { ...data.settings, bypassGameRunningLock: false } : data.settings
-      case 'save_app_settings': Object.assign(data.settings, args?.settings); return null // the first-launch flow's Discord switch
+      // localStorage 'mock.saveFails' = '1': no settings save works
+      case 'save_app_settings': if (localStorage.getItem('mock.saveFails') === '1') throw 'Access is denied. (os error 5)'; Object.assign(data.settings, args?.settings); return null // the first-launch flow's Discord switch
       case 'stretch_modes': return [[[1728, 1080], [1440, 1080], [1280, 960]]]
       case 'cancel_stretch': return null
       case 'discord_connect': case 'discord_disconnect': case 'discord_set_status': case 'discord_set_theme': case 'launch_game': return null
@@ -125,12 +128,16 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'get_character_data': return data.characterData
       // repakxtra: built-in mods (xtra_builtins.rs): a build takes a few seconds, like the real one's 10 to 25
       case 'xtra_builtins_list': return structuredClone(builtins)
-      case 'xtra_builtins_refresh': return structuredClone(builtins)
+      case 'xtra_builtins_notice': return null
+      case 'xtra_builtins_refresh': return new Promise(r => setTimeout(r, buildMs())).then(() => {
+        builtins.filter(b => b.on && !b.current && !b.gaveUp).forEach(b => Object.assign(b, { current: true, active: true, builtAt: Math.floor(Date.now() / 1000) }))
+        return structuredClone(builtins)
+      })
       case 'xtra_builtins_set': {
         const b = builtins.find(x => x.id === args?.id)!
         if (args?.on !== undefined) b.on = args.on
         if (!b.on) { b.current = b.active = false; return structuredClone(builtins) }
-        return new Promise(r => setTimeout(r, 2500)).then(() => {
+        return new Promise(r => setTimeout(r, buildMs())).then(() => {
           Object.assign(b, { current: true, active: true, builtAt: Math.floor(Date.now() / 1000), error: undefined, summary: '12 startup logo videos turned off' })
           return structuredClone(builtins)
         })
@@ -306,7 +313,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'xtra_toggle_mods': { // whole or not at all, as xtra_toggle.rs
         const paths = args?.modPaths as string[]
         const held = paths.filter(p => mock.__mockGameRunning && mock.__mockLoaded?.some((x: string) => p.includes(x)))
-        if (held.length) throw `[loaded] The game has ${held[0].split(/[\\/]/).pop()}${held.length > 1 ? ` and ${held.length - 1} more` : ''} loaded: press F7 in the game to unload its mods, or close the game. Nothing was changed.`
+        if (held.length) throw `[loaded] The game has ${held[0].split(/[\\/]/).pop()}${held.length > 1 ? ` and ${held.length - 1} more` : ''} loaded. Press F7 in the game to unload its mods, or close the game. Nothing was changed.`
         if (mock.__repakXOpen) throw 'Repak X is open too. Close it to change mods in repakxtra: both apps change the same files.'
         return paths.flatMap(p => {
           if (mock.__toggleFail && p.includes(mock.__toggleFail)) return [{ path: p, error: 'The file is in use' }]
@@ -406,7 +413,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         }
         return out
       }
-      case 'update_mod': return { new_mod_path: String(args?.oldModPath) } // the update keeps the mod's name, as with Keep name on
+      case 'update_mod': return { new_mod_path: String(args?.oldModPath), installed: [String(args?.oldModPath)] } // the update keeps the mod's name, as with Keep name on
       // xtra_nexus.rs install_paks: the pak names each install source holds (a dropped .pak is itself)
       case 'xtra_install_paks': return (args?.paths ?? []).map((p: string) => { const m = p.match(/([^\\/]+)\.pak$/i); return m ? [m[1]] : [] })
       case 'xtra_nexus_sources': return (args?.paths ?? []).map((p: string) => { // same rule as xtra_nexus.rs
@@ -418,6 +425,8 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       })
       // Crash suspects: mods whose path has window.__suspectMatch (part of a name) hold the crashed asset
       case 'xtra_crash_suspects': return (args?.modPaths ?? []).filter((p: string) => mock.__suspectMatch && p.includes(mock.__suspectMatch))
+      case 'xtra_crash_holders': return (args?.assetPaths ?? []).map(() => (args?.modPaths ?? []).filter((p: string) => mock.__suspectMatch && p.includes(mock.__suspectMatch)))
+      case 'xtra_mods_on_at_each': return (args?.times ?? []).map(() => null)
       // Crash tiers (xtra_crash.rs): __suspectMatch holds the asset, __suspectSkin the same skin, __suspectHero the same hero
       case 'xtra_crash_tiers': {
         const tiers: [string, string][] = [['asset', mock.__suspectMatch], ['skin', mock.__suspectSkin], ['hero', mock.__suspectHero]]
@@ -455,15 +464,18 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       }
       case 'get_skip_launcher_status': return false
       // localStorage 'mock.clashes': a JSON list of { file_path, mod_paths } to show conflicts (custom/conflicts.ts)
-      case 'check_mod_clashes': return JSON.parse(localStorage.getItem('mock.clashes') || '[]')
+      case 'check_mod_clashes': {
+        const clashes: { mod_paths: string[] }[] = JSON.parse(localStorage.getItem('mock.clashes') || '[]')
+        return args.pairsOnly ? { paths: clashes.flatMap(c => c.mod_paths), pairs: clashes.flatMap((c, i, all) => { const at = all.slice(0, i).reduce((n, x) => n + x.mod_paths.length, 0); return c.mod_paths.slice(1).map((_, n) => [at, at + n + 1]) }) } : clashes
+      }
       // 'mock.broken' = '1' marks the first mod Broken and the second May crash; 'vfx' marks VFX-named mods Needs VFX update
       case 'xtra_vfx_never_touch': return (args?.modPaths ?? []).map((path: string) => ({ path, state: 'ordinary' })) // repakxtra: the mock knows no mod's listing
       case 'xtra_broken_mods': { // repakxtra: with `judged`, the verdicts and every mod asked (the mock reads them all)
         const list = ((): unknown[] => {
         // 'mock.vfxStale' and 'mock.usmapBehind' add stale Niagara files and waits; a kept failed outcome clears Needs update
-        if (localStorage.getItem('mock.broken') === 'vfx') return (args?.modPaths ?? []).filter((p: string) => /vfx/i.test(p) && !/_UPDATED_|_PARTIAL_|_ORIGINAL_/i.test(p) && mockOutcomes()[stemKey(p)]?.status !== 'failed').map((path: string, i: number) => ({ path, kind: 'vfx',
+        if (localStorage.getItem('mock.broken') === 'vfx') return (args?.modPaths ?? []).filter((p: string) => /vfx/i.test(p) && !/_UPDATED_|_PARTIAL_|_ORIGINAL_/i.test(p) && (mockOutcomes()[stemKey(p)]?.status !== 'failed' || mockOutcomes()[stemKey(p)].next === 'again') && !mockPlaced.has(stemKey(p))).map((path: string, i: number) => (i % 4 === 0 && !mockPlaced.size && waitsFirst.add(path), { path, kind: 'vfx',
           reason: 'A game update changed 381 of the game files this VFX mod replaces, so its effects may look wrong or crash the game. The Mod Updater rebuilds it on the new game files.',
-          stamp: `mock|${path}`, ...(mockStale(path) ? { staleNiagara: 6 } : {}), ...(localStorage.getItem('mock.usmapBehind') === '1' && (/wait/i.test(path) || i % 4 === 0 || mockOutcomes()[stemKey(path)]?.status === 'waiting') ? { usmapWait: 3 } : {}) }))
+          stamp: `mock|${path}`, ...(mockStale(path) ? { staleNiagara: 6 } : {}), ...(localStorage.getItem('mock.usmapBehind') === '1' && (/wait/i.test(path) || waitsFirst.has(path) || mockOutcomes()[stemKey(path)]?.status === 'waiting') ? { usmapWait: 3 } : {}) }))
         // 'mock.broken' = 'kinds' gives the first four mods Broken, May crash, Safety unknown and Needs update, one each
         if (localStorage.getItem('mock.broken') === 'kinds') {
           const kinds = JSON.parse(localStorage.getItem('mock.kinds') ?? 'null') ?? ['broken', 'risky', 'unknown', 'vfx']
@@ -476,7 +488,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         return args?.judged ? { verdicts: list, judged: args?.modPaths ?? [] } : list
       }
       // VFX-named mods stand in for the VFX type, and UI-named ones for the UI mods group
-      case 'xtra_vfx_mods': return { problems: [], all: data.mods, mods: data.mods.filter((m: any) => /vfx|(^|[^a-z])ui([^a-z]|$)/i.test(m.path) && !/_BROKEN(_\d+)?_P\./i.test(m.path)).map((m: any) => ({
+      case 'xtra_vfx_mods': return { problems: [], all: data.mods.map((m: any) => ({ ...m, category: /vfx/i.test(m.path) ? 'VFX' : /(^|[^a-z])ui([^a-z]|$)/i.test(m.path) ? 'UI' : 'Mesh' })), mods: data.mods.filter((m: any) => /vfx|(^|[^a-z])ui([^a-z]|$)/i.test(m.path) && !/_BROKEN(_\d+)?_P\./i.test(m.path)).map((m: any) => ({
         ...(/vfx/i.test(m.path) ? {} : { materials: true, ui: true }), path: m.path, utoc: m.utoc_path || m.path.replace(/\.(pak|bak_repak)$/i, '.utoc'), enabled: m.enabled, hero: m.character_name ?? null, modified: m.modified_date ?? 0,
         name: m.custom_name || m.path.split(/[\\/]/).pop().replace(/\.[^.]+$/, '').replace(/(_\d+)?_P$/i, '') })) }
       case 'xtra_made_mods': return []
@@ -498,7 +510,13 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         return (args?.paths ?? []).map((path: string) => ({ path, mod_name: path.split('/').pop(), mod_type: raw ? 'Audio' : localStorage.getItem('mock.dropType') || 'Black Panther - Texture',
           is_dir: false, contains_uassets: !raw, contains_raw_assets: false, auto_to_repak: false, file_size: 1048576 }))
       }
+      // 'mock.dropOld' = '1': every dropped mod needs an update
+      case 'xtra_drop_verdicts': return localStorage.getItem('mock.dropOld') === '1'
+        ? (args?.paths ?? []).map((p: string) => ({ from: p, name: p.split('/').pop(), verdict: { path: p, kind: 'vfx', reason: 'Its materials are from an older game version.' } })) : []
+      case 'xtra_drop_stop': return null
+      // 'mock.changed' = '1': the archive changed under the install window, once
       case 'install_mods': {
+        if (localStorage.getItem('mock.changed') === '1') { localStorage.removeItem('mock.changed'); throw `[changed] ${args.mods[0].path.split('/').pop()} changed while the Install window was open, so nothing was installed.` }
         const done: { index: number; name: string; source: string; outputPath: string }[] = []
         for (const [index, m] of (args?.mods ?? []).entries()) {
           if (m.enabled === false) continue // left out of an archive: the real backend skips it too
@@ -541,7 +559,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         if (mock.__mockLocked && String(args?.modPath).includes(mock.__mockLocked)) throw '[locked] Another program is using this mod file. If the game just closed, wait a few seconds, then try again.'
         if (mock.__toggleFail && String(args?.modPath).includes(mock.__toggleFail)) throw 'The file is in use' // window.__toggleFail = part of a path
         if (mock.__repakXOpen) throw 'Repak X is open too. Close it to change mods in repakxtra: both apps change the same files.' // window.__repakXOpen = true
-        if (mock.__mockGameRunning && mock.__mockLoaded?.some((x: string) => String(args?.modPath).includes(x))) throw `[loaded] The game has ${String(args?.modPath).split(/[\\/]/).pop()} loaded: press F7 in the game to unload its mods, or close the game. Nothing was changed.`
+        if (mock.__mockGameRunning && mock.__mockLoaded?.some((x: string) => String(args?.modPath).includes(x))) throw `[loaded] The game has ${String(args?.modPath).split(/[\\/]/).pop()} loaded. Press F7 in the game to unload its mods, or close the game. Nothing was changed.`
         const mod = data.mods.find((m: any) => m.path === args?.modPath)
         if (mod) mod.enabled = !mod.enabled
         if (mod && args?.confirmedPath) {
@@ -559,6 +577,8 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         const names = { ...long, ...(mock.__soundNames ?? {}) }
         return { names, edits: mock.__soundEdits ?? {}, seconds: Object.fromEntries(Object.keys(names).map(id => [id, Number(mock.__soundSeconds) || 1.5])), can_play_original: !mock.__soundNoKit } // window.__soundNoKit: no preview kit
       }
+      case 'xtra_clear_shader_cache': return 'Removed 3 temporary shader files.'
+      case 'sounds_saved': { const name = mock.__soundNames?.[args.slot]; return name ? [name, mock.__soundEdits?.[args.slot] ?? null] : null }
       case 'sounds_set': return null
       case 'sounds_edit': mock.__soundEdits = { ...mock.__soundEdits, [args.slot]: args.edit }; if (!args.edit) delete mock.__soundEdits[args.slot]; return null
       // a slot's tone plays after window.__soundWait ms (700 by default), so the line's shimmer shows first, and the merge plan has three banks
@@ -578,6 +598,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
         r(wav.buffer)
       }, mock.__soundWait ?? 700))
       case 'sounds_clear': if (mock.__soundNames) delete mock.__soundNames[args.slot]; if (mock.__soundEdits) delete mock.__soundEdits[args.slot]; return null
+      case 'sounds_match': return new Promise(r => setTimeout(() => r({ db: 4.5, short: false }), 700))
       case 'sounds_folder': return []
       case 'sounds_make': return new Promise(r => setTimeout(() => r(`C:\\Users\\you\\AppData\\Roaming\\repakxtra\\sounds\\out\\${args?.name?.trim() || 'Custom sounds'}_9999999_P.pak`), 1500))
       default: {
@@ -591,6 +612,7 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
   // mockIPC drops the request options, so the Mod Updater's raw JSON writes (their path is in a header) are answered here
   const internals = (window as any).__TAURI_INTERNALS__, mocked = internals.invoke
   internals.invoke = (cmd: string, args: any, options: any) => {
+    if (cmd === 'plugin:event|emit_to') return mocked('plugin:event|emit', args, options) // mockIPC knows no targets
     if (cmd !== 'vfx_write_json_file') return mocked(cmd, args, options)
     mock.__calls[cmd] = (mock.__calls[cmd] ?? 0) + 1
     vfxFiles.set(decodeURIComponent(options?.headers?.path ?? ''), new TextDecoder().decode(args))
@@ -598,11 +620,13 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
   }
 }
 
-// the VFX Updater mock is a fake run with materials, Niagara systems and one missing; 'mock.vfxFail' fails the mod whose name holds the part given
+// the VFX Updater mock is a fake run with materials, Niagara systems and one missing; 'mock.vfxFail' fails mods whose name holds a part given (parts split by |, a ! before one fails it for good)
 const vfxFiles = new Map<string, string>()
 /** kept Mod Updater outcomes by mod path (xtra_broken.rs Outcome); 'mock.vfxStale' marks mods with older Niagara systems */
 const stemKey = (p: string) => p.replace(/\.[^.\/]+$/, '').toLowerCase()
 const mockOutcomes = (): Record<string, { status: string; error: string; next: string }> => { try { return JSON.parse(localStorage.getItem('mock.vfxOutcomes') || '{}') } catch { return {} } }
+const waitsFirst = new Set<string>() // with mock.usmapBehind, every fourth mod waits, the same ones after an update
+const mockPlaced = new Set<string>() // updated this session, so no longer flagged
 const mockStale = (path: string) => Boolean(localStorage.getItem('mock.vfxStale')) && path.replace(/\.[^.\\/]+$/, '').length % 2 === 0
 const vfxStep = () => new Promise(r => setTimeout(r, mock.__vfxStep ?? 400))
 const vfxEntry = (name: string, v: number) => ({ Name: '0', Value: [{ Name: 'ParameterInfo', Value: [{ Name: 'Name', Value: name }] },
@@ -624,6 +648,7 @@ function mockVfx(cmd: string, args: any): unknown {
     case 'xtra_vfx_claim':
       if (vfxLock && vfxLock.token !== args.token) return false
       vfxLock = { token: args.token, window: 'main', name: args.name ?? null }; emit('vfx_lock_changed', vfxLock); return true
+    case 'xtra_vfx_page_loaded': case 'xtra_vfx_active': return null
     case 'xtra_vfx_release': if (vfxLock?.token === args.token) vfxLock = null; emit('vfx_lock_changed', vfxLock); return null
     case 'xtra_vfx_lock': return vfxLock
     case 'xtra_vfx_stale': return mockStale(String(args.modPath)) ? (args.files as string[]).filter(f => /NS_/.test(f)) : []
@@ -631,10 +656,11 @@ function mockVfx(cmd: string, args: any): unknown {
     // repakxtra: rebuilt files read back whole, and turning off says it did (the mock's files stay as they are)
     case 'xtra_vfx_verify': return []
     case 'xtra_vfx_names': return !args.namesOnly
-    case 'xtra_vfx_snapshot': return String(args.modPath)
+    case 'xtra_vfx_snapshot': case 'xtra_vfx_installed_as': case 'xtra_vfx_put_in': return String(args.modPath)
     case 'xtra_vfx_verify_names': return
     case 'xtra_vfx_export': return `${args.outputBase}.utoc`
     case 'xtra_vfx_check_bundle': return null
+    case 'xtra_moved_count': return { value: 0, unread: [] }
     case 'xtra_safe_off_kept': return null
     case 'xtra_vfx_merge_tables': return (args?.files ?? []).map((file: string) => ({ file, carried: 2, added: 1, kept: 0 }))
     case 'xtra_vfx_classes': return null
@@ -652,9 +678,11 @@ function mockVfx(cmd: string, args: any): unknown {
     }
     case 'xtra_vfx_layout_scan': return 0
     case 'xtra_layout_scan': return 0
+    case 'xtra_own_code': return { updates: data.settings.fastScans !== false, scans: data.settings.fastScans !== false, fallback: data.settings.toolFallback !== false }
     case 'xtra_vfx_source': return String(args.modPath)
     case 'xtra_skin_table_hero': return null
     case 'xtra_ko_portrait': return null
+    case 'xtra_ko_export': return null
     case 'xtra_ko_mod_hero': return null
     case 'xtra_ko_heroes': return [...new Map(characters.filter(c => Number(c.id) < 4000).map(c => [c.id, { id: c.id, name: c.name, widget: `Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/${c.id}/WBP_Battle_Kill_${c.id}` }])).values()].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())) // xtra_ko.rs sorts by name
     // the mock's USMAP is older than its game: Niagara files stay left out, as in a real run before a matching USMAP
@@ -671,7 +699,9 @@ function mockVfx(cmd: string, args: any): unknown {
     case 'vfx_extract_mod_assets':
       return vfxStep().then(() => {
         const fail = localStorage.getItem('mock.vfxFail')
-        if (fail && String(args?.modPath).includes(fail)) throw '[VFX] Extract mod assets failed: Failed to read container: the .utoc is not an IoStore container'
+        const hit = fail?.split('|').find(f => String(args?.modPath).includes(f.replace('!', '')))
+        if (hit?.startsWith('!')) throw 'Missing package name'
+        if (hit) throw '[VFX] Extract mod assets failed: Failed to read container: the .utoc is not an IoStore container'
         return vfxAssets(args.outputDir)
       })
     case 'xtra_vfx_detect': return vfxStep().then(() => {
@@ -705,13 +735,14 @@ function mockVfx(cmd: string, args: any): unknown {
     // localStorage 'mock.refused': game, loaded, or backup refuses a Mod Updater run before it starts, mid the place step
     case 'xtra_vfx_ready': case 'xtra_vfx_place': {
       const how = localStorage.getItem('mock.refused')
-      const why = { game: ['game_running', 'Marvel Rivals is running. Close it, then try again. Nothing was changed.'], loaded: ['loaded', 'The game has Lime loaded: press F7 in the game to unload its mods, or close the game. Nothing was changed.'],
+      const why = { game: ['game_running', 'Marvel Rivals is running. Close it, then try again. Nothing was changed.'], loaded: ['loaded', 'The game has Lime loaded. Press F7 in the game to unload its mods, or close the game. Nothing was changed.'],
         backup: ['', 'A backup or a storage cleanup is running. Wait for it to finish before changing mods.'] }[how === 'mid' ? 'game' : how ?? '']
       if (why && cmd === 'xtra_vfx_place') throw `[refused] ${why[1]}`
       if (why && how !== 'mid') throw why[0] ? `[${why[0]}] ${why[1]}` : why[1]
       if (cmd === 'xtra_vfx_ready') return null
       const dir = String(args.source).replace(/[\\/][^\\/]*$/, ''), stem = String(args.source).split(/[\\/]/).pop()!.replace(/\.utoc$/i, '')
       const [, base, prio = ''] = stem.match(/^(.*?)((?:_\d+)?_P)?$/i) ?? [stem, stem]
+      mockPlaced.add(stemKey(String(args.source)))
       const keep = args.keepName !== false, partial = Boolean(args.partial)
       const source = `${dir}\\${stem}.pak`
       if (partial) return { fixedSnapshot: 'placed', originalSnapshot: 'kept', fixed: `${dir}\\${base}_PARTIAL${prio}.pak`, source, original: `${dir}\\${base}_ORIGINAL${prio}.bak_repak`, turnedOff: true, replaced: false, trashed: false }

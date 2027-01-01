@@ -4,13 +4,13 @@ import './custom/buildMark' // repakxtra: test and dev copies color every window
 import './dev/mockBackend' // repakxtra: fake backend for the browser preview, inert in the app
 import React, { lazy, Suspense } from 'react'
 import ReactDOM from 'react-dom/client'
-import App from './App'
+import './custom/windowStyles' // repakxtra: the main window's styles, at their place in the cascade
+import './custom/keyboardClickables' // repakxtra: keyboard use, dialog focus, and F3 work in every window
+import './custom/dialogFocus'
+import './custom/fpsMeter'
 // repakxtra: each secondary window's code loads only in that window, so the main window never parses it
-const VfxUpdaterWindow = lazy(() => import('./custom/vfx/VfxUpdaterWindow')) // repakxtra: in place of the upstream VFX Updater's page
 const GalactaWindow = lazy(() => import('./custom/GalactaWindow')) // repakxtra
-import StartedOk from './custom/startedOk' // repakxtra: an update keeps its rollback until the window has rendered
 import CrashScreen from './custom/CrashScreen' // repakxtra
-import ZipMoveGate from './custom/ZipMove' // repakxtra: a ZIP copy's move to the installed app, in place of the app
 const AssetExplorerPage = lazy(() => import('./modules/asset-explorer/AssetExplorerPage'))
 import './custom/theme.css' // repakxtra: theme for every window, last so it wins the cascade
 import './custom/assetExplorer.css' // repakxtra: the Asset Explorer window in that theme
@@ -35,18 +35,23 @@ if (!rootElement) {
 // Adding one here also means adding it to SECONDARY_WINDOW_ROUTES in
 // index.html, which is what dismisses the splash overlay for them.
 const SECONDARY_WINDOWS: { route: string; view: () => JSX.Element }[] = [
-  { route: 'vfx-updater', view: () => <VfxUpdaterWindow /> }, // repakxtra
   { route: '/galacta', view: () => <GalactaWindow /> }, // repakxtra
   { route: 'asset-explorer', view: () => <AssetExplorerPage /> },
 ]
 
 const secondary = SECONDARY_WINDOWS.find(w => window.location.href.includes(w.route))
-const rootView = secondary ? <Suspense fallback={null}>{secondary.view()}</Suspense> : <App />
-
-ReactDOM.createRoot(rootElement).render(
+const render = (view: React.ReactNode) => ReactDOM.createRoot(rootElement).render(
   <React.StrictMode>
-    {/* repakxtra: never a blank window. StartedOk stays inside, so an update that crashes at start still rolls back */}
-    <CrashScreen>{secondary ? rootView : <ZipMoveGate>{rootView}</ZipMoveGate>}{!secondary && <StartedOk />}</CrashScreen>
-
+    {/* repakxtra: never a blank window. MainWindow reports its start inside, so an update that crashes at start still rolls back */}
+    <CrashScreen>{view}</CrashScreen>
   </React.StrictMode>,
 )
+
+const Failed = ({ error }: { error: unknown }): never => { throw error }
+if (secondary) render(<Suspense fallback={null}>{secondary.view()}</Suspense>)
+else import('./mainWindow').then(async ({ default: MainWindow, launchCode }) => {
+  // what this start shows first is here before the first render, so it never shows an empty tab
+  const needed = launchCode()
+  if (needed.length) await Promise.allSettled(needed)
+  render(<MainWindow />)
+}).catch(error => render(<Failed error={error} />))

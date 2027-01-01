@@ -121,7 +121,8 @@ export function postChain(renderer: InstanceType<typeof THREE.WebGPURenderer>, s
   // Gray dancers have neither glow nor rim masks. Skip their extra targets and blur passes.
   if (!dance) {
     scenePass.setMRT(mrt({ output, emissive: vec4(emissive, output.a), rimMask: vec4(0), normal: vec4(0.5, 0.5, 1, 1) }))
-    for (const t of ['rimMask', 'normal']) scenePass.getTexture(t).type = THREE.UnsignedByteType // 8 bits do: a quarter less memory
+    // three leaves out an output nobody asked a texture for: with no rim lights these two are never drawn
+    if (bands.length) for (const t of ['rimMask', 'normal']) scenePass.getTexture(t).type = THREE.UnsignedByteType // 8 bits do: a quarter less memory
   }
   // the sharpen stage's texture renders this pass inside three's state reset, which clears opaque black: keep it clear
   const drawPass = scenePass.updateBefore.bind(scenePass)
@@ -131,7 +132,8 @@ export function postChain(renderer: InstanceType<typeof THREE.WebGPURenderer>, s
     drawPass(frame)
     renderer.setClearAlpha(alpha)
   }
-  const color = dance ? scenePass.getTextureNode() : showRim(scenePass.getTextureNode('output'), scenePass.getTextureNode('rimMask'), scenePass.getTextureNode('normal'), bands, rim, rimOn)
+  const lit = scenePass.getTextureNode('output')
+  const color = dance ? lit : !bands.length ? vec4(max(lit.rgb, 0), lit.a) : showRim(lit, scenePass.getTextureNode('rimMask'), scenePass.getTextureNode('normal'), bands, rim, rimOn)
   const h0 = Math.max(1, renderer.getDrawingBufferSize(new THREE.Vector2()).y), reach = uniform(1)
   let bloom: Node = vec3(0)
   const targets: { dispose: () => void }[] = [scenePass] // render targets freed on dispose (the shared GPU device outlives the view)
@@ -178,8 +180,20 @@ export function postChain(renderer: InstanceType<typeof THREE.WebGPURenderer>, s
       // A throwaway frame starts the shadow and post pipelines too (an object whose pipeline is not ready is skipped, and the real frame redraws everything)
       pipes.getForRender = (o) => getForRender.call(pipes, o, pending)
       r.setRenderTarget(p.renderTarget); r.setMRT(p.getMRT())
+      // three keeps what it builds by how deep in other passes a scene is drawn, and compileAsync takes it for the outermost: built for the wrong depth, the frame built all of it again
+      const compile = () => {
+        const contexts = (renderer as unknown as { _renderContexts: { get: (t: unknown, m: unknown, depth?: number) => unknown } })._renderContexts, get = contexts.get
+        // a two-sided see-through material is drawn back then front, but compileAsync builds both once its side is two-sided again: left to the frame
+        const twice: { visible: boolean }[] = []
+        ;(scene as InstanceType<typeof THREE.Scene>).traverseVisible((o: InstanceType<typeof THREE.Mesh>) => {
+          if ([o.material].flat().some(m => m?.transparent && m.side === THREE.DoubleSide && !m.forceSinglePass)) twice.push(o)
+        })
+        for (const o of twice) o.visible = false
+        contexts.get = (t, m) => get.call(contexts, t, m, dance ? 1 : 2) // the sharpening's texture draws the scene pass, a dance's output draws it itself
+        try { return r.compileAsync(scene, camera) } finally { contexts.get = get; for (const o of twice) o.visible = true }
+      }
       // Settle every started pipeline even when compileAsync throws, so none still holds a device error scope
-      try { await r.compileAsync(scene, camera); r.setMRT(null); r.setRenderTarget(null); pipeline.render(); await Promise.all(pending) } finally { pipes.getForRender = getForRender; await Promise.allSettled(pending); r.setMRT(null); r.setRenderTarget(null) }
+      try { await compile(); r.setMRT(null); r.setRenderTarget(null); pipeline.render(); await Promise.all(pending) } finally { pipes.getForRender = getForRender; await Promise.allSettled(pending); r.setMRT(null); r.setRenderTarget(null) }
     },
     resize: () => { reach.value = Math.max(1, renderer.getDrawingBufferSize(new THREE.Vector2()).y) / h0 },
     dispose: () => { pipeline.dispose(); targets.forEach(t => t.dispose()) },

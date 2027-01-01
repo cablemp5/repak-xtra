@@ -7,14 +7,6 @@
   <link rel="icon" href="data:,">
   <title>repakxtra</title>
   <style>
-    @font-face {
-      font-family: 'BBH Bartle';
-      src: url('/src/styles/fonts/BBHBartle-Regular.ttf') format('truetype');
-      font-weight: normal;
-      font-style: normal;
-      font-display: swap;
-    }
-
     * {
       margin: 0;
       padding: 0;
@@ -60,7 +52,6 @@
     }
 
     .splash-logo {
-      font-family: 'BBH Bartle', sans-serif;
       font-size: 2.4rem;
       font-weight: 300;
       color: #ffffff;
@@ -213,7 +204,7 @@
       document.documentElement.setAttribute('data-build', BUILD);
       document.querySelector('.splash-build').textContent = BUILD + ' build';
     }
-    var SECONDARY_WINDOW_ROUTES = ['vfx-updater', 'asset-explorer', '/galacta'];
+    var SECONDARY_WINDOW_ROUTES = ['asset-explorer', '/galacta'];
     if (SECONDARY_WINDOW_ROUTES.some(function (route) {
       return window.location.href.includes(route);
     })) {

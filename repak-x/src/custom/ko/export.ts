@@ -14,13 +14,24 @@ export async function buildKo(o: KoBuild): Promise<string> {
   o.step('Writing the colors')
   const stage = await invoke<string>('xtra_ko_stage')
   const asset = await readAsset(o.widgetJson)
+  const stem = koStem(o.name)
+  const paints = o.roles.flatMap(r => {
+    const hex = o.colors.get(r.id)
+    return hex ? r.sites.map(s => ({ export: s.exportIndex, object: asset.Exports[s.exportIndex]?.ObjectName ?? '', path: s.path, rgb: linearOf(hex) })) : []
+  })
+  if (!paints.length) throw new Error('No color was changed, so there is nothing to install.')
+  // written straight into a copy of the game's widget and read back. Null: the steps below do it
+  const direct = await invoke<string | null>('xtra_ko_export', { usmapPath: o.usmapPath, widget: o.widgetRel, paints, base: `${stage}/pack/${stem}` })
+  if (direct) return direct
+  // the editor may have opened the short JSON our own reader gives, and a widget can only be rebuilt from UAssetTool's
+  const whole = await readAsset((await invoke<{ widgetJson: string }>('xtra_ko_load', { usmapPath: o.usmapPath, widget: o.widgetRel, whole: true })).widgetJson)
   let changed = 0
   for (const r of o.roles) {
     const hex = o.colors.get(r.id)
-    if (hex) changed += applyRole(asset, r, linearOf(hex))
+    if (hex) changed += applyRole(whole, r, linearOf(hex))
   }
   if (!changed) throw new Error('No color was changed, so there is nothing to install.')
-  await writeJsonText(`${stage}/json/${o.widgetRel}.json`, JSON.stringify(asset))
+  await writeJsonText(`${stage}/json/${o.widgetRel}.json`, JSON.stringify(whole))
 
   o.step('Rebuilding the widget')
   const built = await invoke<string[]>('vfx_convert_json_to_uassets', { usmapPath: o.usmapPath, inputDir: `${stage}/json`, outputDir: `${stage}/out` })
@@ -32,7 +43,6 @@ export async function buildKo(o: KoBuild): Promise<string> {
   if (unread.length) throw new Error('The rebuilt widget does not read back with the game mappings, so it was not installed.')
 
   o.step('Packing the mod')
-  const stem = koStem(o.name)
   const utoc = await invoke<string>('vfx_pack_to_iostore', { usmapPath: o.usmapPath, inputDir: `${stage}/out`, outputBase: `${stage}/pack/${stem}`, allowedAssets: [`${o.widgetRel}.uasset`] })
 
   return utoc.replace(/\.utoc$/i, '.pak')

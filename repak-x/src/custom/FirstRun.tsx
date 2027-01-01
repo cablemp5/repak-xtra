@@ -10,7 +10,7 @@ import ModSetup from './ModSetup'
 import { useDialogFocus } from './dialogFocus'
 import { setView, type Mod, memberName, modKey, loadoutable, useLoadouts } from './loadoutStore'
 import type { Install } from './InstallPicker'
-import { holdToasts, previewChoice, setPref, upgradePreviewRenderer, useUiPref } from './uiPrefs'
+import { holdToasts, previewChoice, setPref, useUiPref } from './uiPrefs'
 import { open as pick } from '@tauri-apps/plugin-dialog'
 import { OFF_EXT } from './offFiles'
 import nexusBanner from './covers/welcome/nexus.webp'
@@ -22,17 +22,10 @@ import { silhouetteOf } from './silhouettes'
 import { usePreviewUrl, hasPreview, usePreviewVersion, generatePreviews, usePreviewsAvailable } from './previews'
 import { nameKey } from './loadoutIdentity'
 import { plural } from './modName'
+import { ONBOARDED, firstLaunch, resumeStartup } from './firstLaunch'
 import './onboarding.css'
 
 type Alert = ReturnType<typeof useAlert>
-const ONBOARDED = 'repakxtra.onboarded2'
-export const firstLaunch = () => !localStorage.getItem(ONBOARDED)
-
-// A returning player may already have a saved path. Leave it alone until setup starts or is dismissed.
-let resumeStartup: () => void
-const startup = new Promise<void>(resolve => { resumeStartup = resolve })
-export const waitForSetup = () => firstLaunch() ? startup : Promise.resolve()
-
 /** One numbered step (or an icon's row): its number (a check once done), title, text and its action on the right. */
 export function Step({ n, icon, done, title, optional, children, action }: {
   n?: number; icon?: React.ReactNode; done: boolean; title: string; optional?: boolean; children: React.ReactNode; action?: React.ReactNode
@@ -144,7 +137,9 @@ function FirstMod({ mods, details, addFiles, finish }: { mods: Mod[]; details?: 
 }
 
 type Page = 'welcome' | 'setup' | 'loadout'
-export default function FirstRun({ alert, gamePath, installing, onAutoDetect, onPickInstall, onBrowse, mods, details, onAddFiles }: {
+/** `again`: opened from Setup, past the welcome. */
+export default function FirstRun({ again, alert, gamePath, installing, onAutoDetect, onPickInstall, onBrowse, mods, details, onAddFiles }: {
+  again: boolean
   alert: Alert
   gamePath: string
   installing: boolean
@@ -153,10 +148,10 @@ export default function FirstRun({ alert, gamePath, installing, onAutoDetect, on
   onBrowse: () => Promise<string | undefined>
   mods: Mod[]
   details?: Record<string, Details | undefined>
-  onAddFiles: (paths: string[], asMods?: boolean) => Promise<void>
+  onAddFiles: (paths: string[], asMods?: boolean) => Promise<unknown>
 }) {
-  const [open, setOpen] = useState(firstLaunch)
-  const [at, setAt] = useState<Page>('welcome')
+  const [open, setOpen] = useState(() => again || firstLaunch())
+  const [at, setAt] = useState<Page>(again ? 'setup' : 'welcome')
   const [busy, setBusy] = useState(false)
   const setupBusy = useCallback((working: boolean) => {
     if (working) resumeStartup()
@@ -175,7 +170,6 @@ export default function FirstRun({ alert, gamePath, installing, onAutoDetect, on
   const atNow = useRef(at)
   atNow.current = at
   useEffect(() => {
-    if (!firstLaunch()) void upgradePreviewRenderer()
     const show = () => { setAt('setup'); setOpen(true) }
     window.addEventListener('repakxtra-first-run', show)
     return () => window.removeEventListener('repakxtra-first-run', show)

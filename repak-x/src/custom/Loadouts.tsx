@@ -23,7 +23,7 @@ import { brokenShown } from './uiPrefs'
 import { RECENTLY_DELETED } from './showInLibrary'
 import { defaultName } from './smartGroups'
 import { heroOfName } from './heroFilter'
-import { fixInVfxWindow } from './vfx/handoff'
+import { fixInUpdater } from './vfx/handoff'
 import { GAME_RUNNING } from './keepOne'
 
 export type LoadoutProps = {
@@ -209,9 +209,12 @@ export async function runChanges(p: LoadoutProps, l: Loadout, changes: Mod[], ve
     }
     const risky = flagged.filter(v => v.kind === 'risky').map(v => nameKey(v.path))
     const broken = flagged.filter(v => v.kind === 'broken').map(v => nameKey(v.path))
-    const vfx = flagged.filter(v => v.kind === 'vfx').map(v => nameKey(v.path))
+    const actionable = flagged.filter(v => v.kind === 'vfx' && !v.usmapWait)
+    const vfx = actionable.map(v => nameKey(v.path))
+    const waiting = flagged.filter(v => v.kind === 'vfx' && v.usmapWait).map(v => nameKey(v.path))
     if (vfx.length) p.alert.warning('Made for the old game files', `${vfx.join(', ')} ${vfx.length === 1 ? 'is a VFX, UI, or material mod' : 'are VFX, UI, or material mods'} from before the last game update. The Mod Updater rebuilds ${vfx.length === 1 ? 'it' : 'them'}.`,
-      { duration: 15000, action: { label: 'Open Mod Updater', onClick: () => void fixInVfxWindow(flagged.filter(v => v.kind === 'vfx').map(v => v.path), false, true) } })
+      { duration: 15000, action: { label: 'Open Mod Updater', onClick: () => fixInUpdater(actionable.map(v => v.path), false, true) } })
+    if (waiting.length) p.alert.info('Waiting for mappings', `${waiting.join(', ')} ${waiting.length === 1 ? 'needs' : 'need'} the new game mappings before the Mod Updater can rebuild ${waiting.length === 1 ? 'it' : 'them'}.`)
     if (risky.length) p.alert.warning('May crash the game', `${risky.join(', ')} ${risky.length === 1 ? 'is a Blueprint mod' : 'are Blueprint mods'} from before the last game update. If the game crashes, turn ${risky.length === 1 ? 'it' : 'them'} off and look for an updated version.`, { duration: 15000 })
     if (broken.length) p.alert.warning('Will not work in this game version', `${broken.join(', ')} ${broken.length === 1 ? 'replaces' : 'replace'} game files an update renamed or removed.`, { duration: 15000 })
     const mine = looksOf(after, details, l)

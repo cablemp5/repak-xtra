@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Maximize2, FileArchive, FileMusic, Image, Layers, RefreshCw, Crosshair } from 'lucide-react'
+import { Maximize2, FileArchive, FileMusic, Image, Layers, CircleArrowUp, Crosshair } from 'lucide-react'
 import { useDialogFocus } from './dialogFocus'
 import CustomDropdown from '../components/CustomDropdown'
 import './guides.css'
@@ -23,11 +23,11 @@ const guides = {
       ['Pick groups', 'pick', 'Each group becomes one loadout. Untick any groups you want to leave in Library.'],
       ['Create', 'create', 'Keep Generate previews checked if you want pictures, then click Create. Switch each group on or off in Loadouts.'],
     ] },
-  updater: { title: 'Mod Updater', icon: RefreshCw,
+  updater: { title: 'Mod Updater', icon: CircleArrowUp,
     steps: [
-      ['Select', 'select', 'Select a mod in the list. If it’s missing, open Advanced and choose its .utoc file.'],
-      ['Update', 'update', 'Click Update at the bottom right. Check the number on the button before you start.'],
-      ['Check results', 'report', 'Expand the result to see what changed. If the fix failed, check for a newer version from the author.'],
+      ['Update', 'select', 'After a game patch, Loadouts tells you when mods need an update. Click Update. If the game is open, it starts once you close it.'],
+      ['Wait', 'update', 'Keep using the app while your mods update. A green check means they’re ready to play.'],
+      ['If one fails', 'report', 'It is left as it is. Click See which, then get a new version from the mod author.'],
     ] },
   ko: { title: 'KO Editor', icon: Crosshair,
     steps: [
@@ -45,6 +45,7 @@ const guides = {
 type Topic = keyof typeof guides
 
 type GuideContext = { hasMods?: boolean }
+const topicOf = (event: Event): Topic => event instanceof CustomEvent && Object.keys(guides).includes(event.detail) ? event.detail : 'install'
 
 const topics = (Object.keys(guides) as Topic[]).map(value => {
   const { title, icon: Icon } = guides[value]
@@ -94,15 +95,16 @@ function Demo({ topic, hasMods, large, enlarge }: GuideContext & { topic: Topic;
   </section>
 }
 
-export function Guides(context: GuideContext) {
+/** `asked`: the event that opened it first. */
+export default function Guides({ asked, ...context }: GuideContext & { asked: Event }) {
   const [large, enlarge] = useState<number | null>(null)
-  const [open, show] = useState(false)
-  const [topic, choose] = useState<Topic>('install')
+  const [open, show] = useState(true)
+  const [topic, choose] = useState<Topic>(() => topicOf(asked))
   const close = () => show(false)
   const focus = useDialogFocus(open, close)
   useEffect(() => {
     const launch = (event: Event) => {
-      choose(event instanceof CustomEvent && Object.keys(guides).includes(event.detail) ? event.detail : 'install')
+      choose(topicOf(event))
       enlarge(null)
       show(true)
     }

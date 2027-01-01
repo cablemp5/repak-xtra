@@ -55,6 +55,7 @@ const ro = new ResizeObserver(() => {
 
 /** Watches the bar once it is in the page (the Library mounts after startup). */
 const attach = () => {
+  if (watched?.isConnected) return // every change to the page asks: only a missing bar is looked for
   const bar = document.querySelector<HTMLElement>('.bulk-actions-toolbar')
   if (!bar || bar === watched) return
   if (watched) ro.unobserve(watched)

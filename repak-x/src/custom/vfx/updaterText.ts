@@ -1,46 +1,89 @@
 // the Mod Updater's plain sentences, kept pure so a check can read their wording
+import type { Progress } from './handoff'
 
 export const plural = (n: number, word: string, many = `${word}s`) => `${n.toLocaleString()} ${n === 1 ? word : many}`
 
-/** A run's length, read at a glance: 42 s, 1 min 24 s */
-export const took = (ms: number) => {
-  const sec = Math.max(1, Math.round(ms / 1000)), min = Math.floor(sec / 60), rest = sec % 60
-  const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
-  return min ? `${unit(min, 'minute')}${rest ? ` ${unit(rest, 'second')}` : ''}` : unit(sec, 'second')
+export const needHead = (n: number) => `${plural(n, 'mod')} ${n === 1 ? 'needs' : 'need'} an update`
+/** The game's last update as a short month and day */
+export const patchDay = (updated: number) => new Date(updated * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+/** `updated`: when the game last updated (seconds), 0 when not known. `turnsOff`: some can only be turned off. */
+export const needLine = (n: number, updated: number, turnsOff: boolean) =>
+  `${n === 1 ? 'It' : 'They'} may crash the game${updated ? ` after the ${patchDay(updated)} patch` : ''}.${
+    !turnsOff ? '' : n === 1 ? ' If it cannot be repaired, it is turned off.' : ' Any that cannot be repaired are turned off.'}`
+
+export const WAITS = "The game's new files are not out yet. They usually arrive within a day."
+export const PARTLY = 'Some mod files were left out.'
+
+export function omittedText({ left, ownGame, animations }: { left: number; ownGame: number; animations: number }): string {
+  return [
+    left && `Left out ${plural(left, 'Niagara file')} made for an older game build. The game uses its own effects for those files for now.`,
+    ownGame && `Could not carry ${plural(ownGame, 'Niagara file')}. The game uses its own effects for those files.`,
+    animations && `Left out ${plural(animations, 'Animation Blueprint')} made for an older game build. The game uses its own for those files.`,
+  ].filter(Boolean).join(' ')
 }
 
-/** While Try again reads the mods folder again: how far it is, once the backend says. */
-export const readingText = (p?: { done: number; total: number }) =>
-  p && p.total ? `Reading the mods folder again: ${p.done.toLocaleString()} of ${p.total.toLocaleString()} ${p.total === 1 ? 'mod' : 'mods'}` : 'Reading the mods folder again…'
-
-/** What that read found: nothing left unread, or how many places still cannot be read. */
-export const readResult = (problems: number) =>
-  problems ? `Read again. ${plural(problems, 'place')} in the mods folder still could not be read. The Log names ${problems === 1 ? 'it' : 'them'}.` : 'Read again. Every mod in the folder was read.'
-
-export type BatchCounts = { total: number; fixed: number; partial: number; failed: number; refused: number; waiting: number; turnedOff: number; cancelled: number; nothing?: number }
-/** The line after a batch: "3 of 5 mods updated, 1 failed, in 2 minutes 4 seconds." A partial update counts as updated. */
-export function batchText(c: BatchCounts, ms: number) {
-  const parts = [
-    `${c.fixed === c.total ? plural(c.fixed, 'mod') : `${c.fixed} of ${plural(c.total, 'mod')}`} updated`,
-    c.nothing ? `${c.nothing} had nothing to update` : '', c.failed ? `${c.failed} failed` : '', c.refused ? `${c.refused} not updated` : '', c.waiting ? `${c.waiting} waiting for game mappings` : '',
-    c.turnedOff ? `${c.turnedOff} taken out of the game so ${c.turnedOff === 1 ? 'it' : 'they'} cannot crash it` : '', c.cancelled ? `${c.cancelled} cancelled` : '',
-  ].filter(Boolean)
-  return `${parts.join(', ')}${parts.length > 1 ? ',' : ''} in ${took(ms)}.`
+/** What became of `n` mods that can't be updated, and the one thing to do about them. */
+export function cantText(n: number, off = 0, risky = 0): string {
+  const one = n === 1
+  return [
+    off === n ? (one ? 'It would crash your game, so it was turned off.' : 'They would crash your game, so they were turned off.')
+      : off ? 'Mods that would crash your game were turned off. The rest were left as they are.'
+        : one ? 'It was left as it is.' : 'They were left as they are.',
+    risky && `${risky === n ? (one ? 'It' : 'They') : risky} may crash your game.`,
+    'Get a new version from the mod author.',
+  ].filter(Boolean).join(' ')
 }
-/** The batch ended with something the user should look at: a failure, a refusal, or a stop. */
-export const batchProblem = (c: BatchCounts) => Boolean(c.failed || c.refused || c.cancelled)
+
+type Said = { tone: 'run' | 'ok' | 'need'; head: string; sub: string }
+/** What the banner and the page say about a run. The number counts mods, never steps. */
+export function progressText(p: Progress): Said {
+  const { total, fixed = 0, partial = 0, waiting = 0, failed = 0, off = 0, risky = 0, retry = 0 } = p
+  const waits = waiting && `${waiting === total ? (waiting === 1 ? 'It waits' : 'They wait') : `${waiting} ${waiting === 1 ? 'waits' : 'wait'}`} for the game's new files.`
+  const left = partial && PARTLY
+  const updated = partial
+    ? (total === 1 ? 'Your mod is partially updated' : [fixed > partial && `${plural(fixed - partial, 'mod')} updated`, `${fixed > partial ? partial : plural(partial, 'mod')} partially updated`].filter(Boolean).join(', '))
+    : total === 1 ? 'Your mod is updated' : `${plural(fixed, 'mod')} updated`
+  switch (p.phase) {
+    case 'game': return { tone: 'run', head: 'Waiting for the game to close', sub: 'The update starts by itself after that.' }
+    case 'running': return { tone: 'run', head: total === 1 ? 'Updating your mod' : `Updating ${p.at} of ${total}`, sub: p.name ?? '' }
+    case 'done': return {
+      tone: 'ok', sub: [left, waits].filter(Boolean).join(' ') || 'You are ready to play.',
+      head: fixed ? updated : waiting ? 'No mods were changed' : total === 1 ? 'Your mod is up to date' : `All ${total} mods are up to date`,
+    }
+    case 'failed': return {
+      tone: 'need',
+      head: failed ? (fixed ? `${updated}, ${failed} can't be updated` : `${total === 1 ? 'Your mod' : plural(failed, 'mod')} can't be updated`)
+        : `${fixed ? `${updated}, ${retry}` : total === 1 ? 'Your mod' : plural(retry, 'mod')} still ${retry === 1 ? 'needs' : 'need'} an update`,
+      sub: [failed && cantText(failed, off, risky), failed && retry && `${retry} still ${retry === 1 ? 'needs' : 'need'} an update.`, !failed && retry && p.why, left, waits].filter(Boolean).join(' '),
+    }
+    case 'blocked': return { tone: 'need', head: 'The update did not start', sub: p.why ?? '' }
+    default: return { tone: 'run', head: 'Getting ready', sub: p.why ?? `${plural(total, 'mod')} to update` }
+  }
+}
 
 if (import.meta.env.DEV) {
-  const none = { total: 1, fixed: 1, partial: 0, failed: 0, refused: 0, waiting: 0, turnedOff: 0, cancelled: 0 }
-  console.assert(readingText() === 'Reading the mods folder again…' && readingText({ done: 0, total: 0 }) === 'Reading the mods folder again…', 'reading, no count yet')
-  console.assert(readingText({ done: 8, total: 1200 }) === 'Reading the mods folder again: 8 of 1,200 mods', 'reading, with the count', readingText({ done: 8, total: 1200 }))
-  console.assert(readingText({ done: 1, total: 1 }) === 'Reading the mods folder again: 1 of 1 mod', 'one mod is singular', readingText({ done: 1, total: 1 }))
-  console.assert(readResult(0) === 'Read again. Every mod in the folder was read.', 'a clean read says so')
-  console.assert(readResult(1) === 'Read again. 1 place in the mods folder still could not be read. The Log names it.', 'one place left', readResult(1))
-  console.assert(readResult(3).includes('3 places') && readResult(3).endsWith('names them.'), 'places left')
-  console.assert(batchText(none, 42_000) === '1 mod updated in 42 seconds.', 'all updated', batchText(none, 42_000))
-  console.assert(batchText({ ...none, total: 5, fixed: 3, partial: 1, failed: 1, refused: 1 }, 124_000) === '3 of 5 mods updated, 1 failed, 1 not updated, in 2 minutes 4 seconds.', 'mixed', batchText({ ...none, total: 5, fixed: 3, partial: 1, failed: 1, refused: 1 }, 124_000))
-  console.assert(batchText({ ...none, total: 2, fixed: 2, partial: 2 }, 5_000) === '2 mods updated in 5 seconds.', 'partial updates count as updated')
-  console.assert(batchText({ ...none, total: 2, nothing: 1 }, 43_000) === '1 of 2 mods updated, 1 had nothing to update, in 43 seconds.', 'nothing to update is named', batchText({ ...none, total: 2, nothing: 1 }, 43_000))
-  console.assert(!batchProblem(none) && batchProblem({ ...none, failed: 1 }) && batchProblem({ ...none, cancelled: 1 }) && !batchProblem({ ...none, waiting: 1 }), 'which endings are a problem')
+  const say = (p: Partial<Progress>) => { const t = progressText({ phase: 'done', total: 5, ...p }); return `${t.head} | ${t.sub}` }
+  const is = (got: string, want: string) => console.assert(got === want, 'updater text', got)
+  is(needHead(1), '1 mod needs an update')
+  is(needHead(5), '5 mods need an update')
+  const day = new Date(2026, 11, 19, 12).getTime() / 1000
+  is(needLine(5, day, false), 'They may crash the game after the Dec 19 patch.')
+  is(needLine(1, 0, true), 'It may crash the game. If it cannot be repaired, it is turned off.')
+  is(say({ phase: 'running', at: 3, name: 'Lime' }), 'Updating 3 of 5 | Lime')
+  is(say({ fixed: 5 }), '5 mods updated | You are ready to play.')
+  is(say({ fixed: 2, total: 2, partial: 1 }), '1 mod updated, 1 partially updated | Some mod files were left out.')
+  is(say({ fixed: 1, total: 2, partial: 1, waiting: 1 }), "1 mod partially updated | Some mod files were left out. 1 waits for the game's new files.")
+  is(say({ fixed: 1, total: 1 }), 'Your mod is updated | You are ready to play.')
+  is(say({ fixed: 1, total: 1, partial: 1 }), 'Your mod is partially updated | Some mod files were left out.')
+  is(omittedText({ left: 0, ownGame: 0, animations: 2 }), 'Left out 2 Animation Blueprints made for an older game build. The game uses its own for those files.')
+  is(say({}), 'All 5 mods are up to date | You are ready to play.')
+  is(say({ total: 2, waiting: 2 }), "No mods were changed | They wait for the game's new files.")
+  const fails = (p: Partial<Progress>) => say({ phase: 'failed', ...p })
+  is(fails({ failed: 2, fixed: 3 }), "3 mods updated, 2 can't be updated | They were left as they are. Get a new version from the mod author.")
+  is(fails({ failed: 1, total: 1 }), "Your mod can't be updated | It was left as it is. Get a new version from the mod author.")
+  is(fails({ failed: 2, fixed: 3, off: 1, risky: 1 }), "3 mods updated, 2 can't be updated | Mods that would crash your game were turned off. The rest were left as they are. 1 may crash your game. Get a new version from the mod author.")
+  is(fails({ failed: 1, fixed: 4, off: 1 }), "4 mods updated, 1 can't be updated | It would crash your game, so it was turned off. Get a new version from the mod author.")
+  is(fails({ retry: 2, fixed: 3, why: 'No internet.' }), '3 mods updated, 2 still need an update | No internet.')
+  is(fails({ retry: 1, total: 1, why: 'No internet.' }), 'Your mod still needs an update | No internet.')
+  is(fails({ failed: 1, retry: 1, fixed: 2, waiting: 1, why: 'No internet.' }), "2 mods updated, 1 can't be updated | It was left as it is. Get a new version from the mod author. 1 still needs an update. 1 waits for the game's new files.")
 }

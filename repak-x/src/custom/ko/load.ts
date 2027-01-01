@@ -5,6 +5,7 @@ import { type Material, readMaterial, readWidget } from './model'
 import { type Images, type Scene, KO_FONT, makeScene } from './render'
 import { readAsset } from './export'
 import { APP_NAME } from '../edition'
+import { rest } from '../idlePause'
 
 export type Hero = { id: string; name: string; widget: string }
 export type Loaded = { hero: Hero; scene: Scene; widgetJson: string }
@@ -20,6 +21,17 @@ export async function usmapPath(): Promise<string> {
 /** The widget names come from the containers. Resolving the converter's mappings need not hold them up. */
 export function editorInputs() {
   return { mappings: usmapPath(), heroes: invoke<Hero[]>('xtra_ko_heroes', { usmapPath: null }) }
+}
+
+/** One start per mods folder, shared by everyone who asks. A failed one is let go, so the next to ask reads again. */
+export function sharedInputs() {
+  let kept: { folder: string; inputs: ReturnType<typeof editorInputs> } | null = null
+  return (folder: string) => {
+    if (kept?.folder === folder) return kept.inputs
+    const made = kept = { folder, inputs: editorInputs() }
+    Promise.all([made.inputs.mappings, made.inputs.heroes]).catch(() => { if (kept === made) kept = null })
+    return made.inputs
+  }
 }
 
 /** A mod's small directory tells us which stock scene to start while its colors are being read. */
@@ -44,10 +56,24 @@ export async function readOpening(path: string, inputs: ReturnType<typeof editor
   return { heroId: hero.id, roles: m.roles, ownParts: m.ownParts }
 }
 
-const cache = new Map<string, Promise<Loaded>>() // heroes opened this session, by hero and USMAP, shared while they load
-export const heroCached = (hero: Hero, usmap: string) => cache.has(`${hero.id}|${usmap}`)
+const MOST = 384 * 1024 * 1024 // decoded pictures kept for heroes opened before: about three heroes
+type Entry = { task: Promise<Loaded>; loaded?: Loaded; bytes: number }
+const cache = new Map<string, Entry>() // by hero and USMAP, shared while they load, the last opened at the end
+// let go, but never closed: the editor or a recording may still draw it, and a hero opened again reuses it
+const released = new Map<string, WeakRef<Loaded>>()
+const release = (key: string, e: Entry) => { if (e.loaded) { cache.delete(key); released.set(key, new WeakRef(e.loaded)) } }
+function trim() {
+  let bytes = [...cache.values()].reduce((n, e) => n + e.bytes, 0), left = cache.size
+  for (const [key, e] of cache) {
+    if (bytes <= MOST || !--left) return // the last opened stays, however large
+    bytes -= e.bytes
+    release(key, e)
+  }
+}
+rest.subscribe(() => { if (rest.resting()) cache.forEach((e, key) => release(key, e)) }) // the game has the memory
+export const heroCached = (hero: Hero, usmap: string) => { const key = `${hero.id}|${usmap}`; return cache.has(key) || Boolean(released.get(key)?.deref()) }
 /** Drops a hero's cached load (the game updated under it): the next loadHero reads the game again. */
-export const forgetHero = (id: string) => { for (const k of cache.keys()) if (k.startsWith(`${id}|`)) cache.delete(k) }
+export const forgetHero = (id: string) => { for (const m of [cache, released]) for (const k of m.keys()) if (k.startsWith(`${id}|`)) m.delete(k) }
 
 /** Where a load is: the backend's three slow steps (xtra_ko.rs ko-progress), then the textures read here, counted. */
 export type Progress = { step: 1 | 2 | 3 | 4; at: number; done?: number; total?: number }
@@ -64,16 +90,24 @@ export async function readFiles(r: { materials: [string, string][]; textures: [s
   await Promise.all([...m, ...t])
 }
 
-/** A hero's prompt, read once per session. A second caller while it loads waits on the same read (no progress for it). */
+/** A hero's prompt, kept while there is room. A second caller while it loads waits on the same read (no progress for it). */
 export function loadHero(hero: Hero, usmap: string, onProgress: (p: Progress) => void): Promise<Loaded> {
   const key = `${hero.id}|${usmap}`
-  let p = cache.get(key)
-  if (!p) {
-    p = read(hero, usmap, onProgress)
-    cache.set(key, p)
-    p.catch(() => { if (cache.get(key) === p) cache.delete(key) }) // a failed read is tried again next time
+  let e = cache.get(key)
+  if (e) cache.delete(key)
+  else {
+    const still = released.get(key)?.deref()
+    released.delete(key)
+    const mine: Entry = e = { task: still ? Promise.resolve(still) : read(hero, usmap, onProgress), bytes: 0 }
+    mine.task.then(l => {
+      mine.loaded = l
+      l.scene.images.forEach(i => { mine.bytes += i.width * i.height * 4 })
+      trim()
+    }, () => { if (cache.get(key) === mine) cache.delete(key) }) // a failed read is tried again next time
   }
-  return p
+  cache.set(key, e)
+  trim()
+  return e.task
 }
 
 async function read(hero: Hero, usmap: string, onProgress: (p: Progress) => void): Promise<Loaded> {

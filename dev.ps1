@@ -21,29 +21,28 @@ $env:PATH = "$env:USERPROFILE\.cargo\bin;${env:ProgramFiles(x86)}\Microsoft Visu
 if (Get-Process repakxtra, REPAK-X -ErrorAction SilentlyContinue) { throw 'Close the running repakxtra first: the app runs one copy at a time.' }
 # The backend copies UAssetTool from here into the debug folder (repak-x\build.rs); publish it once if it is missing
 $uat = 'target\uassettool\UAssetTool.dll'
-$cli = 'target\uassettool-cli\UAssetTool.exe'
-# either one missing (a publish that failed halfway), or older than a patch (a new or changed fix)
+# missing, or older than a patch (a new or changed fix)
 $stale = { param($f) -not (Test-Path $f) -or (Get-ChildItem uassettool-patches\*.patch | Where-Object LastWriteTime -gt (Get-Item $f).LastWriteTime) }
 # or with no source stamp (the app keys its mod checks on it, uassettool-patches\apply.ps1), or built from another patch
 # set (the other edition: a patch it has and this one lacks changes no timestamp here)
 . .\uassettool-patches\apply.ps1 # with repakxtra's fixes, as build.ps1 builds it
-$src = 'target\uassettool-cli\UAssetTool.source'
+$src = 'target\uassettool\UAssetTool.source'
 $was = @(if (Test-Path $src) { ("$(Get-Content -Raw $src)".Trim()) -split "`r?`n" }) # @(): 5.1 unwraps one line to a string
-if ((& $stale $uat) -or (& $stale $cli) -or $was[0] -ne (Get-UatSourceId)) {
+if ((& $stale $uat) -or $was[0] -ne (Get-UatSourceId)) {
     Use-UatPatches {
         Remove-Item UAssetToolRivals\src\UAssetTool\obj, UAssetToolRivals\src\UAssetTool\bin -Recurse -Force -ErrorAction SilentlyContinue
-        dotnet publish UAssetToolRivals/src/UAssetTool/UAssetToolNative.csproj -c Release -r win-x64 -p:DebugType=none -p:DebugSymbols=false -o target/uassettool
+        dotnet publish UAssetToolRivals/src/UAssetTool/UAssetToolNative.csproj -c Release -r win-x64 -p:FullRuntimeName=Runtime.ServerGC -p:DebugType=none -p:DebugSymbols=false -o target/uassettool
         if ($LASTEXITCODE -ne 0) { throw 'UAssetTool did not build.' }
-        # its command line too (xtra_uat_cli.rs falls back to target\uassettool-cli), from the same patched source
-        Remove-Item UAssetToolRivals\src\UAssetTool\obj, UAssetToolRivals\src\UAssetTool\bin -Recurse -Force -ErrorAction SilentlyContinue
-        dotnet publish UAssetToolRivals/src/UAssetTool/UAssetTool.csproj -c Release -r win-x64 -p:PublishAot=true -p:TrimMode=partial -p:PublishSingleFile=false -p:IlcOptimizationPreference=Speed -p:DebugType=none -p:DebugSymbols=false -o target/uassettool-cli
-        if ($LASTEXITCODE -ne 0) { throw 'The UAssetTool command line did not build.' }
     }
     Write-UatSource
 } elseif ($was.Count -eq 1) { Write-UatSource } # a stamp from before its second line, the read id the app keys its checks on
 # repak-x\build.rs copies these only when it reruns, which an incremental dev build skips: put them beside the debug exe
 New-Item -ItemType Directory -Force target\debug\data | Out-Null
-Copy-Item target\uassettool\UAssetTool.dll target\debug\ -Force
+Copy-Item target\uassettool\UAssetTool.dll, target\uassettool\UAssetTool.source target\debug\ -Force
+# its command line, a small program that runs the UAssetTool.dll beside it: cargo puts it beside the debug exe, the tests use the other
+cargo build -p uasset_app --bin uassettool-cli
+if ($LASTEXITCODE -ne 0) { throw 'The UAssetTool command line did not build.' }
+Copy-Item target\debug\uassettool-cli.exe target\uassettool\ -Force
 Copy-Item repak-x\src\data\character_data.json target\debug\data\ -Force
 # WebView2's debugging port, on this PC only, so tools can screenshot and click through the dev copy; the stable and test
 # copies never open it

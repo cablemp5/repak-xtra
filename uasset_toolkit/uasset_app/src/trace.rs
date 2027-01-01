@@ -1,7 +1,7 @@
 //! Carry the scan miss to the thread that actually starts the tool.
 use std::future::Future;
 use std::path::Path;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 static TIMING: LazyLock<bool> = LazyLock::new(|| {
     if std::env::var_os("REPAKXTRA_TIMING").is_none() {
@@ -31,6 +31,20 @@ struct Miss {
 
 tokio::task_local! {
     static MISS: Arc<Miss>;
+}
+
+/// the mod the updater is on, for the calls it makes from the window, which carry no mod
+static WORKING_ON: Mutex<String> = Mutex::new(String::new());
+
+pub fn working_on(path: &Path) {
+    if *TIMING {
+        *WORKING_ON.lock().unwrap_or_else(|e| e.into_inner()) = name(path);
+    }
+}
+
+fn unnamed() -> String {
+    let on = WORKING_ON.lock().unwrap_or_else(|e| e.into_inner());
+    if on.is_empty() { "-".into() } else { on.clone() }
 }
 
 fn name(path: &Path) -> String {
@@ -69,7 +83,7 @@ pub fn listing<T>(path: &Path, reason: &'static str, work: impl FnOnce() -> T) -
 
 pub fn cli(action: &str, pid: u32) {
     if *TIMING {
-        let miss = MISS.try_with(Arc::clone).unwrap_or_else(|_| Arc::new(Miss { name: "-".into(), reason: "uncached-request" }));
+        let miss = MISS.try_with(Arc::clone).unwrap_or_else(|_| Arc::new(Miss { name: unnamed(), reason: "uncached-request" }));
         eprintln!("{} pid={pid}", line("cli", action, &miss));
     }
 }
@@ -89,7 +103,7 @@ fn dll_line(json: &str) -> String {
             "idle" | "collect" => "maintenance",
             _ => "uncached-request",
         };
-        Arc::new(Miss { name: name(Path::new(r.mod_path.as_deref().or(r.file_path.as_deref()).unwrap_or("-"))), reason })
+        Arc::new(Miss { name: r.mod_path.as_deref().or(r.file_path.as_deref()).map_or_else(unnamed, |p| name(Path::new(p))), reason })
     });
     line("dll", &r.action, &miss)
 }

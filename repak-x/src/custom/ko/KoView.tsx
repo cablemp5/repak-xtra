@@ -1,13 +1,12 @@
 // repakxtra: loaded when its view first opens: most launches never open it
-import { lazy, Suspense, useState } from 'react'
+import { useState } from 'react'
 import type { KoEditorProps } from './KoEditor'
+import { KoEditor } from '../laterScreens'
 import { useView } from '../loadoutStore'
-
-const KoEditor = lazy(() => import('./KoEditor'))
 
 export default function KoView(p: KoEditorProps) {
   const shown = useView() === 'ko'
   const [seen, setSeen] = useState(shown)
   if (shown && !seen) setSeen(true)
-  return seen ? <Suspense fallback={null}><KoEditor {...p} /></Suspense> : null
+  return seen ? <KoEditor {...p} /> : null
 }

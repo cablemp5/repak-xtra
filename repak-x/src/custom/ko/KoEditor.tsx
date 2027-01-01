@@ -1,5 +1,5 @@
 // repakxtra: the KO Editor view: pick a hero, watch its KO prompt, change its colors, then install
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Download, Lock, Pause, RotateCcw, Search } from 'lucide-react'
 import ColorPicker, { RAINBOW, hexToHsv, hsvToHex } from './ColorPicker'
@@ -11,10 +11,11 @@ import { readLoadouts, useView, writeLoadouts } from '../loadoutStore'
 import { useKoHeroPortraits } from './portraits'
 import { cue } from '../sounds'
 import { modalOpen } from '../dialogFocus'
+import { rest } from '../idlePause'
 import { type Role, colorsFrom, hexOf, shiftHue } from './model'
-import { draw, duration, frameFor } from './render'
+import { type Phase, draw, duration, frameFor } from './render'
 import { type KoStep, buildKo, koStem } from './export'
-import { type Hero, type Loaded, type Progress, editorInputs, forgetHero, heroCached, loadHero, readOpening, usmapPath } from './load'
+import { type Hero, type Loaded, type Progress, forgetHero, heroCached, loadHero, readOpening, sharedInputs, usmapPath } from './load'
 import sceneBackground from './scene-background.jpg'
 import { randomizeColors } from './randomize'
 import RandomizeButton from './RandomizeButton'
@@ -23,7 +24,7 @@ import ConfirmRow from '../ConfirmRow'
 import { heroMatches } from '../heroAliases'
 import './ko.css'
 import { useSkeletonFill } from '../useSkeletonFill'
-import { openVfxWindow } from '../vfx/handoff'
+import { openUpdater } from '../vfx/handoff'
 
 type Saved = Record<string, { colors?: Record<string, string>; name?: string; hue?: number }>
 const STORE = 'repakxtra.koEditor'
@@ -44,9 +45,44 @@ const stepText = (p: Progress, hero: string) => p.step === 1 ? `Finding ${hero}'
     : p.total ? `Loading textures, ${p.done ?? 0} of ${p.total}` : 'Loading textures'
 
 export type KoEditorProps = Pick<LoadoutProps, 'alert' | 'blocked'> & {
+  /** The mods folder, '' when none is set, null while it is still being read */
+  folder: string | null
   onInstall: (path: string) => Promise<void>
   /** Puts the made mod in place of an installed one (Library > More > Replace file): its folder, name, on/off, and loadouts stay */
   onReplace: (oldPath: string, path: string) => Promise<void>
+}
+
+type Clock = { show: (t: number) => void; glide: (t: number) => void }
+/** The slider and the phase names. Holds the time itself, so playing renders this and not the whole editor. */
+function Timeline({ ref, ready, phases, total, gaps, onSeek }: { ref: Ref<Clock>; ready: boolean; phases: Phase[]; total: number; gaps: string; onSeek: (t: number) => void }) {
+  const [time, setTime] = useState(0)
+  const range = useRef<HTMLInputElement>(null)
+  useImperativeHandle(ref, () => ({
+    show: setTime,
+    /** The slider and its filled part, set on the element itself: through React state it moved in steps. */
+    glide: t => {
+      const el = range.current
+      if (!el) return
+      const v = Math.min(t, total)
+      el.value = String(v)
+      el.style.setProperty('--ko-at', `${(v / total) * 100}%`)
+    },
+  }), [total])
+  return (
+    <div className={`ko-timeline${ready ? '' : ' is-loading'}`}>
+      {!ready && <span className="ko-track-wait" aria-hidden />}
+      <input ref={range} type="range" min={0} max={total} step={0.001} defaultValue={0} disabled={!ready} aria-label="Time"
+        aria-valuetext={`${phases.find(ph => time >= ph.start && time < ph.start + ph.length)?.label ?? 'End'}, ${time.toFixed(1)} seconds`}
+        onChange={e => onSeek(Number(e.target.value))} style={{ '--ko-gaps': gaps } as React.CSSProperties} />
+      <div className="ko-phases" aria-hidden>
+        {!ready && <span className="ko-phase-wait">Waiting for timestamps</span>}{/* the labels' place while it loads */}
+        {phases.map(ph => (
+          <button key={ph.label} type="button" tabIndex={-1} style={{ flexGrow: ph.length }} className={time >= ph.start && time < ph.start + ph.length ? 'is-now' : ''}
+            onClick={() => onSeek(ph.start + 0.001)}>{ph.label}</button>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 export default function KoEditor(p: KoEditorProps) {
@@ -57,7 +93,9 @@ export default function KoEditor(p: KoEditorProps) {
   return <div className="ko" hidden={!shown}><Editor {...p} shown={shown} /></div>
 }
 
-function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps & { shown: boolean }) {
+const starting = () => ({ step: "Getting the game's property layout", at: Date.now() })
+
+function Editor({ folder, onInstall, onReplace, alert, blocked, shown }: KoEditorProps & { shown: boolean }) {
   const [usmap, setUsmap] = useState<string | null>(null)
   const [heroes, setHeroes] = useState<Hero[] | null>(null)
   const portrait = useKoHeroPortraits(heroes)
@@ -68,7 +106,7 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
   const [loading, setLoading] = useState<{ hero: Hero; since: number } | null>(null)
   const [progress, setProgress] = useState<Progress | null>(null)
   // the editor starting: the game's property layout, then the heroes in the game files (no counts: the bar creeps)
-  const [init, setInit] = useState<{ step: string; at: number } | null>(() => ({ step: "Getting the game's property layout", at: Date.now() }))
+  const [init, setInit] = useState<{ step: string; at: number } | null>(starting)
   const first = useRef(true) // the first hero after starting: its bar goes on from where starting left it
   const [, setNow] = useState(0)
   const [opening, setOpening] = useState<{ name: string; since: number } | null>(null) // Open in KO Editor: the mod being read
@@ -83,7 +121,7 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
   const [playing, setPlaying] = useState(true)
   const [speed, setSpeed] = useState(0.5)
   const kills = 4
-  const [time, setTime] = useState(0)
+  const clock = useRef<Clock>(null)
   const [sceneBg, setSceneBg] = useState(() => localStorage.getItem(`${STORE}.background`) === 'scene')
   const [backdrop, setBackdrop] = useState<HTMLImageElement | null>(null)
   useEffect(() => {
@@ -134,8 +172,8 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
   const heroNow = useRef(heroId)
   heroNow.current = heroId
   const openRun = useRef(0) // the newest open: an older one still reading drops its result
-  const inputs = useRef<ReturnType<typeof editorInputs> | null>(null)
-  const start = () => inputs.current ??= editorInputs()
+  const [inputs] = useState(sharedInputs)
+  const start = () => inputs(folder ?? '')
   const pick = (id: string) => {
     openRun.current++
     setOpening(null); setFromMod(null); setHeroId(id); cue('select')
@@ -180,17 +218,31 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
     if (list.some(l => l.on.some(k => /\.utoc$/i.test(k)))) writeLoadouts(list.map(l => ({ ...l, on: l.on.map(fix), scope: l.scope.map(fix) })))
   }, [])
 
-  // the heroes the installed game has, read once the page is first shown
+  // the page or a mod opened after a failed start: it is tried again
+  const [tries, setTries] = useState(0)
+  useEffect(() => { if (shown && listError) setTries(n => n + 1) }, [shown, openRequest]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the heroes the installed game has, read once the page is first shown and again for another mods folder
+  const readFrom = useRef<string | null>(null)
   useEffect(() => {
+    if (folder === null) return
     let on = true
-    const { mappings, heroes } = start()
+    if (readFrom.current !== null && readFrom.current !== folder) { // nothing read from the other folder's game stays
+      openRun.current++
+      setOpening(null); setFromMod(null); setTaken(null); setAskReplace(null); source.current = {}
+      heroes?.forEach(h => forgetHero(h.id))
+      setHeroes(null); setUsmap(null); setLoaded(null); setLoading(null); setLoadError(null)
+    }
+    readFrom.current = folder
+    setListError(null); setInit(starting())
+    const { mappings, heroes: found } = start()
     const path = mappings.then(u => { if (on) setInit(i => i && { ...i, step: 'Finding the heroes in your game files' }); return u })
-    Promise.all([path, heroes])
+    Promise.all([path, found])
       .then(([u, list]) => { if (on) { setUsmap(u); setHeroes(list); setHeroId(id => (id && list.some(h => h.id === id) ? id : list[0]?.id ?? null)) } })
       .catch(e => on && setListError(String(e)))
       .finally(() => on && setInit(null))
     return () => { on = false }
-  }, [])
+  }, [folder, tries]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const reading = useRef<Promise<void> | null>(null)
   useEffect(() => {
@@ -198,7 +250,7 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
     let on = true
     localStorage.setItem(`${STORE}.hero`, hero.id)
     if (loaded?.hero.id === hero.id) { setLoading(null); setLoadError(null); return }
-    setLoadError(null); setFocus(null); setTime(0)
+    setLoadError(null); setFocus(null); clock.current?.show(0)
     setLoading({ hero, since: Date.now() }); setProgress(null)
     let read = false // a first read of this hero (the bar showed): a ready cue when it lands
     const open = () => {
@@ -246,8 +298,9 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
     const ro = new ResizeObserver(fit); ro.observe(c); fit()
     return () => ro.disconnect()
   }, [])
+  const resting = useSyncExternalStore(rest.subscribe, rest.resting)
   useEffect(() => {
-    if (!scene || !playing || !shown) { paint(); return }
+    if (!scene || !playing || !shown || resting) { paint(); return }
     let raf = 0, last = performance.now(), shownAt = 0
     const tick = (now: number) => {
       // a short beat of rest after the fade out (0.6 s felt slow), then again from the kill
@@ -255,23 +308,14 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
       last = now
       if (timeRef.current > total + 0.15) timeRef.current = 0
       paint()
-      glide(timeRef.current) // the playhead every frame, so it glides
-      if (now - shownAt > 80) { shownAt = now; setTime(timeRef.current) } // the phase names' highlight needs less
+      clock.current?.glide(timeRef.current) // the playhead every frame, so it glides
+      if (now - shownAt > 80) { shownAt = now; clock.current?.show(timeRef.current) } // the phase names' highlight needs less
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [scene, playing, speed, shown, kills, colors, focus, sceneBg, backdrop]) // eslint-disable-line react-hooks/exhaustive-deps
-  const seek = (t: number) => { timeRef.current = t; setTime(t); glide(t); paint() }
-  /** The slider and its filled part, set on the element itself: through React state it moved in steps. */
-  const range = useRef<HTMLInputElement>(null)
-  const glide = (t: number) => {
-    const el = range.current
-    if (!el) return
-    const v = Math.min(t, total)
-    el.value = String(v)
-    el.style.setProperty('--ko-at', `${(v / total) * 100}%`)
-  }
+  }, [scene, playing, speed, shown, resting, kills, colors, focus, sceneBg, backdrop]) // eslint-disable-line react-hooks/exhaustive-deps
+  const seek = (t: number) => { timeRef.current = t; clock.current?.show(t); clock.current?.glide(t); paint() }
 
   useEffect(() => {
     if (!shown) return
@@ -299,7 +343,7 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
       // an install never overwrites a same-named mod (it would make a (1) copy beside it), so the existing one is asked about first
       const stem = koStem(name).toLowerCase()
       const installed = replace ? [] : await invoke<{ path: string }[]>('get_pak_files').catch(() => [])
-      if (heroNow.current !== hero.id) return // another hero picked while the mods were listed: this question is not its own
+      if (heroNow.current !== hero.id || readFrom.current !== folder) return // another hero or folder picked while the mods were listed: this question is not its own
       const from = source.current[hero.id]
       const stemOf = (p: string) => (p.split(/[\\/]/).pop() ?? '').replace(MOD_EXT, '').replace(/(_\d+)?_P$/i, '').toLowerCase()
       const hit = installed.find(m => from?.stem === stem && m.path === from.path) ?? installed.find(m => stemOf(m.path) === stem)
@@ -317,7 +361,7 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
       await (replace ? onReplace(replace, path) : onInstall(path))
     } catch (e) {
       cue('warning'); const why = e instanceof Error ? e.message : String(e)
-      alert.warning('Could not prepare the KO prompt', why, /Mod Updater/.test(why) ? { action: { label: 'Open Mod Updater', onClick: () => { void openVfxWindow() } } } : undefined)
+      alert.warning('Could not prepare the KO prompt', why, /Mod Updater/.test(why) ? { action: { label: 'Open Mod Updater', onClick: openUpdater } } : undefined)
     } finally { setStep(null) }
   }
 
@@ -418,19 +462,7 @@ function Editor({ onInstall, onReplace, alert, blocked, shown }: KoEditorProps &
             aria-label={playing ? 'Pause' : 'Play'} title={playing ? 'Pause (Space)' : 'Play (Space)'}>
             <PauseGlyph /><PlayGlyph />
           </button>
-          <div className={`ko-timeline${scene ? '' : ' is-loading'}`}>
-            {!scene && <span className="ko-track-wait" aria-hidden />}
-            <input ref={range} type="range" min={0} max={total} step={0.001} defaultValue={0} disabled={!scene} aria-label="Time"
-              aria-valuetext={`${phases.find(ph => time >= ph.start && time < ph.start + ph.length)?.label ?? 'End'}, ${time.toFixed(1)} seconds`}
-              onChange={e => { setPlaying(false); seek(Number(e.target.value)) }} style={{ '--ko-gaps': gaps } as React.CSSProperties} />
-            <div className="ko-phases" aria-hidden>
-              {!scene && <span className="ko-phase-wait">Waiting for timestamps</span>}{/* the labels' place while it loads */}
-              {phases.map(ph => (
-                <button key={ph.label} type="button" tabIndex={-1} style={{ flexGrow: ph.length }} className={time >= ph.start && time < ph.start + ph.length ? 'is-now' : ''}
-                  onClick={() => { setPlaying(false); seek(ph.start + 0.001) }}>{ph.label}</button>
-              ))}
-            </div>
-          </div>
+          <Timeline ref={clock} ready={Boolean(scene)} phases={phases} total={total} gaps={gaps} onSeek={t => { setPlaying(false); seek(t) }} />
           <CustomDropdown className="ko-speed" ariaLabel="Playback speed" value={String(speed)} onChange={v => { setSpeed(Number(v)); cue('select') }}
             options={SPEEDS.map(s => ({ value: String(s), label: `${s}x` }))} />
         </div>

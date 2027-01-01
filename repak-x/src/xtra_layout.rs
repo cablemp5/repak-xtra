@@ -1,5 +1,5 @@
 //! repakxtra: May crash from what a game update changed, not from dates. A Blueprint mod carries whole copies of game
-//! classes. When an update gives the game's copy a function, a variable, a widget or a table row the mod's copy lacks,
+//! classes. When an update gives the game's copy a function, a variable or a widget the mod's copy lacks,
 //! or saves an object in a layout the mod's copy no longer reads as, the game's other code reaches for what is not
 //! there and the game can crash. So the mod's copy and the game's current copy of each Blueprint, Widget, DataTable and
 //! StringTable package it replaces are read as JSON through UAssetTool with the game's USMAP and compared (the way
@@ -28,11 +28,8 @@ pub(crate) enum Kind {
     Signature,
     /// The class a Blueprint class derives from
     Parent,
-    Row,
     /// A DataTable's row struct
     RowStruct,
-    /// A StringTable key
-    Key,
     /// An object the package imports. Not a verdict on its own (a mod may drop a reference on purpose)
     Import,
     /// An object the game's current layout reads in the game's copy but not in the mod's: saved for an older layout
@@ -62,17 +59,6 @@ fn has_flag(p: &Value, flag: &str) -> bool {
 
 fn arr(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or(&[])
-}
-
-/// The names `of` each item holds.
-fn names<'a>(items: &'a [Value], of: fn(&Value) -> &Value) -> Vec<&'a str> {
-    items.iter().filter_map(|i| of(i).as_str()).collect()
-}
-
-/// Those of `game` that `ours` lacks, without case.
-fn lacking<'a>(game: &[&'a str], ours: &[&str]) -> impl Iterator<Item = &'a str> {
-    let ours: HashSet<String> = ours.iter().map(|s| s.to_ascii_lowercase()).collect();
-    game.to_vec().into_iter().filter(move |s| !ours.contains(&s.to_ascii_lowercase()))
 }
 
 /// A package's JSON (UAssetTool to_json): its exports and imports, addressed the way the package does (1-based exports,
@@ -253,14 +239,6 @@ pub(crate) fn compare<'a>(game: &'a Value, ours: &'a Value) -> Vec<Finding> {
                         out.push(found(Kind::RowStruct, "row struct", true));
                     }
                 }
-                // Columns are not compared: a row leaves out the values at their default, so no row lists them all. A
-                // changed row struct leaves the mod's table unreadable (Layout) instead
-                let (grows, orows) = (arr(&e["Table"]["Data"]), arr(&oe["Table"]["Data"]));
-                out.extend(lacking(&names(grows, |r| &r["Name"]), &names(orows, |r| &r["Name"])).map(|r| found(Kind::Row, r, false)));
-            }
-            "StringTableExport" => {
-                let keys = |x: &'a Value| names(arr(&x["Table"]["Value"]), |kv| &kv[0]);
-                out.extend(lacking(&keys(e), &keys(oe)).map(|k| found(Kind::Key, k, false)));
             }
             _ => {}
         }
@@ -305,9 +283,7 @@ fn noun(kind: Kind) -> &'static str {
         Kind::Function => "function",
         Kind::Signature => "function signature",
         Kind::Parent => "parent class",
-        Kind::Row => "row",
         Kind::RowStruct => "row struct",
-        Kind::Key => "text key",
         Kind::Import => "import",
         Kind::Layout => "object",
     }
@@ -335,6 +311,9 @@ fn some(names: &[&str]) -> String {
         _ => shown,
     }
 }
+
+/// The May crash reason for a mod with an object of an older game build, which today's mappings read as something else.
+pub(crate) const OLDER_GAME: &str = "Made for an older version of the game. It needs a new version from its author.";
 
 /// The May crash reason for a mod's findings (per package: its name, what the game's copy has that the mod's lacks),
 /// told from the package with the most. None when nothing was found. `before_update`: the mod's file is older than the
@@ -385,6 +364,7 @@ fn is_layout_package(file: &str) -> bool {
     ["bp_", "wbp_", "abp_"].iter().any(|p| stem.starts_with(p)) || stem.ends_with("bp") || ["/blueprints/", "/datatable/", "/stringtable/"].iter().any(|d| f.contains(d))
 }
 
+pub(crate) fn layout_package(file: &str) -> bool { is_layout_package(file) } // stamp:skip
 /// Whether a package's JSON holds a class, function or table: what the game's other code reaches into.
 fn holds_class(j: &Value) -> bool {
     arr(&j["Exports"]).iter().any(|e| matches!(type_of(e), "ClassExport" | "FunctionExport" | "DataTableExport" | "StringTableExport"))
@@ -537,7 +517,7 @@ pub(crate) fn store() -> PathBuf {
 }
 
 fn load(store: &Path) -> HashMap<String, Done> {
-    std::fs::read_to_string(store).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    crate::xtra_datadir::read_store(store).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
 /// Every mod the check has looked at (xtra_broken reads it once per check).
@@ -560,7 +540,7 @@ fn again(d: &Done, key: &str) -> bool {
 
 fn current<'a>(all: &'a HashMap<String, Done>, utoc: &Path, game_updated: u64, usmap: &str, generation: &str) -> Option<&'a Done> {
     crate::xtra_broken::record_of(all, utoc, usmap)
-        .filter(|d| crate::xtra_broken::file_stamp(utoc) == Some((d.size, d.modified)) && game_updated <= d.game && d.usmap == usmap && d.generation == generation)
+        .filter(|d| crate::xtra_broken::file_stamp(utoc) == Some((d.size, d.modified)) && game_updated <= d.game && d.usmap == usmap && d.generation == generation && d.parser == crate::xtra_vfx::parser_id())
 }
 
 /// This decoder's newest record for the mod at `utoc` as the file it is now, from an earlier game or USMAP: it carries
@@ -588,6 +568,19 @@ fn remember(store: &Path, all: &mut HashMap<String, Done>, utoc: &Path, done: Do
     save(store, all);
 }
 
+/// Those of these mods whose record says OLDER_GAME.
+pub(crate) fn of_older_game<'a>(all: &HashMap<String, Done>, utocs: impl Iterator<Item = &'a PathBuf>, usmap: &str) -> Vec<PathBuf> {
+    utocs.filter(|u| all.get(&crate::xtra_broken::decoder_key(u, usmap)).is_some_and(|d| d.reason.as_deref() == Some(OLDER_GAME))).cloned().collect()
+}
+
+/// Every record, with what the comparison said of each of these mods, read whole: by its file_stamp before that, its reason, None when its copies match. The `withdrawn` lose theirs, so the current scan answers.
+pub(crate) fn with_told(mods: Vec<(PathBuf, (u64, u64), Option<String>)>, withdrawn: &[PathBuf], game: u64, generation: &str, usmap: &str) -> HashMap<String, Done> {
+    let (mut all, parser) = (load(&store()), crate::xtra_vfx::parser_id());
+    withdrawn.iter().for_each(|utoc| { all.remove(&crate::xtra_broken::decoder_key(utoc, usmap)); });
+    all.extend(mods.into_iter().map(|(utoc, (size, modified), reason)| (crate::xtra_broken::decoder_key(&utoc, usmap), Done { size, modified, game, generation: generation.into(), usmap: usmap.into(), partial: false, reason, parser: parser.into() })));
+    all
+}
+
 fn save(store: &Path, all: &HashMap<String, Done>) {
     let tmp = store.with_extension("json.tmp");
     // each mod: a closed app keeps its progress
@@ -596,7 +589,13 @@ fn save(store: &Path, all: &HashMap<String, Done>) {
     }
 }
 
-static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+fn unchecked_toc(path: &Path, all: &HashMap<String, Done>, game: u64, usmap: &str, generation: &str) -> Option<PathBuf> {
+    let utoc = crate::xtra_vfx_check::selected_toc(path).ok()?;
+    let done = current(all, &utoc, game, usmap, generation);
+    done.is_none_or(|d| again(d, &crate::xtra_broken::decoder_key(&utoc, usmap))).then_some(utoc)
+}
+
+pub(crate) static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Checks the Blueprint mods among `mod_paths` not checked yet as this file in this game, and returns how many it
 /// checked (their verdicts may have changed). Only with the saved USMAP for this game build (another reads the game's
@@ -624,6 +623,10 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
     // First the mods with work left (cheap: file dates, cached details, the game's asset list), so the progress counts
     // those and not the list
     let mut todo = Vec::new();
+    let mod_paths = crate::xtra_vfx::with_work(mod_paths, |path| {
+        unchecked_toc(path, &all, game, &usmap_id, &generation)
+            .is_some_and(|utoc| crate::compute_mod_details_for(&path.to_path_buf(), utoc, &state).is_ok_and(|d| d.has_layout_package() && !d.unread()))
+    });
     for p in mod_paths {
         if crate::xtra_vfx::held() {
             crate::xtra_vfx::note_stopped();
@@ -633,17 +636,14 @@ pub async fn xtra_layout_scan(app: tauri::AppHandle, mod_paths: Vec<String>, sta
         if crate::xtra_builtins::in_folder(&path) {
             continue; // built-ins: xtra_builtins judges them by the game build they were made for, never these checks
         }
-        let utoc = crate::xtra_bundle::companion(&path, "utoc");
+        let Some(utoc) = unchecked_toc(&path, &all, game, &usmap_id, &generation) else { continue };
         // the file as it is before it is read: a mod replaced meanwhile is not given this one's result
         let Some((size, modified)) = crate::xtra_broken::file_stamp(&utoc) else { continue };
         let record = current(&all, &utoc, game, &usmap_id, &generation);
-        if record.is_some_and(|d| !again(d, &crate::xtra_broken::decoder_key(&utoc, &usmap_id))) {
-            continue;
-        }
-        let (st, pc) = (state.clone(), path.clone());
-        let Some(details) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details(&pc, &st).ok())).await.and_then(|r| r.ok().flatten()) else { continue };
-        // not kept: a file list that failed to read looks like no Blueprint, and would stay cleared once it reads
-        if !details.has_blueprint || details.unread() {
+        let (st, pc, toc) = (state.clone(), path.clone(), utoc.clone());
+        let Some(details) = crate::xtra_vfx::unless_held(tauri::async_runtime::spawn_blocking(move || crate::compute_mod_details_for(&pc, toc, &st).ok())).await.and_then(|r| r.ok().flatten()) else { continue };
+        // A file list that failed to read cannot clear an earlier finding.
+        if !details.has_layout_package() || details.unread() {
             continue;
         }
         let before = earlier(&all, &utoc);
@@ -829,7 +829,7 @@ mod tests {
     }
 
     #[test]
-    fn table_rows_row_structs_and_text_keys_the_mod_lacks() {
+    fn a_table_entry_removal_needs_its_own_layout_evidence() {
         let table = |rows: &[&str], cols: &[&str], strukt: &str| {
             let rows: Vec<Value> = rows.iter().map(|r| json!({ "Name": r, "Value": cols.iter().map(|c| json!({ "Name": c })).collect::<Vec<_>>() })).collect();
             json!({
@@ -841,13 +841,16 @@ mod tests {
         let game = table(&["1011", "1026"], &["HeroName", "SkinSpecs"], "MarvelHeroSkinTable");
         assert_eq!(
             kinds(&compare(&game, &table(&["1011"], &["HeroName"], "MarvelHeroSkinTable"))),
-            vec![(Kind::Row, "1026", false)],
-            "a row without SkinSpecs left it at its default: not a missing column"
+            vec![],
+            "a removed row and a field left at its default do not change the format"
         );
         assert_eq!(kinds(&compare(&game, &table(&["1011", "1026"], &["HeroName", "SkinSpecs"], "OldStruct"))), vec![(Kind::RowStruct, "row struct", true)]);
         let st = |keys: &[&str]| json!({ "Exports": [{ "$type": "UAssetAPI.ExportTypes.StringTableExport, UAssetAPI", "ObjectName": "ST", "OuterIndex": 0,
             "Table": { "Value": keys.iter().map(|k| json!([k, "text"])).collect::<Vec<_>>() } }], "Imports": [] });
-        assert_eq!(kinds(&compare(&st(&["A_Name", "B_Name"]), &st(&["a_name"]))), vec![(Kind::Key, "B_Name", false)], "keys compare without case");
+        assert!(compare(&st(&["A_Name", "B_Name"]), &st(&["a_name"])).is_empty());
+        let mut unreadable = game.clone();
+        unreadable["Exports"][0]["$type"] = json!("UAssetAPI.ExportTypes.RawExport, UAssetAPI");
+        assert_eq!(kinds(&compare(&game, &unreadable)), vec![(Kind::Layout, "SkinTable", true)]);
     }
 
     #[test]
@@ -872,7 +875,7 @@ mod tests {
         let after = reason(&[("WBP_X".into(), funcs.clone())], false).unwrap();
         assert!(after.contains("It was made from older game files, and the game can crash") && !after.contains("before a game update"), "{after}");
         let mixed = vec![f(Kind::Variable, "V"), f(Kind::Function, "F"), Finding { kind: Kind::Layout, what: "Default__X".into(), changed: true }];
-        let r = reason(&[("BP_Small".into(), vec![f(Kind::Row, "1")]), ("BP_X".into(), mixed)], true).unwrap();
+        let r = reason(&[("BP_Small".into(), vec![f(Kind::Variable, "1")]), ("BP_X".into(), mixed)], true).unwrap();
         assert!(r.starts_with("The game's BP_X has 1 variable and 1 function this copy lacks (V, F). 1 object in it is saved in an older layout"), "{r}");
         assert!(r.contains("1 more of its files differs from"), "{r}");
         let layout: Vec<Finding> = (0..5).map(|i| Finding { kind: Kind::Layout, what: format!("O{i}"), changed: true }).collect();
@@ -898,12 +901,33 @@ mod tests {
     }
 
     #[test]
+    fn a_disabled_original_uses_its_own_layout_even_with_an_update_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"test").unwrap();
+            path
+        };
+        let original = file("Odd.pak.bak_repak");
+        let own = file("Odd.pak.utoc");
+        file("Odd.pak.ucas");
+        file("Odd_UPDATED.pak");
+        let update = file("Odd_UPDATED.utoc");
+        let (size, modified) = crate::xtra_broken::file_stamp(&own).unwrap();
+        let done = Done { size, modified, game: 200, generation: "stock".into(), usmap: "u1".into(), reason: Some("changed".into()), partial: false, parser: crate::xtra_vfx::parser_id().into() };
+        let mut all = HashMap::from([(crate::xtra_broken::decoder_key(&update, "u1"), done.clone())]);
+        assert_eq!(unchecked_toc(&original, &all, 200, "u1", "stock"), Some(own.clone()));
+        all.insert(crate::xtra_broken::decoder_key(&own, "u1"), done);
+        assert_eq!(unchecked_toc(&original, &all, 200, "u1", "stock"), None);
+    }
+
+    #[test]
     fn a_check_holds_until_the_mod_the_game_or_the_usmap_changes() {
         let dir = tempfile::tempdir().unwrap();
         let (store, utoc) = (dir.path().join("layout.json"), dir.path().join("Bp_9999999_P.utoc"));
         std::fs::write(&utoc, b"toc").unwrap();
         let (size, modified) = crate::xtra_broken::file_stamp(&utoc).unwrap();
-        let done = |reason: Option<&str>, partial| Done { size, modified, game: 200, generation: "stock".into(), usmap: "u1".into(), reason: reason.map(Into::into), partial, parser: String::new() };
+        let done = |reason: Option<&str>, partial| Done { size, modified, game: 200, generation: "stock".into(), usmap: "u1".into(), reason: reason.map(Into::into), partial, parser: crate::xtra_vfx::parser_id().into() };
         let mut all = HashMap::new();
         assert_eq!(found_now(&all, &utoc, 200, "u1", "stock"), None, "never checked");
         remember(&store, &mut all, &utoc, done(Some("why"), false));
@@ -927,6 +951,8 @@ mod tests {
         assert!(!again(partly, &key), "this start has read it");
         remember(&store, &mut all, &utoc, done(Some("why"), true));
         assert_eq!(found_now(&load(&store), &utoc, 200, "u1", "stock"), Some(Some("why".into())), "what part of it shows is enough to flag it");
+        let older = |reason: Option<&str>, usmap: &str| of_older_game(&[(key.clone(), done(reason, false))].into(), [utoc.clone()].iter(), usmap);
+        assert_eq!((older(Some(OLDER_GAME), "u1"), older(Some("why"), "u1"), older(None, "u1"), older(Some(OLDER_GAME), "u2")), (vec![utoc.clone()], vec![], vec![], vec![]), "what the game's own copy shows is never withdrawn");
         std::fs::write(&utoc, b"toc v2").unwrap();
         assert_eq!(found_now(&load(&store), &utoc, 200, "u1", "stock"), None, "the mod changed");
     }

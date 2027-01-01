@@ -1,37 +1,62 @@
-//! repakxtra: screen shake and FOV slider mods are never touched by the Mod Updater; a mod counts as one when its listing shows an FOV slider or screen
-//! shake package A mod whose listing cannot be read gets no badge it cannot prove
+//! repakxtra: Blueprint, screen shake, and FOV slider mods are never touched by the Mod Updater; a mod counts as one when its listing shows such a
+//! package A mod whose listing cannot be read gets no badge it cannot prove
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// What the Mod Updater says when it refuses one.
-pub(crate) const REFUSED: &str = "The Mod Updater never changes a screen shake or FOV slider mod, so it left this one as it is.";
+pub(crate) const REFUSED: &str = "The Mod Updater never changes Blueprint mods, such as HUDs, screen shake, and FOV sliders, so it left this one as it is. A newer version has to come from its author.";
+
+fn game_parts(file: &str) -> Option<impl Iterator<Item = &str>> {
+    let mut parts = file.split(['/', '\\']).filter(|s| !s.is_empty() && *s != "." && *s != "..");
+    let root = parts.next()?;
+    if !root.eq_ignore_ascii_case("game") {
+        if !root.eq_ignore_ascii_case("marvel") && !root.eq_ignore_ascii_case("marvel_new") { return None; }
+        if !parts.next()?.eq_ignore_ascii_case("content") { return None; }
+    }
+    Some(parts)
+}
 
 /// a file's key from the game's mount root, lowercased; other roots give None, so an unsure path never gets a mark
 fn game_key(file: &str) -> Option<String> {
-    let k = file.replace('\\', "/").to_ascii_lowercase();
-    let segs: Vec<&str> = k.split('/').filter(|s| !s.is_empty() && *s != "." && *s != "..").collect();
-    match segs.as_slice() {
-        ["game", rest @ ..] => Some(rest.join("/")),
-        [root, "content", rest @ ..] if ["marvel", "marvel_new"].contains(root) => Some(rest.join("/")),
-        _ => None,
+    let parts = game_parts(file)?;
+    let mut key = String::with_capacity(file.len());
+    for part in parts {
+        if !key.is_empty() { key.push('/'); }
+        key.push_str(part);
     }
+    key.make_ascii_lowercase();
+    Some(key)
 }
 
 /// The package a file belongs to, by its .uasset (a .uexp or .ubulk half is the same asset). None for a file that is no package.
 #[allow(clippy::case_sensitive_file_extension_comparisons)] // `key` is a game_key, lowercased already
-fn package_key(key: &str) -> Option<String> {
+fn package_key(key: String) -> Option<String> {
     if key.ends_with(".uasset") || key.ends_with(".umap") {
-        return Some(key.to_string());
+        return Some(key);
     }
     [".uexp", ".ubulk", ".uptnl"].iter().find_map(|x| key.strip_suffix(x)).map(|stem| format!("{stem}.uasset"))
+}
+
+/// a picture, material, model or effect by its name (lowercase)
+fn is_art(name: &str) -> bool {
+    ["t_", "m_", "mi_", "mf_", "sk_", "sm_", "ns_", "ne_", "img_"].iter().any(|p| name.starts_with(p))
+}
+
+/// a Blueprint or widget by its file name or its Blueprints folder, never a KO prompt (rebuilt on the game's copy) or a skin's Animation Blueprint. shortcut: any file named BP_ counts, read its class if that comes up
+pub(crate) fn is_blueprint(file: &str) -> bool {
+    let Some(key) = package_key(file.replace('\\', "/").to_ascii_lowercase()) else { return false };
+    let name = key.rsplit('/').next().unwrap_or_default();
+    let name = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let other = crate::xtra_vfx::is_ko_prompt(name) || is_art(name) || name.starts_with("abp_") || name.ends_with("abp") || name.ends_with("animbp");
+    !other && (name.ends_with("bp") || key.contains("/blueprints/") || ["bp_", "wbp_", "bpi_"].iter().any(|p| name.starts_with(p)))
 }
 
 /// a game camera shake, never a recoil one, and never a picture, material, model or effect that only has the word in its name
 #[allow(clippy::case_sensitive_file_extension_comparisons)] // `key` is a game_key, lowercased already
 fn is_shake(key: &str) -> bool {
     let (folder, name) = key.rsplit_once('/').unwrap_or(("", key));
-    if !name.ends_with(".uasset") || name.contains("recoil") || ["t_", "m_", "mi_", "mf_", "sk_", "sm_", "ns_", "ne_"].iter().any(|p| name.starts_with(p)) {
+    if !name.ends_with(".uasset") || name.contains("recoil") || is_art(name) {
         return false;
     }
     ["camerashake", "camera_shake"].iter().any(|w| name.contains(w)) || (folder.split('/').any(|f| f == "camerashake") && (name.starts_with("cs_") || name.contains("_cs_")))
@@ -45,7 +70,7 @@ fn is_fov(key: &str) -> bool {
 
 /// Whether a mod with these files (its listing) is one the Mod Updater never touches. Pure.
 pub(crate) fn never_touch(files: &[String]) -> bool {
-    files.iter().filter_map(|f| package_key(&game_key(f)?)).any(|k| is_fov(&k) || is_shake(&k))
+    files.iter().any(|f| is_blueprint(f) || game_key(f).and_then(package_key).is_some_and(|k| is_fov(&k) || is_shake(&k)))
 }
 
 /// tagged [never] so the window tells this refusal apart: no retry, and the rest of the set goes on
@@ -62,11 +87,11 @@ pub(crate) struct Listing {
 
 impl Listing {
     /// puts the mount point in front, so a .pak's paths match a .utoc's
-    fn paths(&self) -> Vec<String> {
+    fn paths(self) -> Vec<String> {
         let m = self.mount.replace('\\', "/");
         let m = m.trim();
         if m.is_empty() || m == "/" {
-            return self.files.clone();
+            return self.files;
         }
         let m = if m.ends_with('/') { m.to_string() } else { format!("{m}/") };
         self.files.iter().map(|f| format!("{m}{}", f.replace('\\', "/").trim_start_matches('/'))).collect()
@@ -84,10 +109,8 @@ pub(crate) fn native_read(index: &Path) -> Result<Listing, String> {
         if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("utoc")) {
             return crate::utoc_utils::list_raw(&p).map(|files| Listing { mount: String::new(), files });
         }
-        let s = p.to_str().ok_or("The mod's name cannot be read")?;
-        uasset_toolkit::list_pak(s, Some(crate::install_mod::AES_KEY_HEX), None)
-            .map(|l| Listing { mount: l.mount_point, files: l.files.into_iter().map(|e| e.path).collect() })
-            .map_err(|e| e.to_string())
+        p.to_str().ok_or("The mod's name cannot be read")?;
+        crate::xtra_details_direct::pak_list_first(&p).map(|l| Listing { mount: l.mount_point, files: l.files.into_iter().map(|e| e.path).collect() })
     })
     .unwrap_or_else(|_| Err("The mod's files could not be read".into()))
 }
@@ -113,7 +136,7 @@ fn bundles(touched: &[PathBuf]) -> Vec<Vec<PathBuf>> {
         }
         let files = crate::xtra_bundle::bundle_files(&base);
         let idx: Vec<PathBuf> = files.iter().filter(|p| crate::xtra_bundle::is_main(p) || p.extension().is_some_and(|x| x.eq_ignore_ascii_case("utoc"))).cloned().collect();
-        if !idx.is_empty() || !files.is_empty() || f.exists() {
+        if !idx.is_empty() || !files.is_empty() || crate::xtra_look::exists(f) {
             out.push(idx);
         }
     }
@@ -133,10 +156,9 @@ fn classify(idx: &[PathBuf], read: Read) -> Option<bool> {
     let has_utoc = idx.iter().any(|i| is_utoc(i));
     for i in idx {
         match read(i) {
-            Ok(l) if never_touch(&l.paths()) => return Some(true),
             // an empty index proves nothing when it is a .utoc or a lone .pak; an IoStore stub beside a readable .utoc is empty by design
             Ok(l) if l.files.is_empty() && (is_utoc(i) || !has_utoc) => unread = true,
-            Ok(_) => {}
+            Ok(l) => if never_touch(&l.paths()) { return Some(true); },
             Err(_) => unread = true,
         }
     }
@@ -144,7 +166,7 @@ fn classify(idx: &[PathBuf], read: Read) -> Option<bool> {
 }
 
 /// What the Mod Updater says when it cannot read or tell a mod's files at the moment it would change them.
-pub(crate) const UNSURE: &str = "The Mod Updater could not read this mod's files to make sure it is no screen shake or FOV slider mod, so it left it as it is. Try again.";
+pub(crate) const UNSURE: &str = "The Mod Updater could not read this mod's files to make sure it is not a Blueprint mod, so it left it as it is. Try again.";
 /// What it says when a file it would put in place would land on another file.
 pub(crate) const OCCUPIED: &str = "Another file is already where the Mod Updater would put this one, so it left both as they are. Move one of them, then try again.";
 
@@ -155,7 +177,14 @@ impl Pass {
     pub(crate) fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
         crate::xtra_bundle::move_new(from, to)
     }
+    /// A native update keeps its verified temporary files protected until all three renames finish.
+    pub(crate) fn publish(&self, from: &Path, to: &Path, _held: Option<&std::fs::File>) -> std::io::Result<()> {
+        #[cfg(windows)]
+        if let Some(file) = _held { return crate::xtra_datadir::rename_held(file, to); }
+        self.rename(from, to)
+    }
     pub(crate) fn discard(&self, trash: &Path, f: &Path) -> std::io::Result<()> {
+        debug_assert!(crate::xtra_trash::is_busy(trash), "a restore could take half of it");
         crate::xtra_trash::discard(trash, f)
     }
     pub(crate) fn put_back(&self, trash: &Path, f: &Path) -> std::io::Result<()> {
@@ -181,7 +210,7 @@ pub(crate) fn guarded_with(touched: &[PathBuf], dest_occupied: &[PathBuf], read:
     if dest_occupied.iter().any(|d| d.exists()) {
         return Err(crate::xtra_ops::refused(OCCUPIED));
     }
-    for idx in bundles(touched) {
+    for idx in crate::xtra_look::once(|| bundles(touched)) {
         match classify(&idx, read) {
             Some(false) => {}
             Some(true) => return Err(refusal()),
@@ -199,19 +228,17 @@ pub(crate) struct Answer {
 }
 
 /// Each of `mod_paths`, read now: one that cannot be told is "unknown", never a "no", and never hides the others' answers.
-fn answer_with(mod_paths: &[String], read: Read) -> Vec<Answer> {
-    mod_paths
-        .iter()
-        .map(|p| {
-            let idx = bundles(&[PathBuf::from(p)]).into_iter().next().unwrap_or_default();
-            let state = match classify(&idx, read) {
-                Some(true) => "never",
-                Some(false) => "ordinary",
-                None => "unknown",
-            };
-            Answer { path: p.clone(), state }
-        })
-        .collect()
+fn answer_with(mod_paths: &[String], read: &(dyn Fn(&Path) -> Result<Listing, String> + Sync)) -> Vec<Answer> {
+    let one = |p: &String| {
+        let idx = crate::xtra_look::once(|| bundles(&[PathBuf::from(p)])).into_iter().next().unwrap_or_default();
+        let state = match classify(&idx, read) {
+            Some(true) => "never",
+            Some(false) => "ordinary",
+            None => "unknown",
+        };
+        Answer { path: p.clone(), state }
+    };
+    if mod_paths.len() < 8 { mod_paths.iter().map(one).collect() } else { crate::xtra_scan_pass::look(mod_paths, one) }
 }
 
 /// The scan a notice answer belongs to (xtra_broken_mods starts one each time).
@@ -228,7 +255,7 @@ pub(crate) fn never_touch_at(path: &Path, game: &str) -> Option<bool> {
     notice(path, game, crate::xtra_vfx::parser_id(), &crate::app_dir().join("mod-notices"), &native_read)
 }
 
-/// an unknown answer never gives Needs update, since the mod may be a screen shake or FOV slider mod
+/// an unknown answer never gives Needs update, since the mod may be one the Mod Updater never touches
 pub(crate) fn no_needs_update(answer: Option<bool>) -> bool {
     answer != Some(false)
 }
@@ -240,6 +267,19 @@ fn cached_with(path: &Path, read: Read) -> Option<bool> {
 
 type Seen = std::collections::HashMap<String, (String, Option<bool>, u64)>;
 static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+/// How often each mod was forgotten, changed under SEEN: an answer whose read began before that is not kept after it.
+static FORGETS: Mutex<Option<std::collections::HashMap<String, u64>>> = Mutex::new(None);
+
+fn forgets(key: &str) -> u64 {
+    FORGETS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|f| f.get(key)).copied().unwrap_or(0)
+}
+
+/// Held while a mod's saved answer is written or removed, taken before SEEN: writing one never holds up another mod's.
+fn writing(key: &str) -> std::sync::MutexGuard<'static, ()> {
+    static WRITING: [Mutex<()>; 32] = [const { Mutex::new(()) }; 32];
+    #[allow(clippy::cast_possible_truncation)]
+    WRITING[crate::xtra_broken::fingerprint(key) as usize % WRITING.len()].lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn notice_file(dir: &Path, key: &str) -> PathBuf {
     dir.join(format!("{:016x}.json", crate::xtra_broken::fingerprint(key)))
@@ -252,7 +292,9 @@ pub(crate) fn forget_notice(path: &Path) {
 fn forget_in(path: &Path, dir: &Path) {
     let Some(owner) = crate::xtra_bundle::owner(path) else { return };
     let key = crate::xtra_broken::checked_key(&owner);
+    let _writing = writing(&key);
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    *FORGETS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().entry(key.clone()).or_default() += 1;
     seen.get_or_insert_default().remove(&key);
     let _ = std::fs::remove_file(notice_file(dir, &key));
 }
@@ -269,7 +311,7 @@ fn snapshot(path: &Path, game: &str, reader: &str) -> Option<(String, String, Ve
     let mut id = format!("{}|{game}|{reader}|", env!("REPAKXTRA_NOTICE_LOGIC"));
     let mut actual = Vec::new();
     for p in files {
-        let m = p.metadata().ok().filter(|m| m.is_file())?;
+        let m = crate::xtra_look::metadata(&p).ok().filter(|m| m.is_file())?;
         let ns = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
         id.push_str(&format!("{}|{}|{ns};", p.to_str()?, m.len()));
         if is_utoc(&p) {
@@ -280,34 +322,37 @@ fn snapshot(path: &Path, game: &str, reader: &str) -> Option<(String, String, Ve
     (indexes == actual).then(|| (crate::xtra_broken::checked_key(&owner), id, indexes))
 }
 
-// Serialize with explicit forget so an older in-flight read cannot put the notice back.
+// Many are told at once, so nothing is held while a mod is read.
 fn notice(path: &Path, game: &str, reader: &str, dir: &Path, read: Read) -> Option<bool> {
     let scan = SCAN.load(std::sync::atomic::Ordering::Relaxed);
-    let mut entries = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    let seen = entries.get_or_insert_default();
     let Some(before) = snapshot(path, game, reader) else {
         return classify(&bundles(&[path.to_owned()]).into_iter().next().unwrap_or_default(), read);
     };
     let (key, id, idx) = &before;
+    let began = forgets(key);
+    let seen = || Some(SEEN.lock().unwrap_or_else(|e| e.into_inner())).filter(|_| forgets(key) == began);
     let unchanged = || snapshot(path, game, reader).as_ref() == Some(&before);
-    if let Some((was, answer, when)) = seen.get(key) {
-        if was == id && (answer.is_some() || *when == scan) {
-            return answer.filter(|_| unchanged());
-        }
+    let known = seen().and_then(|s| s.as_ref()?.get(key).filter(|(was, answer, when)| was == id && (answer.is_some() || *when == scan)).map(|k| k.1));
+    if let Some(answer) = known {
+        return answer.filter(|_| unchanged());
     }
-    let answer = notice_in(&notice_file(dir, key), id, || classify(idx, read), unchanged);
+    let answer = notice_in(&notice_file(dir, key), id, || classify(idx, read), unchanged, || Some(writing(key)).filter(|_| forgets(key) == began));
     if answer.is_some() || unchanged() {
-        seen.insert(key.clone(), (id.clone(), answer, scan));
+        if let Some(mut seen) = seen() { seen.get_or_insert_default().insert(key.clone(), (id.clone(), answer, scan)); }
     }
     answer
 }
 
-fn notice_in(file: &Path, id: &str, read: impl FnOnce() -> Option<bool>, unchanged: impl FnOnce() -> bool) -> Option<bool> {
+/// `may_keep`: held while the answer is written, None when it may not be.
+fn notice_in<K>(file: &Path, id: &str, read: impl FnOnce() -> Option<bool>, unchanged: impl FnOnce() -> bool, may_keep: impl FnOnce() -> Option<K>) -> Option<bool> {
     if let Some((_, answer)) = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<(String, bool)>(&b).ok()).filter(|(was, _)| was == id) {
         return unchanged().then_some(answer);
     }
-    let answer = read()?;
+    let answer = read();
+    crate::xtra_look::again();
+    let answer = answer?;
     if !unchanged() { return None; }
+    let Some(_held) = may_keep() else { return Some(answer) };
     if let Some(dir) = file.parent().filter(|d| std::fs::create_dir_all(d).is_ok()) {
         if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(dir) {
             if serde_json::to_writer(tmp.as_file_mut(), &(id, answer)).is_ok() { let _ = tmp.persist(file); }
@@ -325,6 +370,20 @@ pub async fn xtra_vfx_never_touch(mod_paths: Vec<String>) -> Result<Vec<Answer>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updates_refuse_mixed_blueprints_even_on_legacy_disabled_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let off = put(dir.path(), "Odd.pak.bak_repak", GLOW);
+        put(dir.path(), "Odd.pak.utoc", "Marvel/Content/Marvel/UI/Blueprints/WBP_Other.uasset");
+        put(dir.path(), "Odd.pak.ucas", "data");
+        assert_eq!(answer_with(&[off.display().to_string()], &fake)[0].state, "never");
+        assert_eq!(guarded_with(&[off], &[], &fake).err(), Some(refusal()));
+        for asset in ["Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/1026/WBP_Battle_Kill_1026_V3.uasset", "/Game/Marvel/Blueprints/ABP_Skin.uasset"] {
+            let p = put(dir.path(), "Allowed.pak", asset);
+            assert!(guarded_with(&[p], &[], &fake).is_ok());
+        }
+    }
 
     #[test]
     fn legacy_off_notices_follow_the_index_in_both_directions() {
@@ -383,7 +442,10 @@ mod tests {
         std::fs::write(&p, FOV).unwrap();
         assert_eq!(cached_with(&p, &fake), Some(true));
         put(d.path(), "X.ucas", "data");
-        assert_eq!(cached_with(&p, &|f| { let answer = fake(f); std::fs::write(f, GLOW).unwrap(); answer }), None);
+        let replaced = |f: &Path| { let answer = fake(f); std::fs::write(f, GLOW).unwrap(); answer };
+        assert_eq!(crate::xtra_look::once(|| cached_with(&p, &replaced)), None);
+        std::fs::write(&p, FOV).unwrap();
+        assert_eq!(cached_with(&p, &replaced), None);
         assert!(!d.path().join("notices").exists());
         assert_eq!(cached_with(&p, &fake), Some(false));
     }
@@ -392,13 +454,15 @@ mod tests {
     fn only_a_stable_known_notice_survives_a_restart() {
         let d = tempfile::tempdir().unwrap();
         let file = d.path().join("notice");
-        assert_eq!(notice_in(&file, "a", || None, || true), None);
-        assert_eq!(notice_in(&file, "a", || Some(false), || false), None);
+        assert_eq!(notice_in(&file, "a", || None, || true, || Some(())), None);
+        assert_eq!(notice_in(&file, "a", || Some(false), || false, || Some(())), None);
         assert!(!file.exists());
-        assert_eq!(notice_in(&file, "a", || Some(true), || true), Some(true));
-        assert_eq!(notice_in(&file, "a", || panic!("already read"), || false), None);
-        assert_eq!(notice_in(&file, "a", || panic!("already read"), || true), Some(true));
-        assert_eq!(notice_in(&file, "b", || Some(false), || true), Some(false));
+        assert_eq!(notice_in(&file, "a", || Some(true), || true, || None::<()>), Some(true));
+        assert!(!file.exists(), "forgotten while it was read");
+        assert_eq!(notice_in(&file, "a", || Some(true), || true, || Some(())), Some(true));
+        assert_eq!(notice_in(&file, "a", || panic!("already read"), || false, || Some(())), None);
+        assert_eq!(notice_in(&file, "a", || panic!("already read"), || true, || Some(())), Some(true));
+        assert_eq!(notice_in(&file, "b", || Some(false), || true, || Some(())), Some(false));
     }
 
     #[test]
@@ -421,6 +485,13 @@ mod tests {
         assert_eq!(scan("two", "new"), 7);
         std::fs::write(a.with_extension("ucas"), b"changed").unwrap();
         assert_eq!(scan("two", "new"), 8);
+        // forgotten while it is read: told, and read again by the next check
+        let forgotten = |path: &Path| { forget_in(&a, &dir); read(path) };
+        assert_eq!(notice(&a, "three", "new", &dir, &forgotten), Some(false));
+        assert_eq!(notice(&a, "three", "new", &dir, &read), Some(false));
+        assert_eq!(calls.get(), 10);
+        assert_eq!(notice(&a, "three", "new", &dir, &read), Some(false));
+        assert_eq!(calls.get(), 10);
     }
 
     fn v(f: &[&str]) -> Vec<String> {
@@ -434,8 +505,40 @@ mod tests {
         }
         assert!(never_touch(&v(&["/Game/Marvel/AbilitySystem/1039/CameraShake_103912_Hit03.uasset"])));
         assert!(never_touch(&v(&["Marvel/Content/FOV/BP_Fov.uexp"])), "an FOV slider's .uexp alone");
-        assert!(!never_touch(&v(&["Marvel/Content/Marvel/VFX/Materials/MI_NoShake_Glow.uasset", "Marvel/Content/Marvel/UI/FOV/WBP_Fov.uasset"])), "by name or a deeper folder: no");
-        assert!(!never_touch(&v(&["OtherProject/Content/FOV/BP_Test.uasset", "/Game/Marvel/Weapons/CameraShake_Recoil_1045.uasset"])), "another project, recoil");
+        assert!(never_touch(&v(&["Marvel/Content/FOV/FovCurve.uasset"])), "nor what else sits in the slider's folder");
+        assert!(!never_touch(&v(&["Marvel/Content/Marvel/VFX/Materials/MI_NoShake_Glow.uasset", "Marvel/Content/Marvel/UI/FOV/FovCurve.uasset"])), "by name or a deeper folder: no");
+        assert!(!never_touch(&v(&["OtherProject/Content/FOV/FovCurve.uasset", "/Game/Marvel/Weapons/CameraShake_Recoil_1045.uasset"])), "another project, recoil");
+    }
+
+    #[test]
+    fn a_blueprint_mod_is_never_touched() {
+        for f in [
+            "Marvel/Content/Marvel/UI/Blueprints/Battle/WBP_HeroHud.uasset",
+            r"..\..\..\Marvel\Content\Marvel\Blueprints\BP_Lobby.uasset",
+            "../../../OtherProject/Content/Mods/BP_Loader.uexp",
+            "Marvel/Content/Marvel/Characters/1026/1026001/1026001_ChildBP.uasset",
+            "Marvel/Content/Marvel/Characters/1026/Flames_BP.uasset",
+            "Marvel/Content/Marvel/UI/Blueprints/Battle/HeroHud.uasset",
+            "BPI_Settings.uasset",
+            "Marvel/Content/Marvel/UI/WBP_HeroHud.uasset",
+        ] {
+            assert!(f.starts_with("BPI_") || crate::named_as_blueprint(&f.replace('\\', "/")), "{f}: the scan compares its classes for a May crash");
+            assert!(never_touch(&v(&["Marvel/Content/Marvel/VFX/Materials/MI_Glow.uasset", f])), "{f}, whatever else the mod has");
+        }
+        for f in [
+            "Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/1026/WBP_Battle_Kill_1026_V3.uasset",
+            "Marvel/Content/Marvel/UI/Blueprints/Battle/T_Hud.uasset",
+            "Marvel/Content/Marvel/UI/Blueprints/Battle/img_Hud.uasset",
+            "Marvel/Content/Marvel/Characters/1026/1026001/Post_1026001_LobbyAB.uasset",
+            "Marvel/Content/Marvel/Characters/1026/1026001/ABP_1026.uasset",
+            "Marvel/Content/Marvel/Characters/1026/1026001/ABP_1026_BP.uasset",
+            "Marvel/Content/Marvel/Characters/1026/1026001/1026_AnimBP.uasset",
+            "Marvel/Content/Marvel/Characters/1026/1026001/1026_ABP.uasset",
+            "Marvel/Content/Marvel/VFX/T_Flames_BP.uasset",
+            "Marvel/Content/WwiseAudio/BP_Notes.txt",
+        ] {
+            assert!(!never_touch(&v(&[f])), "{f}");
+        }
     }
 
     /// test reader: a file's lines are its listing, an @mount first line is the mount point, and '!' cannot be read
@@ -456,13 +559,14 @@ mod tests {
     }
 
     const FOV: &str = "../../../Marvel/Content/FOV/BP_FovSettingsHandler.uasset";
+    const HUD: &str = "../../../Marvel/Content/Marvel/UI/WBP_HeroHud.uasset";
     const SHAKE: &str = "Marvel/Content/Marvel/AbilitySystem/CameraShake_1.uasset";
     const GLOW: &str = "../../../Marvel/Content/Marvel/VFX/MI_Glow.uasset";
 
     #[test]
     fn a_folder_under_no_mount_root_the_game_knows_is_not_the_games() {
         // a path with no game root (another project, or none) never counts as the game's FOV folder: unsure is no mark
-        for f in ["../../../FOV/BP_Test.uasset", "FOV/BP_Test.uasset", "Engine/Content/FOV/BP_Test.uasset", "Other/FOV/CameraShake_X.uasset", "../../../OtherProject/Content/FOV/BP_Test.uasset"] {
+        for f in ["../../../FOV/FovCurve.uasset", "FOV/FovCurve.uasset", "Engine/Content/FOV/FovCurve.uasset", "Other/FOV/CameraShake_X.uasset", "../../../OtherProject/Content/FOV/FovCurve.uasset"] {
             assert!(!never_touch(&v(&[f])), "{f}");
         }
     }
@@ -504,12 +608,20 @@ mod tests {
     }
 
     #[test]
+    fn mixed_roots_and_empty_segments_keep_the_package_decision() {
+        assert_eq!(game_key(r"..\MARVEL_NEW//./Content\FOV/../A.uexp").as_deref(), Some("fov/a.uexp"));
+        assert_eq!(game_key("///gAmE/./日本語/T_X.uasset").as_deref(), Some("日本語/t_x.uasset"));
+        assert_eq!(game_key("Other/Game/UI/A.umap"), None);
+        assert!(never_touch(&[r"\GAME\..\FoV//A.uexp".into()]));
+    }
+
+    #[test]
     fn a_pak_reads_with_its_mount_point() {
-        // a .pak mounted at the game's FOV folder listing BP_X.uasset is an FOV slider: the reader gives the two apart
+        // a .pak mounted at the game's FOV folder listing FovCurve.uasset is an FOV slider: the reader gives the two apart
         let d = tempfile::tempdir().unwrap();
-        let pak = put(d.path(), "M_9999999_P.pak", "@../../../Marvel/Content/FOV/\nBP_X.uasset");
+        let pak = put(d.path(), "M_9999999_P.pak", "@../../../Marvel/Content/FOV/\nFovCurve.uasset");
         assert_eq!(guarded_with(&[pak], &[], &fake).err(), Some(refusal()));
-        let other = put(d.path(), "N_9999999_P.pak", "@../../../OtherProject/Content/FOV/\nBP_X.uasset");
+        let other = put(d.path(), "N_9999999_P.pak", "@../../../OtherProject/Content/FOV/\nFovCurve.uasset");
         assert!(guarded_with(&[other], &[], &fake).is_ok(), "another project's mount is not the game's");
         let joined = Listing { mount: "../../../Marvel/Content".into(), files: vec!["/FOV/BP_X.uasset".into()] }.paths();
         assert_eq!(joined, vec!["../../../Marvel/Content/FOV/BP_X.uasset".to_string()]);
@@ -536,6 +648,8 @@ mod tests {
         let s = |p: PathBuf| p.to_string_lossy().to_string();
         let (fov, glow, junk) = (s(put(d.path(), "F_9999999_P.pak", FOV)), s(put(d.path(), "G_9999999_P.pak", GLOW)), s(put(d.path(), "J_9999999_P.pak", "!")));
         let got: Vec<(String, &str)> = answer_with(&[fov.clone(), junk.clone(), glow.clone()], &fake).into_iter().map(|a| (a.path, a.state)).collect();
+        let batch = [&fov, &junk, &glow].into_iter().cycle().take(12).cloned().collect::<Vec<_>>();
+        assert_eq!(answer_with(&batch, &fake).into_iter().map(|a| (a.path, a.state)).collect::<Vec<_>>(), got.iter().cycle().take(12).cloned().collect::<Vec<_>>());
         assert_eq!(got, vec![(fov, "never"), (junk, "unknown"), (glow, "ordinary")], "one that cannot be told hides no other answer");
     }
 
@@ -572,7 +686,7 @@ mod tests {
     fn the_notice_keeps_the_mount_root() {
         // another project's FOV folder is no mark on the notice either, and the relink hash keeps its own reading
         let d = tempfile::tempdir().unwrap();
-        put(d.path(), "P_9999999_P.utoc", "../../../OtherProject/Content/FOV/BP_Test.uasset");
+        put(d.path(), "P_9999999_P.utoc", "../../../OtherProject/Content/FOV/FovCurve.uasset");
         let other = put(d.path(), "P_9999999_P.pak", "");
         assert_eq!(cached_with(&other, &fake), Some(false));
         put(d.path(), "M_9999999_P.utoc", FOV);
@@ -625,7 +739,7 @@ mod tests {
     #[test]
     fn the_mod_updater_refuses_a_never_touch_mod_at_its_door() {
         let d = tempfile::tempdir().unwrap();
-        for (name, listing) in [("F_9999999_P.pak", FOV.to_string()), ("S_9999999_P.pak", format!("{SHAKE}\n{GLOW}"))] {
+        for (name, listing) in [("F_9999999_P.pak", FOV.to_string()), ("S_9999999_P.pak", format!("{SHAKE}\n{GLOW}")), ("H_9999999_P.pak", format!("{GLOW}\n{HUD}"))] {
             let f = put(d.path(), name, &listing);
             assert!(guarded_with(&[f], &[], &fake).err().is_some_and(|e| e == format!("[refused] [never] {REFUSED}")), "{name}");
         }

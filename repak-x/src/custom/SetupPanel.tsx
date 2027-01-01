@@ -5,40 +5,28 @@ import { LOADER_NAME, LOADER_PAK, APP_NAME } from './edition'
 // repakxtra: Setup, what the game needs to load mods. The signature bypass ships inside the app; Galacta comes from GitHub
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
 import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
 import { ChevronRight, CircleAlert, Download, ExternalLink, Play, RefreshCw, RotateCw, ShieldCheck, Wrench } from 'lucide-react'
 import { open as pickFile } from '@tauri-apps/plugin-dialog'
-import { isNewerKit, usePreviewKit } from './previewKit'
+import { usePreviewKit } from './previewKit'
 import { usePreviewsAvailable } from './previews'
 import { BypassTrack, GalactaTrack, KitTrack, useFinished } from './installTrack'
 import Switch from '../components/ui/Switch'
 import type { useAlert } from '../components/AlertHandler'
-import { savedItem } from './storageCarryOver'
 import CopySetupReport from './CopySetupReport'
-import { noteGalactaCheck } from './setupReport'
+import { type Bypass, type Galacta, loaderProblem, remember, withLastCheck } from './setupCheck'
 import { useDialogFocus } from './dialogFocus'
 import { SHOW_LOG } from './toastLog'
 import { offerUndoDelete } from './undoDelete'
-import { SnapshotCard, checkSnapshotLoss } from './SnapshotCard'
-import { SafetyCard, checkBannedPlugins } from './safetyScan'
+import { SnapshotCard } from './SnapshotCard'
+import { SafetyCard } from './safetyScan'
 import { HAS_MODS, type Install, InstallCard, installName, useInstalls } from './InstallPicker'
 import { SetupOk, SetupRow, setupBtn } from './SetupRow'
 import { type BypassState, setupStatus } from './setupStatus'
 import { opText, runOp, silentRefusal } from './opDialogs'
 
 type Alert = ReturnType<typeof useAlert>
-type FileCheck = { name: string; place: string; size: number; sha256: string; found: 'missing' | 'same' | 'old' | 'other' | 'blocked' }
-type Bypass = { state: BypassState; files: FileCheck[] }
-type Galacta = { installed: string | null; file: string | null; disabled: boolean; latest: string | null; published: string | null; notes: string | null; url: string | null; up_to_date: boolean | null; other_loader: string | null }
-/** What is wrong with the loader, for Setup's warning and the header dot: missing, off, or another loader on too. Another one on instead is a choice. */
-const loaderProblem = (g: Galacta) => g.other_loader ? (g.installed && !g.disabled ? `${g.other_loader} is on too. Two loaders load the same mods twice, so turn one off in the Library.` : null)
-  : !g.installed ? `${LOADER_NAME} is not installed. Galacta versions of mods and in-game skin swapping need it.`
-  : g.disabled ? `${LOADER_NAME} is off. Galacta versions of mods do not load until it is on.` : null
-
-const AUTO_KEY = 'repakxtra.setup.autoCheck'
-const autoCheck = () => savedItem(AUTO_KEY) !== '0'
 const GALACTA = 'https://github.com/0xSaturno/ProjectGalacta'
 const GALACTA_PAK = LOADER_PAK
 
@@ -183,13 +171,6 @@ function PreviewKitCard({ alert, primary, onNeedsAction, onDone }: { alert: Aler
     </section>
   )
 }
-
-let lastCheck: Galacta | null = null // the newest online Galacta check this run: Setup opens knowing it
-const remember = (g: Galacta) => { if (g.latest) { lastCheck = g; noteGalactaCheck(g) } return g }
-/** The offline status with the last online check's release info, while Galacta is still where that check found it. */
-const withLastCheck = (g: Galacta): Galacta => lastCheck && !g.latest && lastCheck.installed === g.installed
-  ? { ...g, latest: lastCheck.latest, published: lastCheck.published, notes: lastCheck.notes, url: lastCheck.url, up_to_date: lastCheck.up_to_date }
-  : g
 
 export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   alert: Alert; onClose: () => void; focus?: string | null; gamePath: string; onPickInstall: (i: Install) => Promise<unknown>
@@ -423,8 +404,7 @@ export function SetupPanel({ alert, onClose, focus, gamePath, onPickInstall }: {
   )
 }
 
-let startupChecked = false
-function BlenderDialog({ alert, onClose }: { alert: Alert; onClose: () => void }) {
+export function BlenderDialog({ alert, onClose }: { alert: Alert; onClose: () => void }) {
   const trap = useDialogFocus(true, onClose)
   return createPortal(
     <div className="modal-overlay su-changelog-overlay" onClick={onClose}>
@@ -440,75 +420,3 @@ function BlenderDialog({ alert, onClose }: { alert: Alert; onClose: () => void }
   )
 }
 
-let bypassToastShown = false
-
-/** Header button. Shows a dot when the bypass is missing or Galacta has an update, and checks once at start. */
-export default function SetupButton({ alert, gamePath, onPickInstall }: { alert: Alert; gamePath: string; onPickInstall: (i: Install) => Promise<unknown> }) {
-  const [open, setOpen] = useState(false)
-  const [focus, setFocus] = useState<string | null>(null)
-  const [attention, setAttention] = useState(false)
-  const [warn, setWarn] = useState(false) // the loader is missing, off, or another one is on too: a yellow dot
-  const checkLoader = () => invoke<Galacta>('setup_galacta_status', { online: false }).then(g => setWarn(Boolean(loaderProblem(g)))).catch(() => {})
-  useEffect(() => {
-    checkLoader()
-    const un = listen('mods_dir_changed', checkLoader) // turned on or off in the Library
-    return () => { void un.then(off => off()) }
-  }, [])
-  useEffect(() => { // openPreviewSetup (previews.tsx): a Generate button on a PC without the preview kit
-    const show = (e: Event) => { setFocus((e as CustomEvent<string>).detail ?? null); setOpen(true) }
-    window.addEventListener('repakxtra-open-setup', show)
-    return () => window.removeEventListener('repakxtra-open-setup', show)
-  }, [])
-
-  const recheck = () => { checkLoader(); invoke<Bypass>('setup_bypass_status').then(b => setAttention(b.state !== 'installed')).catch(() => {}) }
-  useEffect(() => {
-    const changed = () => { lastCheck = null; recheck() } // Galacta can be another version now
-    window.addEventListener('bypass-changed', changed)
-    return () => window.removeEventListener('bypass-changed', changed)
-  }, [])
-  useEffect(() => {
-    invoke<Bypass>('setup_bypass_status').then(b => {
-      if (b.state !== 'installed') setAttention(true)
-      if (b.state !== 'outdated' || bypassToastShown) return
-      bypassToastShown = true   // once per app start, like the update toasts below
-      const id = alert.info('Signature bypass update', 'A newer version is out. It also works with the performance DLC launcher.', {
-        duration: 12000,
-        action: { label: 'Update', onClick: () => { alert.dismissAlert(id); setOpen(true) } },
-      })
-    }).catch(() => {})
-    checkSnapshotLoss(alert, () => { setFocus('snapshots'); setOpen(true) }) // repakxtra: files gone since the newest snapshot
-    checkBannedPlugins(alert, () => { setFocus('safety'); setOpen(true) }) // repakxtra: a plugin the anti-cheat notice names
-    if (!autoCheck() || startupChecked) return
-    startupChecked = true   // once per app start, even when React mounts this twice
-    invoke<Galacta>('setup_galacta_status', { online: true }).then(g => {
-      remember(g)
-      if (!g.installed || g.up_to_date !== false) return
-      setAttention(true)
-      const id = alert.info(`${LOADER_NAME} update`, `${g.latest} is out.`, {
-        duration: 12000,
-        action: { label: 'Update', onClick: () => { alert.dismissAlert(id); setOpen(true) } },
-      })
-    }).catch(() => {})   // offline: no update check, no noise
-    // An installed preview kit with a newer release: the same kind of toast, opening Setup at its card
-    if (!blenderPreviews()) return
-    Promise.all([invoke<{ version: string | null }>('preview_kit_status'), invoke<{ version: string } | null>('preview_kit_latest')]).then(([k, r]) => {
-      if (!blenderPreviews() || !k.version || !r || !isNewerKit(r.version, k.version)) return
-      setAttention(true)
-      const id = alert.info('Preview kit update', `Kit v${r.version} is out (you have v${k.version}).`, {
-        duration: 12000,
-        action: { label: 'Update', onClick: () => { alert.dismissAlert(id); setOpen(true) } },
-      })
-    }).catch(() => {})
-  }, [])
-
-  return (
-    <>
-      <button type="button" className="btn-settings su-btn" data-tour="setup-btn" data-hotkey="Ctrl+S" onClick={() => setOpen(true)} title="What the game needs to load mods" aria-label={attention || warn ? "Setup, needs attention" : "Setup"}>
-        <Wrench size={16} /> <span className="hdr-label">Setup</span> {(attention || warn) && <i className={`su-dot${warn ? ' is-warn' : ''}`} aria-label="Needs attention" />}
-      </button>
-      {open && (focus === 'blender'
-        ? <BlenderDialog alert={alert} onClose={() => { setOpen(false); setFocus(null) }} />
-        : <SetupPanel alert={alert} focus={focus} gamePath={gamePath} onPickInstall={onPickInstall} onClose={() => { setOpen(false); setFocus(null); recheck(); checkLoader() }} />)}
-    </>
-  )
-}

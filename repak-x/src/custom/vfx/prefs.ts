@@ -32,6 +32,8 @@ export function originalsChoice(v?: string | null, old?: string | null): Origina
   return old === '1' ? 'off' : old === '0' ? 'keep' : 'trash' // untouched: the original goes to Recently deleted, out of the way and one click back
 }
 
+void invoke('xtra_vfx_page_loaded').catch(() => {}) // before this page can start a run: one from before a reload is gone
+
 export type RunLock = { token: string; window: string; name?: string | null }
 /** A fresh token for one run. */
 export const newRunToken = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
@@ -40,6 +42,15 @@ export const claimRun = (token: string, name?: string) => invoke<boolean>('xtra_
 export const releaseRun = (token: string) => invoke('xtra_vfx_release', { token }).catch(() => {})
 /** The run holding the lock now, if any. */
 export const runLock = () => invoke<RunLock | null>('xtra_vfx_lock').catch(() => null)
+let active = false
+const ACTIVE = 'xtra-update-active'
+/** Whether the Mod Updater page has an update on its way: the lock is held only while mods change, this from the press to the end. */
+export const updateActive = () => active
+export const setUpdateActive = (on: boolean) => { if (on !== active) void invoke('xtra_vfx_active', { on }).catch(() => {}); active = on; window.dispatchEvent(new Event(ACTIVE)) }
+export const onUpdateActive = (fn: () => void) => { window.addEventListener(ACTIVE, fn); return () => window.removeEventListener(ACTIVE, fn) }
+/** This window's own update let go of its place without a run: its lock never said so. */
+export const UPDATE_FREE = 'xtra-update-free'
+export const updateFree = () => { window.dispatchEvent(new Event(UPDATE_FREE)) }
 /** Calls fn with the holder whenever the lock is taken or let go, in any window. */
 export function onRunChange(fn: (held: RunLock | null) => void) {
   const un = listen<RunLock | null>('vfx_lock_changed', e => fn(e.payload ?? null))

@@ -21,7 +21,7 @@ import { changeRows, renamedPath, settleRow } from './optimisticRows'
 import { renameSource } from './nexusSource'
 import { plural } from './modName'
 import { SwapText } from './motion'
-import { GeneratePreviewsButton, previewMade, previewSetKey, usePreviewState, usePreviewVersion } from './previews'
+import { GeneratePreviewsButton, previewMade, previewSetKey, usePreviewState, usePreviewVersion, useViewerRev } from './previews'
 import { CaptureButton, captureTarget } from './CapturePreview'
 import { useExportPreview } from './exportPreview'
 import { Rotate3DButton, Viewer3DWindow, useLoadout3d, usePrepare3d } from './viewer3d/Rotate3D'
@@ -151,7 +151,8 @@ export default function LoadoutPage({ p, l, busy, onToggle, onBack, onPickMedia,
   const byName = (a: string, b: string) => memberName(a).localeCompare(memberName(b)) || a.localeCompare(b)
   const mine = [...new Set(l.on.map(displayName))].sort(byName)
   const rotate = mine.map(k => byKey.get(k)?.path).filter((x): x is string => Boolean(x))
-  const can3d = useLoadout3d(previewSetKey(l.id), rotate.map(path => ({ path, categories: [p.modDetails?.[path]?.category, ...(p.modDetails?.[path]?.additional_categories ?? [])] })), nameKey, usePreviewVersion())
+  usePreviewVersion()
+  const can3d = useLoadout3d(previewSetKey(l.id), rotate.map(path => ({ path, categories: [p.modDetails?.[path]?.category, ...(p.modDetails?.[path]?.additional_categories ?? [])] })), nameKey, useViewerRev([previewSetKey(l.id), ...rotate.map(nameKey)]))
   usePrepare3d(can3d && rotate.length > 0, previewSetKey(l.id), rotate, previewSetKey(l.id))
   const inLoadout = new Set(mine)
   const categoryOf = (k: string) => { const m = byKey.get(k); return (m && p.modDetails?.[m.path]?.category) || 'Unknown' }

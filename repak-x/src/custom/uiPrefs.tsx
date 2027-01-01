@@ -29,6 +29,7 @@ const PREFS: { key: string; label: string; on?: boolean; group?: 'header' | 'mod
   { key: 'ban-risk', label: 'Ban risk badge on mods that match what Marvel Rivals bans', on: true, group: 'warn' },
   { key: 'conflicts', label: 'Conflict warnings, the badge, and the count on Check conflicts (Shift+C)', on: true, group: 'warn' },
   { key: 'quick-organize', label: 'Show Quick Organize when dropping files on the window' }, // shown under Installing mods
+  { key: 'update-new-mods', label: 'Update new mods that need it after installing', on: true }, // shown under Installing mods (vfx/autoUpdate.ts)
   { key: 'automatic-previews', label: 'Automatic previews', on: true },
   { key: 'library-sections', label: 'Group mods by loadout (G)' }, // off by default (SectionsPref, librarySections.tsx)
   { key: 'clean-loadouts', label: 'Names over artwork on Loadouts', on: true },
@@ -277,7 +278,7 @@ function PrefBox({ k, label }: { k: string; label: string }) {
   return (
     <div className="setting-item">
       <Checkbox checked={on} onChange={(checked: boolean) => update(storageKey(k), checked ? '1' : '0')}>
-        <span>{shortcut ? label.slice(0, shortcut.index) : label}</span>{shortcut && <kbd>{shortcut[1]}</kbd>}
+        <span>{shortcut ? label.slice(0, shortcut.index) : label}</span>{shortcut && <span className="setting-shortcut">{shortcut[1]}</span>}
       </Checkbox>
     </div>
   )
@@ -373,6 +374,7 @@ export function InstallingSection() {
           <Options label="Default install" options={['Save as a loadout', 'Install without a loadout']} selected={installsPlain() ? 1 : 0}
             choose={i => update(PLAIN_INSTALL_KEY, i ? '1' : '0')} />
         </div>
+        <PrefBox k="update-new-mods" label="Update new mods that need it after installing" />
         <div className="setting-item">
           <Checkbox checked={isOn('quick-organize')} onChange={(checked: boolean) => update(storageKey('quick-organize'), checked ? '1' : '0')}>
             <span>Show Quick Organize when dropping files on the window</span>
@@ -482,7 +484,7 @@ export function WarningPrefs() {
 // Only Interface and Library own these keys. General includes independent download choices.
 const resetKeys = [
   ...PREFS.filter(p => p.group || p.key.startsWith('clean-')).map(p => storageKey(p.key)),
-  ...['quick-organize', 'library-sections', 'automatic-previews'].map(storageKey),
+  ...['quick-organize', 'update-new-mods', 'library-sections', 'automatic-previews'].map(storageKey),
   SCALE_KEY, SOUND_KEY, SOUND_PACK_KEY, MOTION_KEY, LITE_KEY, MINIMAL_TOASTS_KEY, PLAIN_INSTALL_KEY, TAGS_OFF_KEY, HIDE_TAGS_KEY,
   ...(BUILD === 'test' ? [RELEASE_LOOK_KEY] : []),
 ]

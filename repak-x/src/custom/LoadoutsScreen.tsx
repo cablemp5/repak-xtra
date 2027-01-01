@@ -9,7 +9,7 @@ import { type LoadoutProps, deleteWithUndo, runChanges } from './Loadouts'
 import { useMenuKeys } from './menuKeys'
 import LoadoutPage from './LoadoutPage'
 import { PreviewNotice } from './PreviewEngine'
-import { firstLaunch } from './FirstRun'
+import { firstLaunch } from './firstLaunch'
 import SmartLoadouts from './SmartLoadouts' // repakxtra
 import BuiltinMods from './BuiltinMods'
 import { loadoutNames, matchesLoadout } from './homeSearch'
@@ -25,11 +25,11 @@ import { type Spot, playFlip, snapshotCards, useCardDrag } from './cardDrag'
 import { prepareMedia, putMedia } from './loadoutMedia'
 import { plural } from './modName'
 import { type OnOff, OnOffFilter, readOnOff } from './ModStateFilter'
-import { PreviewsUnavailable, dismissPreviewSummary, generateAllLoadouts, loadoutHasPreview, loadoutsTake, stopPreviews, usePreviewFailureToast, usePreviewsAvailable, usePreviewBatch, usePreviewStage, usePreviewSummary, usePreviewVersion, warmPreviews } from './previews'
+import { PreviewsUnavailable, dismissPreviewSummary, generateAllLoadouts, loadoutHasPreview, loadoutsTake, PreviewBatchStatus, stopPreviews, usePreviewsAvailable, usePreviewBatch, usePreviewSummary, usePreviewVersion, warmPreviews } from './previews'
 import {
   type Loadout, type Mod, OTHER, OTHER_LABEL, addGroup, captureKey, changesToTurnOff, changesToTurnOn, deleteGroup, displayName, duplicateLoadout, groupKey,
-  inGroup, isActive, modKey, moveGroup, moveLoadout, movedBeside, nextLoadoutName, openLoadout, patchLoadout, placeLoadout, placed, readLoadouts, renameGroup,
-  setView, snapshotLoadout, sweepMediaOnce, useGroups, useLoadouts, useOpenLoadout, useView, writeLoadouts, modsByKey,
+  inGroup, isActive, modKey, modsOn, noLoadoutsTitle, moveGroup, moveLoadout, movedBeside, nextLoadoutName, openLoadout, patchLoadout, placeLoadout, placed, readLoadouts, renameGroup,
+  snapshotLoadout, sweepMediaOnce, useGroups, useLoadouts, useOpenLoadout, useView, writeLoadouts, modsByKey,
 } from './loadoutStore'
 import { cue } from './sounds'
 import { savedItem } from './storageCarryOver'
@@ -124,23 +124,6 @@ function GroupHead({ p, name, count, at, total, editing, setEditing, folded, onF
           <button type="button" className="lo-icon" aria-label={`Delete collection ${name}`} title={`Delete collection (its loadouts move to ${OTHER_LABEL})`} onClick={remove}><Trash2 size={13} /></button>
         </span>
       )}
-    </div>
-  )
-}
-
-/** the Library tab keeps search, filters and scroll, and Show all is the deliberate reset; Home lands on the cards */
-export function ViewTabs() {
-  const view = useView()
-  const ko = useUiPref('ko-tab')
-  const sounds = useUiPref('sounds-tab')
-  useEffect(() => { if (view === 'nexus' || (!ko && view === 'ko') || (!sounds && view === 'sounds')) setView('library') }, [ko, sounds, view]) // a view another edition saved
-  return (
-    <div className="view-tabs" role="tablist" aria-label="View" data-tour="view-tabs">
-      <button type="button" role="tab" aria-selected={view === 'home'} onClick={() => { openLoadout(null); setView('home') }} title="Loadouts and new mods" data-hotkey="L">Loadouts</button>
-      <button type="button" role="tab" aria-selected={view === 'library'} onClick={() => setView('library')}
-        title="Every mod, with filters and folders" data-hotkey="L">Library</button>
-      {ko && <button type="button" role="tab" aria-selected={view === 'ko'} onClick={() => setView('ko')} title="Recolor a hero's KO prompt">KO Editor</button>}
-      {sounds && <button type="button" role="tab" aria-selected={view === 'sounds'} onClick={() => setView('sounds')} title="Replace hit, kill, announcer, and other game sounds">Sound Editor</button>}
     </div>
   )
 }
@@ -255,18 +238,7 @@ const LoadoutCard = memo(function LoadoutCard({ p, l, groupBy, canGenerate, busy
   )
 })
 
-/** mounted on first visit and then kept hidden: remounting made each switch rebuild every card and its picture */
-export default function LoadoutsScreen(p: LoadoutProps) {
-  const home = useView() === 'home'
-  const [seen, setSeen] = useState(home)
-  if (home && !seen) setSeen(true)
-  // here, not in Home: a launch into the Library must still resume the saved queue, redraw older looks, and toast failures
-  usePreviewFailureToast(p.alert)
-  if (!seen) return null
-  return <div style={{ display: home ? 'contents' : 'none' }}><LoadoutsHome {...p} /></div>
-}
-
-function LoadoutsHome(p: LoadoutProps) {
+export default function LoadoutsHome(p: LoadoutProps) {
   const view = useView()
   const loadouts = useLoadouts()
   // Search: kept while a loadout's page is open, so Back returns to the same results
@@ -305,7 +277,6 @@ function LoadoutsHome(p: LoadoutProps) {
   const [draft, setDraft] = useState('')
   const savedGroups = useGroups()
   const batch = usePreviewBatch()
-  const stage = usePreviewStage(Boolean(batch)) // the generator's step now, in the running Generate button's menu
   const runJobs = useRef(0) // how many loadouts the run that just ended rendered, for its toast
   const lastRun = usePreviewSummary()
   const [editingGroup, setEditingGroup] = useState<string | null>(null)
@@ -528,9 +499,10 @@ function LoadoutsHome(p: LoadoutProps) {
     writeLoadouts([...list, l])
     openLoadout(l.id, true)
   }
+  const modsOnCount = useMemo(() => modsOn(p.mods).length, [p.mods])
   /** First-run shortcut: everything that is on right now becomes one loadout */
   const createFromOn = () => {
-    const l = snapshotLoadout({ id: crypto.randomUUID(), name: 'What is on now' }, p.mods.filter(m => m.enabled), 'Other')
+    const l = snapshotLoadout({ id: crypto.randomUUID(), name: 'What is on now' }, modsOn(p.mods), 'Other')
     writeLoadouts([...readLoadouts(), l])
     openLoadout(l.id, true)
   }
@@ -679,7 +651,7 @@ function LoadoutsHome(p: LoadoutProps) {
             </button>
             {genMenu && batch && (
               <div className="xtra-menu lo-gen-menu" role="menu">
-                <div className="lo-gen-status" role="status"><b>{batch.name}</b><span>{stage || 'Starting…'}</span>{batch.timeLeft && <span>{batch.timeLeft}</span>}</div>
+                <div className="lo-gen-status" role="status"><b>{batch.name}</b><PreviewBatchStatus /></div>
                 <button type="button" role="menuitem" className="xtra-item run-stop-btn" disabled={batch.stopping} onClick={() => { setGenMenu(false); stopPreviews() }}
                   title={batch.left ? 'Stop now and clear the queue' : 'Stop now'}>
                   <span className="lo-gen-stop"><span className="stop-glyph" aria-hidden="true" />{batch.stopping ? 'Stopping…' : batch.left ? 'Stop all' : 'Stop'}</span>
@@ -703,7 +675,7 @@ function LoadoutsHome(p: LoadoutProps) {
         {!firstLaunch() && <PreviewNotice />}
         {loadouts.length === 0 && (
           <div className="lo-first-run">
-            <h3>No loadouts yet</h3>
+            <h3>{noLoadoutsTitle(modsOnCount)}</h3>
             <p>{!modsRoot() ? 'Set up Marvel Rivals before adding your first mod.' : p.mods.length ? 'A loadout lets you switch a group of mods on or off together.' : 'Drop a mod file here, then choose Install and save loadout.'}</p>
             <div className="lo-first-actions">
               {!modsRoot() ? <button type="button" className="lo-text-btn is-primary" onClick={() => window.dispatchEvent(new Event('repakxtra-first-run'))}>Set up mods</button>
@@ -715,9 +687,9 @@ function LoadoutsHome(p: LoadoutProps) {
                 </button>
               )}
               {/* only when some mods are on: "the 0 mods that are on now" offered a button that could do nothing */}
-              {p.mods.some(m => m.enabled) && (
+              {modsOnCount > 0 && (
                 <button type="button" className="lo-text-btn" onClick={createFromOn}>
-                  <ListChecks size={14} /> Make one from the {plural(p.mods.filter(m => m.enabled).length, 'mod')} that {p.mods.filter(m => m.enabled).length === 1 ? 'is' : 'are'} on now
+                  <ListChecks size={14} /> Make one from the {plural(modsOnCount, 'mod')} that {modsOnCount === 1 ? 'is' : 'are'} on now
                 </button>
               )}
               <button type="button" className={`lo-text-btn${p.mods.length || !modsRoot() ? '' : ' is-primary'}`} onClick={createEmpty}><Plus size={14} /> Start an empty one</button>

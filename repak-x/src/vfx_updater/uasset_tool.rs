@@ -11,7 +11,7 @@ use super::logging::{vfx_debug, vfx_error, vfx_info, vfx_warn};
 use super::models::VfxPipelineProgress;
 use super::progress::VfxProgressSink;
 
-#[derive(Serialize, Debug, Default)]
+#[derive(Serialize, Debug, Default, Clone)]
 pub struct VfxUatRequest<'a> {
     pub action: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -100,6 +100,7 @@ pub async fn run_vfx_uat_request(
     _tool_path: &Path,
     request: &VfxUatRequest<'_>,
 ) -> Result<VfxUatResponse, String> {
+    crate::xtra_switches::tool_may()?;
     // repakxtra: extracts through the tool's parallel command line when it ships beside the app (xtra_uat_cli.rs). One
     // that fails (another copy starting at the same moment, a locked file) goes to the library below, as before
     match crate::xtra_uat_cli::extract(request).await {
@@ -130,10 +131,8 @@ pub async fn run_vfx_uat_request(
         )
     })?;
 
-    vfx_debug(&format!(
-        "UAT response: success={}, message={} ({} bytes)",
-        response.success, response.message, response_json.len()
-    ));
+    let message = if request.action == "to_json" && request.output_path.is_none() && response.success { "Decoded in memory" } else { &response.message };
+    vfx_debug(&format!("UAT response: success={}, message={} ({} bytes)", response.success, message, response_json.len()));
     Ok(response)
 }
 
@@ -203,11 +202,60 @@ fn find_json_strings(dir: &Path, files: &mut Vec<String>) -> Result<(), String> 
     Ok(())
 }
 
+/// The extract of a mod whose files name classes the game dropped, without the second run that looks for a lost name: the files left with an unnamed class are counted from the packages first. None for any other mod.
+async fn extract_once(request: &VfxUatRequest<'_>, only: Option<Vec<String>>) -> Option<VfxUatResponse> {
+    if !crate::xtra_native_route::enabled() || !crate::xtra_switches::fallback() {
+        return None;
+    }
+    let (paks, source, out) = (request.game_paks.clone()?, request.mod_path.clone()?, request.output_path.clone()?);
+    let dropped = crate::blocking(move || Ok(crate::xtra_native_route::dropped(Path::new(&paks), Path::new(&source), only.as_deref()))).await.ok()?.filter(|&n| n > 0)?;
+    let done = crate::xtra_uat_cli::extract(&VfxUatRequest { unnamed: true, ..request.clone() }).await?.ok().filter(|r| r.success)?;
+    let written: Vec<_> = done.data.as_ref()?.get("files")?.as_array()?.iter().filter_map(|f| f.as_str()).map(|f| Path::new(&out).join(f)).collect();
+    (crate::xtra_uat_cli::unnamed(&written) <= dropped).then_some(done)
+}
+
+#[cfg(all(test, windows))]
+mod once {
+    use super::*;
+
+    /// A mod naming dropped classes gives the same files in one served extract as in the two it took.
+    #[test]
+    #[ignore = "reads the library (RX_MODS) and the game (RX_PAKS), and needs UAssetTool's command line beside the test"]
+    fn one_extract_gives_the_files_two_did() {
+        std::env::set_var("REPAKXTRA_NATIVE_FIRST", "1");
+        let var = |k: &str| std::path::PathBuf::from(std::env::var(k).expect(k));
+        let (mods, paks) = (var("RX_MODS"), var("RX_PAKS"));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let files = |root: &Path| walkdir::WalkDir::new(root).into_iter().flatten().filter(|e| e.file_type().is_file())
+            .map(|e| (e.path().strip_prefix(root).unwrap().to_owned(), std::fs::read(e.path()).unwrap())).collect::<std::collections::BTreeMap<_, _>>();
+        let (mut mods_seen, mut left) = (0, 0);
+        for m in std::fs::read_dir(mods).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "utoc")) {
+            if mods_seen == 8 { break }
+            let Some(n) = crate::xtra_native_route::dropped(&paks, &m, None).filter(|&n| n > 0) else { continue };
+            let dir = tempfile::tempdir().unwrap();
+            let request = |to: &str| VfxUatRequest { action: "extract_iostore_legacy", game_paks: Some(paks.to_string_lossy().to_string()), mod_path: Some(m.to_string_lossy().to_string()), output_path: Some(dir.path().join(to).to_string_lossy().to_string()), with_deps: Some(false), ..Default::default() };
+            let t = std::time::Instant::now();
+            let once = rt.block_on(extract_once(&request("once"), None));
+            let first = t.elapsed();
+            assert!(rt.block_on(crate::xtra_uat_cli::extract(&request("twice"))).unwrap().unwrap().success);
+            println!("{}: {n} name a dropped class, taken {}, {first:.1?} against {:.1?}", m.display(), once.is_some(), t.elapsed() - first);
+            let (a, b) = (files(&dir.path().join("once")), files(&dir.path().join("twice")));
+            assert!(once.is_none() || a == b, "{}", m.display());
+            mods_seen += usize::from(once.is_some());
+            left += usize::from(once.is_none());
+        }
+        println!("{mods_seen} mods the same, {left} left to two");
+        assert!(mods_seen >= 3);
+    }
+}
+
+/// `only`: just these paths of the mod, as this extract writes them. The tool answers a path it cannot find with every package holding it, the game's too, so the rest of its answer is dropped.
 pub async fn extract_mod_assets(
     tool_path: &Path,
     game_paks: &str,
     mod_path: &str,
     output_dir: &str,
+    only: Option<Vec<String>>,
     progress: &dyn VfxProgressSink,
 ) -> Result<Vec<String>, String> {
     fs::create_dir_all(output_dir).map_err(|e| e.to_string())?;
@@ -232,10 +280,16 @@ pub async fn extract_mod_assets(
         mod_path: Some(mod_path.to_string()),
         output_path: Some(output_dir.to_string()),
         with_deps: Some(false),
+        filter_patterns: only.as_ref().map(|o| o.iter().map(|p| crate::xtra_niagara::filter_of(p.strip_suffix(".uasset").unwrap_or(p))).collect()),
         ..Default::default()
     };
+    let once = extract_once(&request, only.clone()).await;
+    let only: Option<std::collections::HashSet<String>> = only.map(|o| o.iter().map(|p| p.to_ascii_lowercase()).collect());
 
-    let response = run_vfx_uat_request(tool_path, &request).await?;
+    let response = match once {
+        Some(done) => done,
+        None => run_vfx_uat_request(tool_path, &request).await?,
+    };
     if !response.success {
         return Err(format!(
             "[VFX] Extract mod assets failed: {}",
@@ -250,7 +304,7 @@ pub async fn extract_mod_assets(
         if let Some(files) = data.get("files").and_then(|f| f.as_array()) {
             for file in files {
                 if let Some(s) = file.as_str() {
-                    if s.ends_with(".uasset") {
+                    if s.ends_with(".uasset") && only.as_ref().is_none_or(|o| o.contains(&s.replace('\\', "/").to_ascii_lowercase())) {
                         // For uasset_list.txt (relative, no extension)
                         let list_entry = s[..s.len() - 7].to_string();
                         list_lines.push(list_entry);
@@ -304,6 +358,68 @@ pub async fn convert_uassets_to_json(
     output_dir: &str,
     progress: &dyn VfxProgressSink,
 ) -> Result<Vec<String>, String> {
+    convert_json_batch(tool_path, usmap_path, input_dir, output_dir, progress).await.map_err(|e| e.why)
+}
+
+pub(crate) struct JsonBatchError {
+    pub(crate) why: String,
+    errors: Option<Vec<String>>,
+}
+
+impl From<String> for JsonBatchError {
+    fn from(why: String) -> Self { Self { why, errors: None } }
+}
+
+pub(crate) enum JsonRead {
+    Decoded(serde_json::Value),
+    Rejected,
+    Unavailable,
+}
+
+pub(crate) async fn reread_json(usmap: &str, input: &Path, output: &Path, error: Option<&JsonBatchError>, unique_name: bool) -> JsonRead {
+    let readable = |p: &Path| std::fs::File::open(p).is_ok();
+    let sidecar = input.with_extension("uexp");
+    if !readable(input) || !readable(Path::new(usmap)) || !sidecar.try_exists().is_ok_and(|exists| !exists || readable(&sidecar)) {
+        return JsonRead::Unavailable;
+    }
+    let request = VfxUatRequest { action: "to_json", file_path: Some(input.to_string_lossy().into_owned()), usmap_path: Some(usmap), ..Default::default() };
+    let name = input.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    reread_json_with(output, error, name, unique_name, async || run_vfx_uat_request(Path::new(""), &request).await).await
+}
+
+async fn reread_json_with(output: &Path, error: Option<&JsonBatchError>, name: &str, unique_name: bool, read: impl AsyncFn() -> Result<VfxUatResponse, String>) -> JsonRead {
+    use std::io::Write;
+    let probe = || {
+        let dir = output.parent().ok_or_else(|| std::io::Error::other("No JSON output folder"))?;
+        std::fs::create_dir_all(dir)?;
+        tempfile::NamedTempFile::new_in(dir)?.write_all(b"{}")
+    };
+    if error.is_some_and(|e| e.errors.is_none()) || probe().is_err() { return JsonRead::Unavailable; }
+
+    // Decoding alone without an output path separates a real decode error from the batch writer's errors.
+    let decoded = |response: &VfxUatResponse| serde_json::from_str::<serde_json::Value>(&response.message).ok()
+        .filter(|j| j["Exports"].is_array()).map_or(JsonRead::Unavailable, JsonRead::Decoded);
+    let Ok(first) = read().await else { return JsonRead::Unavailable };
+    if first.success { return decoded(&first); }
+    let Some(reason) = first.message.strip_prefix("Failed to convert to JSON: ") else { return JsonRead::Unavailable };
+    let same_error = |message: &str| message.strip_prefix(name).and_then(|m| m.strip_prefix(": ")) == Some(reason);
+    if unique_name && error.and_then(|e| e.errors.as_ref()).is_some_and(|errors| errors.iter().any(|m| same_error(m))) {
+        return JsonRead::Rejected;
+    }
+    match read().await {
+        Ok(second) if second.success => decoded(&second),
+        Ok(second) if second.message == first.message => JsonRead::Rejected,
+        _ => JsonRead::Unavailable,
+    }
+}
+
+pub(crate) async fn convert_json_batch(
+    tool_path: &Path,
+    usmap_path: &str,
+    input_dir: &str,
+    output_dir: &str,
+    progress: &dyn VfxProgressSink,
+) -> Result<Vec<String>, JsonBatchError> {
     fs::create_dir_all(output_dir).map_err(|e| e.to_string())?;
 
     progress.emit(VfxPipelineProgress {
@@ -400,16 +516,19 @@ pub async fn convert_uassets_to_json(
                     })
                     .unwrap_or_default();
                 vfx_error(&format!("Batch to_json failed: {}", response.message));
-                return Err(if sample.is_empty() {
+                let why = if sample.is_empty() {
                     format!("Batch conversion failed: {}", response.message)
                 } else {
                     format!("Batch conversion failed: {} (first errors: {})", response.message, sample)
-                });
+                };
+                let errors = response.data.as_ref().filter(|d| d.get("fail_count").and_then(serde_json::Value::as_u64).is_some())
+                    .map(|d| d.get("errors").and_then(|e| e.as_array()).into_iter().flatten().filter_map(|e| e.as_str().map(str::to_owned)).collect());
+                return Err(JsonBatchError { why, errors });
             }
         }
         Err(e) => {
             vfx_error(&format!("Batch to_json request failed: {}", e));
-            return Err(format!("Batch conversion failed: {}", e));
+            return Err(format!("Batch conversion failed: {}", e).into());
         }
     }
 
@@ -1263,6 +1382,33 @@ pub fn is_updatable_class(class_name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_a_repeated_decode_error_is_final() {
+        use std::cell::Cell;
+        let root = tempfile::tempdir().unwrap();
+        let reason = "Unable to read beyond the end of the stream.";
+        let batch = JsonBatchError { why: String::new(), errors: Some(vec![format!("NS_A.uasset: {reason}")]) };
+        let calls = Cell::new(0);
+        let failure = async || {
+            calls.set(calls.get() + 1);
+            Ok(VfxUatResponse { success: false, message: format!("Failed to convert to JSON: {reason}"), data: None })
+        };
+        let one = root.path().join("first/NS_A.json");
+        let two = root.path().join("second/NS_A.json");
+        assert!(matches!(reread_json_with(&one, Some(&batch), "NS_A.uasset", true, failure).await, JsonRead::Rejected));
+        assert_eq!(calls.replace(0), 1);
+        assert!(matches!(reread_json_with(&two, Some(&batch), "NS_A.uasset", false, failure).await, JsonRead::Rejected));
+        assert_eq!(calls.replace(0), 2, "the other file with that name does not count as a previous reading");
+        std::fs::write(root.path().join("blocked"), "file in the way").unwrap();
+        let blocked = root.path().join("blocked/NS_A.json");
+        assert!(matches!(reread_json_with(&blocked, Some(&batch), "NS_A.uasset", true, failure).await, JsonRead::Unavailable));
+        assert_eq!(calls.get(), 0, "a failed probe rules out a permanent refusal");
+        let read = async || Ok(VfxUatResponse { success: true, message: r#"{"Exports":[]}"#.into(), data: None });
+        assert!(matches!(reread_json_with(&one, Some(&batch), "NS_A.uasset", false, read).await, JsonRead::Decoded(_)));
+        let dead = async || Err("tool exited".into());
+        assert!(matches!(reread_json_with(&one, Some(&batch), "NS_A.uasset", true, dead).await, JsonRead::Unavailable));
+    }
 
     #[test]
     fn pack_stage_keeps_mixed_packages_and_map_sidecars() {

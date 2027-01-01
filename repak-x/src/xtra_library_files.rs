@@ -2,8 +2,8 @@
 // launch sent to the window and kept there (about 55 MB for 246 mods) only to learn a handful of facts. Of the list,
 // this keeps the first file that tells each frontend rule something new:
 //   utils/heroes.ts detectHeroes (a hero id from the folder, else from the file name, and WBP_Galacta),
-//   custom/loadoutSkins.ts skinLooks (a skin folder), custom/vfx/quick.ts canUpdateVfx (MI_ or WBP_Battle_Kill_ assets),
-//   ModDetailsPanel's Raw Assets badge (any .uasset) and App's Project Galacta check.
+//   custom/loadoutSkins.ts skinLooks (a skin folder), custom/vfx/updating.ts canUpdateVfx (MI_ or WBP_Battle_Kill_ assets,
+//   and any Blueprint, which the Mod Updater never touches), ModDetailsPanel's Raw Assets badge (any .uasset) and App's Project Galacta check.
 // Every rule reads each file alone and unions the results, so the kept files give each rule exactly the full list's
 // answer. The details panel asks for the full list (get_mod_details fullFiles). A change to one of those rules needs
 // its regex here too.
@@ -48,6 +48,9 @@ fn facts(file: &str) -> Vec<String> {
     // canUpdateVfx: a material instance or a KO prompt
     if re(&VFX, r"(?i)^(mi_|wbp_battle_kill_).*\.uasset$").is_match(slashed.rsplit('/').next().unwrap_or(&slashed)) {
         keys.push("v".to_string());
+    }
+    if crate::xtra_never_touch::is_blueprint(file) {
+        keys.push("b".to_string());
     }
     if lower.ends_with(".uasset") {
         keys.push("u".to_string()); // the Raw Assets badge
@@ -112,6 +115,10 @@ mod tests {
         // a skin folder of another hero is no skin
         assert_eq!(facts("Marvel/Characters/1026/1011300/a.uexp"), v(&["p:1026"]));
         assert_eq!(facts("Marvel/UI/Battle/WBP_Battle_Kill_1026_V3.uasset"), v(&["v", "u"]), "no 7-digit id, so no hero");
+        // a Blueprint is told apart from the material beside it: with one the mod is never offered an update
+        assert_eq!(facts("Marvel/UI/Battle/WBP_HeroHud.uasset"), v(&["b", "u"]));
+        let hud = v(&["Marvel/UI/MI_Bar.uasset", "Marvel/UI/T_Bar.uasset", "Marvel/UI/WBP_HeroHud.uasset"]);
+        assert_eq!(library_files(&hud), v(&[hud[0].as_str(), hud[2].as_str()]));
         assert!(library_files(&v(&["a/T_Body.uexp", "a/b.bnk"])).is_empty(), "raw files that tell nothing are left out");
     }
 

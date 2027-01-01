@@ -65,6 +65,7 @@ export function focusInto(top: HTMLElement) {
   ;(dialog.hasAttribute('tabindex') ? dialog : focusables(dialog)[0])?.focus()
 }
 
+let open = false // a dialog showed at the last sync
 let mine: Element[] = [] // the elements this module made inert (accordions set their own, which stay theirs)
 /** makes everything behind the top dialog inert; with rescue, focus left on body moves into the top dialog */
 export function syncInert(rescue = true) {
@@ -73,15 +74,26 @@ export function syncInert(rescue = true) {
     ? background<Element>(document.body, [top, ...document.querySelectorAll(KEEP)]).filter(el => mine.includes(el) || !el.hasAttribute('inert'))
     : []
   for (const el of mine) if (!next.includes(el)) el.removeAttribute('inert')
-  for (const el of next) el.setAttribute('inert', '')
+  for (const el of next) if (!el.hasAttribute('inert')) el.setAttribute('inert', '')
+  open = top !== null
   mine = next
   if (top && rescue && focusLost()) focusInto(top)
 }
 
+/** With no dialog open only an added one matters. With one open every change does: a new part behind it, or its focused control going. */
+export const matters = (isOpen: boolean, added: Iterable<{ matches(s: string): boolean; querySelector(s: string): unknown }>) => {
+  if (isOpen) return true
+  for (const el of added) if (el.matches(MODAL) || el.querySelector(MODAL)) return true
+  return false
+}
+function* addedIn(records: MutationRecord[]) {
+  for (const r of records) for (const n of r.addedNodes) if (n instanceof Element) yield n
+}
+
 if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
   let queued = false
-  new MutationObserver(() => {
-    if (queued) return
+  new MutationObserver(records => {
+    if (queued || !matters(open, addedIn(records))) return
     queued = true
     requestAnimationFrame(() => { queued = false; syncInert() })
   }).observe(document.body, { childList: true, subtree: true })
@@ -131,6 +143,9 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(active = 
 }
 
 if (import.meta.env.DEV) {
+  const part = (self: boolean, inside: boolean) => ({ matches: () => self, querySelector: () => inside ? {} : null })
+  console.assert(!matters(false, [part(false, false)]) && !matters(false, []), 'with no dialog open, other changes start no search of the page')
+  console.assert(matters(false, [part(false, false), part(true, false)]) && matters(false, [part(false, true)]) && matters(true, []), 'a dialog added alone or inside another part is seen, and an open one follows every change')
   console.assert(pickTop(['a', 'b', 'c'], x => ({ a: 2, b: 1, c: 1 })[x]!) === 'a', 'pickTop: the newest dialog wins over later document order')
   console.assert(pickTop(['overlay', 'dialog'], () => 3) === 'dialog', 'pickTop: a tie goes to the later one (the dialog in its overlay)')
   console.assert(pickTop([], () => 0) === null, 'pickTop: none open')

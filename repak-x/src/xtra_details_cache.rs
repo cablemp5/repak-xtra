@@ -76,6 +76,23 @@ fn parse<T: DeserializeOwned>(bytes: &[u8], stamp: &str) -> HashMap<PathBuf, T> 
         .unwrap_or_default()
 }
 
+/// The mods folder changed since its entries were last checked against the disk.
+static MODS_CHANGED: AtomicBool = AtomicBool::new(false);
+
+pub fn mods_changed() {
+    MODS_CHANGED.store(true, Ordering::Relaxed);
+}
+
+/// True once after each change.
+pub fn take_mods_changed() -> bool {
+    MODS_CHANGED.swap(false, Ordering::Relaxed)
+}
+
+/// Asks the disk after the watcher saw a change, again for an entry that was gone, and every ten minutes since a watcher can miss one.
+pub fn looks(changed: bool, gone_waiting: bool, turn: u32) -> bool {
+    changed || gone_waiting || turn % 40 == 0
+}
+
 pub fn mark_dirty() {
     DIRTY.store(true, Ordering::Relaxed);
 }
@@ -114,6 +131,14 @@ mod tests {
         assert_eq!(parse::<u32>(&bytes, "1:2"), entries);
         assert!(parse::<u32>(&bytes, "1:3").is_empty(), "a new build or character data starts over");
         assert!(parse::<u32>(b"not json", "1:2").is_empty());
+    }
+
+    #[test]
+    fn the_disk_is_asked_after_a_change_and_every_ten_minutes() {
+        assert!(looks(true, false, 7) && looks(false, true, 7), "a change, and the second look at a gone entry");
+        assert_eq!((0..80).filter(|t| looks(false, false, *t)).collect::<Vec<_>>(), [0, 40], "a change the watcher missed waits ten minutes at most");
+        mods_changed();
+        assert!(take_mods_changed() && !take_mods_changed());
     }
 
     #[test]

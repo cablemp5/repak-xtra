@@ -6,41 +6,24 @@ use crate::install_mod::InstallableMod;
 use iotoc::convert_to_iostore_directory;
 use log::{error, info, warn};
 use pak_files::create_repak_from_pak;
-use regex_lite::Regex;
+use crate::xtra_conflicts::{digits, patch_order};
 use serde_json;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
-/// Number of trailing `9`s an installed mod gets by default.
-///
-/// The game loads paks in filename order, so Repak-X encodes load priority as the
-/// length of the `_99…_P` suffix — 7 nines is priority 1, the baseline (see
-/// `set_mod_priority`). Installing must never invent a priority of its own; a
-/// longer suffix is only ever carried over from one the user already chose.
+/// Number of trailing `9`s an installed mod gets by default: priority 1, the lowest of xtra_conflicts::NUMBERS.
+/// Installing never invents a priority. A higher number is only carried over from one the user already chose.
 pub const BASE_MOD_NINES: usize = 7;
 
 /// File extensions an installed mod can occupy, longest-first so that stacked
 /// suffixes like `Mod.utoc.bak_repak` peel off correctly.
 const INSTALLED_EXTENSIONS: [&str; 5] = [".bak_repak", ".pak_disabled", ".pak", ".utoc", ".ucas"];
 
-/// Split an installed mod name into its `!` marker, clean base, and 9-suffix length.
-///
-/// `!Foo_99999999_P` -> `(true, "Foo", Some(8))`, `Foo` -> `(false, "Foo", None)`.
-/// The clean base is the mod's identity: everything else is priority decoration.
-fn split_mod_name(name: &str) -> (bool, String, Option<usize>) {
-    static NINES_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let re = NINES_RE.get_or_init(|| Regex::new(r"^(.*)_(9+)$").unwrap());
-
-    let has_bang = name.starts_with('!');
-    let stem = name.strip_prefix('!').unwrap_or(name);
-    let stem = stem.strip_suffix("_P").unwrap_or(stem);
-
-    match re.captures(stem) {
-        Some(caps) => (has_bang, caps[1].to_string(), Some(caps[2].len())),
-        None => (has_bang, stem.to_string(), None),
-    }
+fn split_mod_name(name: &str) -> (bool, String, Option<&str>) {
+    let (base, number) = crate::xtra_conflicts::split_rank(name);
+    (name.starts_with('!'), base.to_string(), number)
 }
 
 /// Strip the installed-file extensions from a file name to recover the mod stem.
@@ -67,17 +50,13 @@ fn installed_stem(file_name: &str) -> Option<String> {
     }
 }
 
-/// The `!` and 9-suffix an already-installed copy of this mod uses in `dir` (its highest one when there are several), or
-/// None when it is not installed there. An Unranked copy (`Foo.pak`, no suffix) counts too, as `(bang, None)`.
-///
-/// A reinstall reuses it so the priority and Special (!) the user set through `set_mod_priority` survive instead of
-/// quietly dropping back to the baseline, which would also strand the old file as a second entry in the mods list.
-fn existing_install(dir: &Path, clean_base: &str) -> Option<(bool, Option<usize>)> {
+/// Reuse the exact stem, including short legacy suffixes and repeated Special markers.
+fn existing_install(dir: &Path, clean_base: &str) -> Option<String> {
     if clean_base.is_empty() {
         return None;
     }
     let entries = fs::read_dir(dir).ok()?;
-    let mut best: Option<(bool, Option<usize>)> = None;
+    let mut best: Option<(Option<u32>, String)> = None;
 
     for entry in entries.flatten() {
         if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
@@ -87,25 +66,22 @@ fn existing_install(dir: &Path, clean_base: &str) -> Option<(bool, Option<usize>
         let Some(stem) = file_name.to_str().and_then(installed_stem) else {
             continue;
         };
-        let (bang, base, nines) = split_mod_name(&stem);
-        // an Unranked copy is exactly the name: "Foo_P" or "Foo_v2" is another file
-        let unranked = nines.is_none() && stem.strip_prefix('!').unwrap_or(&stem).eq_ignore_ascii_case(clean_base);
-        if base.eq_ignore_ascii_case(clean_base) && (nines.is_some() || unranked) && best.map_or(true, |(_, n)| nines > n) {
-            best = Some((bang, nines));
+        let (_, base, token) = split_mod_name(&stem);
+        // An unranked copy is exactly the name. Foo_P or Foo_v2 is another file.
+        let unranked = stem.trim_start_matches('!').eq_ignore_ascii_case(clean_base);
+        let order = token.map(patch_order);
+        if base.eq_ignore_ascii_case(clean_base) && (token.is_some() || unranked) && best.as_ref().map_or(true, |(n, _)| order > *n) {
+            best = Some((order, stem));
         }
     }
 
-    best
+    best.map(|(_, stem)| stem)
 }
 
 /// repakxtra: a reinstall keeps an installed mod's exact priority and Special, Unranked included; only a fresh install gets the baseline name
 fn install_name(dir: &Path, incoming: &str) -> String {
     let (_, clean_base, _) = split_mod_name(incoming);
-    match existing_install(dir, &clean_base) {
-        Some((bang, Some(n))) => format!("{}{clean_base}_{}_P", if bang { "!" } else { "" }, "9".repeat(n)),
-        Some((bang, None)) => format!("{}{clean_base}", if bang { "!" } else { "" }),
-        None => normalize_mod_base_name(incoming, BASE_MOD_NINES),
-    }
+    existing_install(dir, &clean_base).unwrap_or_else(|| normalize_mod_base_name(incoming, BASE_MOD_NINES))
 }
 
 /// Fail early, before anything is deleted, when an installed copy of this mod is
@@ -202,13 +178,7 @@ fn existing_mod_variants(output_dir: &Path, base_name: &str) -> Vec<PathBuf> {
         Err(_) => return found,
     };
 
-    // repakxtra: Mod Updater copies go too: else the next update starts from the old original and judges by its date
-    let updater = [
-        crate::xtra_vfx::broken_stem(base_name),
-        crate::xtra_vfx::original_stem(base_name),
-        crate::xtra_vfx::partial_stem(base_name),
-        crate::xtra_vfx::fixed_stem(base_name),
-    ];
+    let updater = updater_copies(base_name);
     for entry in entries.flatten() {
         if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
             continue;
@@ -224,16 +194,67 @@ fn existing_mod_variants(output_dir: &Path, base_name: &str) -> Vec<PathBuf> {
             found.push(entry.path());
             continue;
         }
-        let (_, base, nines) = split_mod_name(&stem);
-        // Require a 9-suffix so unrelated files that merely share the base name
+        let (_, base, number) = split_mod_name(&stem);
+        // Require a priority so unrelated files that merely share the base name
         // are never touched.
-        if nines.is_none() || !base.eq_ignore_ascii_case(&clean_base) {
+        if number.is_none() || !base.eq_ignore_ascii_case(&clean_base) {
             continue;
         }
 
         found.push(entry.path());
     }
     found
+}
+
+fn updater_copies(stem: &str) -> [String; 4] {
+    use crate::xtra_vfx::{broken_stem, fixed_stem, original_stem, partial_stem};
+    [broken_stem(stem), original_stem(stem), partial_stem(stem), fixed_stem(stem)]
+}
+
+/// A Library replacement owns just the selected bundle and its updater copies.
+fn replacement_files(dir: &Path, name: &str, replaces: &[PathBuf]) -> Result<Vec<(PathBuf, crate::xtra_copy::FileStamp)>, String> {
+    use crate::xtra_bundle::{same_name, stem_of};
+    let main = replaces.iter().find(|p| crate::xtra_bundle::is_main(p)).ok_or("The selected mod is missing.")?;
+    let picked = stem_of(main);
+    let [broken, original, partial, fixed] = updater_copies(&picked);
+    let fixed = fixed.to_lowercase();
+    let mut updates = Vec::new();
+    let mut shared = false;
+    let clean = |s: &str| split_mod_name(&s.to_uppercase()).1;
+    let wanted = clean(name);
+    let renamed = wanted != clean(&picked);
+    let mut old = replaces.to_vec();
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if !entry.file_type().map_err(|e| e.to_string())?.is_file() { continue; }
+        let path = entry.path();
+        if replaces.iter().any(|p| same_name(p, &path)) { continue; }
+        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+        let stem = crate::xtra_bundle::stem(file_name);
+        if stem == file_name { continue; }
+        let lower = stem.to_lowercase();
+        let exact = |other: &str| lower == other.to_lowercase();
+        if exact(&picked) && crate::xtra_bundle::is_main(&path) {
+            return Err(crate::xtra_copy::SHARED.into());
+        }
+        if exact(&picked) || exact(name) || (renamed && clean(stem) == wanted) {
+            return Err(format!("Another mod already uses {file_name}. Choose another name. Nothing was changed."));
+        }
+        // Update names lose the original's priority and turn spaces into underscores.
+        if lower == fixed {
+            updates.push(path);
+        } else if exact(&broken) || exact(&original) || exact(&partial) {
+            old.push(path);
+        } else if crate::xtra_bundle::is_main(&path) && crate::xtra_vfx::fixed_stem(stem).to_lowercase() == fixed {
+            shared = true;
+        }
+    }
+    if !shared { old.extend(updates); }
+    old.sort();
+    old.into_iter().map(|p| {
+        let stamp = crate::xtra_copy::stamp(&p).ok_or("The mod changed. Check the Library and try again.")?;
+        Ok((p, stamp))
+    }).collect()
 }
 
 /// repakxtra: builds in a private folder and swaps in only on success, so a failed build leaves the installed copy as it was
@@ -250,6 +271,9 @@ pub(crate) fn install_staged_as(output_dir: &Path, base: &str, source: &Path, re
 }
 
 fn install_staged_guarded(output_dir: &Path, base: &str, source: &Path, replaces: &[PathBuf], off: bool, guard: Option<&crate::xtra_copy::Guard>, build: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    let picked = if guard.is_none() && !replaces.is_empty() {
+        Some(replacement_files(output_dir, base, replaces)?)
+    } else { None };
     let made = crate::xtra_made::made_at(source);
     let staging = crate::xtra_bundle::staging_dir(output_dir, "installing")?;
     let result = build(&staging).and_then(|_| {
@@ -270,11 +294,31 @@ fn install_staged_guarded(output_dir: &Path, base: &str, source: &Path, replaces
         if let Some(guard) = guard {
             return guard.replace(&moves);
         }
-        let mut old = existing_mod_variants(output_dir, base);
-        old.extend(replaces.iter().cloned());
+        if let Some(picked) = picked {
+            let old: Vec<_> = picked.iter().map(|(p, _)| p.clone()).collect();
+            let verify = || {
+                let now = replacement_files(output_dir, base, replaces)?;
+                if now != picked
+                    || moves.iter().any(|(_, to)| to.exists() && !old.iter().any(|p| crate::xtra_bundle::same_name(p, to))) {
+                    return Err("The mods folder changed. Check the Library and try again.".into());
+                }
+                Ok(())
+            };
+            return crate::xtra_bundle::replace_verified(&moves, &old, &verify).map(|_| ());
+        }
+        let old = existing_mod_variants(output_dir, base);
         crate::xtra_bundle::replace_all_retiring(&moves, &old).map(|_| ())
     });
-    let _ = fs::remove_dir_all(&staging);
+    end_staging(&staging, result)
+}
+
+fn end_staging(staging: &Path, result: Result<(), String>) -> Result<(), String> {
+    if let Err(e) = &result {
+        if e.contains(crate::xtra_bundle::NOT_PUT_BACK) {
+            return Err(format!("{e} The new version's files are kept in {}.", staging.display()));
+        }
+    }
+    let _ = fs::remove_dir_all(staging);
     result
 }
 
@@ -291,11 +335,12 @@ pub(crate) fn free_name_beside(output_dir: &Path, name: &str, planned: &[String]
     if free(name) {
         return name.to_string();
     }
-    let (bang, base, nines) = split_mod_name(name);
+    let (bang, base, number) = split_mod_name(name);
+    let number = number.map_or_else(|| digits(1), str::to_string);
     // `Name (3)` counts on from its own name: the number is the copy's, not part of the mod's name
     let root = base.rsplit_once(" (").filter(|(_, n)| n.strip_suffix(')').is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))).map_or(base.as_str(), |(r, _)| r).to_string();
     (1..)
-        .map(|n| format!("{}{root} ({n})_{}_P", if bang { "!" } else { "" }, "9".repeat(nines.unwrap_or(BASE_MOD_NINES))))
+        .map(|n| format!("{}{root} ({n})_{number}_P", if bang { "!" } else { "" }))
         .find(|c| free(c))
         .unwrap_or_else(|| name.to_string())
 }
@@ -322,20 +367,16 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Bring a mod name to the canonical `Name_99…9_P` form.
-///
-/// An existing 9-suffix is kept when it is already at least `min_nines` long —
-/// that suffix is a load priority the user chose, so normalizing must never
-/// shorten it. Anything else gets exactly `min_nines`.
+/// Preserve a chosen priority, including a legacy suffix.
 pub fn normalize_mod_base_name(name: &str, min_nines: usize) -> String {
-    let (has_bang, clean_base, nines) = split_mod_name(name);
-    let nines = nines.unwrap_or(0).max(min_nines);
+    let (has_bang, clean_base, number) = split_mod_name(name);
+    let number = number.filter(|n| n.len() >= min_nines).map_or_else(|| "9".repeat(min_nines), String::from);
 
     format!(
         "{}{}_{}_P",
         if has_bang { "!" } else { "" },
         clean_base,
-        "9".repeat(nines)
+        number
     )
 }
 
@@ -548,6 +589,10 @@ pub fn install_mods_in_viewport(
             }
             // Use optimized path: UAssetTool extracts PAK internally, no Rust-side temp dir
             let staged = install_staged_guarded(&output_directory, &base, &source, &installable_mod.replaces.clone(), installable_mod.install_off, installable_mod.guard.as_ref(), |staging| {
+                if let Some(n) = crate::xtra_legacy::install(installable_mod, staging)? {
+                    installed_mods_ptr.fetch_add(n, std::sync::atomic::Ordering::SeqCst);
+                    return Ok(());
+                }
                 pak_files::create_repak_from_pak_fast(installable_mod, staging.to_path_buf(), installed_mods_ptr)
             });
             match staged {
@@ -632,44 +677,17 @@ pub fn install_mods_in_viewport(
                 });
                 continue;
             }
-            // Copy source directory to temp dir to avoid modifying original files
-            let temp_dir = match tempfile::tempdir() {
-                Ok(dir) => dir,
-                Err(e) => {
-                    let msg = format!("Failed to create temp directory: {}", e);
-                    error!("{}", msg);
-                    results.push(ModInstallResult {
-                        mod_name: installable_mod.mod_name.clone(),
-                        source: installable_mod.source.clone(),
-                        requested: requested.clone(),
-                        success: false,
-                        error: Some(msg),
-                    });
-                    continue;
-                }
-            };
-            let temp_path = temp_dir.path().to_path_buf();
-
-            // Copy all files from source to temp
-            let source_path = PathBuf::from(&installable_mod.mod_path);
-            if let Err(e) = copy_dir_recursive(&source_path, &temp_path) {
-                let msg = format!("Failed to copy mod files to temp directory: {}", e);
-                error!("{}", msg);
-                results.push(ModInstallResult {
-                    mod_name: installable_mod.mod_name.clone(),
-                    source: installable_mod.source.clone(),
-                    requested: requested.clone(),
-                    success: false,
-                    error: Some(msg),
-                });
-                continue;
-            }
-            info!("Copied mod files to temp directory for processing");
-
             let res = install_staged_guarded(&output_directory, &base, &source, &installable_mod.replaces.clone(), installable_mod.install_off, installable_mod.guard.as_ref(), |staging| {
+                if let Some(n) = crate::xtra_legacy::install(installable_mod, staging)? {
+                    installed_mods_ptr.fetch_add(n, std::sync::atomic::Ordering::SeqCst);
+                    return Ok(());
+                }
+                // UAssetTool gets a copy, so it can never change the original files
+                let temp_dir = tempfile::tempdir().map_err(|e| format!("Failed to create temp directory: {}", e))?;
+                let temp_path = temp_dir.path().to_path_buf();
+                copy_dir_recursive(&installable_mod.mod_path, &temp_path).map_err(|e| format!("Failed to copy mod files to temp directory: {}", e))?;
                 convert_to_iostore_directory(installable_mod, staging.to_path_buf(), temp_path, installed_mods_ptr)
             });
-            // temp_dir is automatically cleaned up when it goes out of scope
             match res {
                 Err(e) => {
                     error!("Failed to create repak from directory: {}", e);
@@ -704,6 +722,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_an_incomplete_rollback_keeps_the_staged_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let staging = crate::xtra_bundle::staging_dir(dir.path(), "installing").unwrap();
+        let file = staging.join("A.pak");
+        fs::write(&file, "new").unwrap();
+        let error = end_staging(&staging, Err(format!("{}: A.utoc", crate::xtra_bundle::NOT_PUT_BACK))).unwrap_err();
+        assert!(error.contains(staging.to_str().unwrap()));
+        assert_eq!(fs::read(file).unwrap(), b"new");
+        assert!(end_staging(&staging, Err("refused".into())).is_err());
+        assert!(!staging.exists());
+    }
+
+    #[test]
     fn a_guarded_update_checks_its_copy_again_at_the_swap() {
         let d = tempfile::tempdir().unwrap();
         let a = d.path().join("A_9999999_P.pak");
@@ -726,6 +757,88 @@ mod tests {
         replace(false).unwrap();
         assert_eq!(fs::read(&a).unwrap(), b"new");
         assert_eq!(fs::read(&other).unwrap(), b"other");
+    }
+
+    #[test]
+    fn an_update_takes_away_only_the_picked_mod() {
+        for (other, name) in [("B_99999999_P.bak_repak", "B_9999999_P"), ("B.pak", "B_9999999_P"),
+            ("A_9999999_P.bak_repak", "A_9999999_P"), ("B_9999999_P.pak", "B_9999999_P"),
+            ("A_99999999_P.pak", "A_9999999_P")] {
+            let d = tempfile::tempdir().unwrap();
+            let at = |file: &str| d.path().join(file);
+            let old = at("A_9999999_P.pak");
+            let original = at("A_ORIGINAL_9999999_P.bak_repak");
+            let similar = at("A_ORIGINAL_9999999_P.pak.pak");
+            fs::write(&similar, "unrelated").unwrap();
+            for path in [&old, &original, &at(other)] { fs::write(path, "old").unwrap(); }
+            let mut built = false;
+            let result = install_staged_as(d.path(), name, d.path(), std::slice::from_ref(&old), false, |s| {
+                built = true;
+                fs::write(s.join(format!("{name}.pak")), "new").unwrap();
+                Ok(())
+            });
+            let allowed = other == "A_99999999_P.pak";
+            assert_eq!(built, allowed, "{other}");
+            assert_eq!(result.is_ok(), allowed, "{other}: {result:?}");
+            if other == "A_9999999_P.bak_repak" {
+                assert!(result.unwrap_err().contains("Delete one copy first"));
+            }
+            assert_eq!(fs::read_to_string(at(other)).unwrap(), "old");
+            assert_eq!(fs::read_to_string(&old).unwrap(), if allowed { "new" } else { "old" });
+            assert_eq!(original.exists(), !allowed);
+            assert_eq!(fs::read(&similar).unwrap(), b"unrelated");
+        }
+    }
+
+    #[test]
+    fn replacing_a_mod_keeps_an_update_another_original_can_use() {
+        for (name, other) in [("A_99999999_P", "A_9999999_P.bak_repak"), ("My Mod_9999999_P", "My_Mod_9999999_P.pak")] {
+            let d = tempfile::tempdir().unwrap();
+            let old = d.path().join(format!("{name}.pak"));
+            let sibling = d.path().join(other);
+            let update = d.path().join(crate::xtra_vfx::fixed_stem(name));
+            fs::write(&old, "old").unwrap();
+            fs::write(&sibling, "other").unwrap();
+            let files = ["pak", "utoc", "ucas"].map(|ext| update.with_extension(ext));
+            for path in &files { fs::write(path, "updated").unwrap(); }
+            let retiring = || replacement_files(d.path(), name, std::slice::from_ref(&old)).unwrap();
+            let picked = retiring();
+            assert_eq!(picked.len(), 1, "{other}");
+            assert_eq!(picked[0].0, old);
+            fs::remove_file(sibling).unwrap();
+            let alone = retiring();
+            assert!(files.iter().all(|file| alone.iter().any(|(p, _)| p == file)));
+        }
+    }
+
+    #[test]
+    fn an_update_takes_away_only_the_picked_mod_even_if_the_folder_changes() {
+        let d = tempfile::tempdir().unwrap();
+        let a = d.path().join("A_9999999_P.pak");
+        let b = d.path().join("B_9999999_P.pak");
+        fs::write(&a, "old").unwrap();
+        let result = install_staged_as(d.path(), "B_9999999_P", d.path(), std::slice::from_ref(&a), false, |s| {
+            fs::write(&b, "other").unwrap();
+            fs::write(s.join("B_9999999_P.pak"), "new").unwrap();
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read(&a).unwrap(), b"old");
+        assert_eq!(fs::read(&b).unwrap(), b"other");
+    }
+
+    #[test]
+    fn an_update_takes_away_only_the_picked_mod_even_if_its_name_is_reused() {
+        let d = tempfile::tempdir().unwrap();
+        let a = d.path().join("A_9999999_P.pak");
+        fs::write(&a, "old").unwrap();
+        let result = install_staged_as(d.path(), "A_9999999_P", d.path(), std::slice::from_ref(&a), false, |s| {
+            fs::write(&a, "other").unwrap();
+            fs::write(s.join("A_9999999_P.pak"), "new").unwrap();
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read(&a).unwrap(), b"other");
     }
 
     #[test]
@@ -752,6 +865,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_update_under_a_new_name_is_refused_when_another_mod_has_it() {
+        let update = |here: &[&str], name: &str| {
+            let d = tempfile::tempdir().unwrap();
+            for f in ["X_9999999_P.pak"].iter().chain(here) {
+                fs::write(d.path().join(f), "old").unwrap();
+            }
+            let built = std::cell::Cell::new(false);
+            let r = install_staged_as(d.path(), name, d.path(), &[d.path().join("X_9999999_P.pak")], false, |s| {
+                built.set(true);
+                fs::write(s.join(format!("{name}.pak")), "new").map_err(|e| e.to_string())
+            });
+            let mut left: Vec<String> = fs::read_dir(d.path()).unwrap().flatten().map(|e| format!("{} {}", e.file_name().to_string_lossy(), fs::read_to_string(e.path()).unwrap_or_default())).collect();
+            left.sort();
+            (r.is_ok(), built.get(), left)
+        };
+        for other in ["B_9999999_P.pak", "B_9999999_P.bak_repak", "b_99999999_P.pak"] {
+            let (ok, built, left) = update(&[other], "B_9999999_P");
+            assert!(!ok && !built, "{other}: refused before anything is built");
+            assert_eq!(left.len(), 2, "{other}");
+            assert!(left.iter().all(|f| f.ends_with(" old")), "{other}");
+        }
+        let (ok, _, left) = update(&["X_9999999_P.bak_repak"], "X_9999999_P");
+        assert!(!ok && left.len() == 2, "an off copy under the same name is another row of the Library");
+        assert_eq!(update(&["X_99999999_P.pak", "B_9999999_P.pak"], "X_9999999_P").2, ["B_9999999_P.pak old", "X_99999999_P.pak old", "X_9999999_P.pak new"]);
+        assert_eq!(update(&["B_9999999_P.pak"], "C_9999999_P").2, ["B_9999999_P.pak old", "C_9999999_P.pak new"]);
+        let original = format!("{}.bak_repak", crate::xtra_vfx::original_stem("X_9999999_P"));
+        assert_eq!(update(&[&original], "X_9999999_P").2, ["X_9999999_P.pak new"], "its own Mod Updater copy goes with it");
     }
 
     #[test]
@@ -807,10 +950,16 @@ mod tests {
 
     #[test]
     fn split_reads_the_priority_suffix() {
+        assert_eq!(split_mod_name("Voice_10299999").1, "Voice_10299999");
+        assert_eq!(split_mod_name("Voice_10299999_P").1, "Voice");
+        assert_eq!(normalize_mod_base_name("Voice_10299999_P", BASE_MOD_NINES), "Voice_10299999_P");
         assert_eq!(
             split_mod_name("!Foo_99999999_P"),
-            (true, "Foo".to_string(), Some(8))
+            (true, "Foo".to_string(), Some("99999999"))
         );
+        assert_eq!(split_mod_name("Foo_14999999_P"), (false, "Foo".to_string(), Some("14999999")));
+        assert_eq!(split_mod_name("Foo_10299999"), (false, "Foo_10299999".to_string(), None), "no _P, so another mod");
+        assert_eq!(split_mod_name("Foo_20261201_P"), (false, "Foo_20261201".to_string(), None), "a date is part of the name");
         assert_eq!(split_mod_name("Foo"), (false, "Foo".to_string(), None));
     }
 
@@ -829,6 +978,29 @@ mod tests {
     }
 
     #[test]
+    fn reinstall_keeps_all_special_markers_and_short_legacy_numbers() {
+        for stem in ["!!Skin_10299999_P", "!!!Skin_9999999_P", "Skin_99_P", "Skin_999_P"] {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join(format!("{stem}.pak")), b"old").unwrap();
+            assert_eq!(install_name(dir.path(), "Skin_9999999_P"), stem);
+        }
+    }
+
+    #[test]
+    fn a_single_nine_or_a_short_bare_number_belongs_to_the_name() {
+        for (name, stem) in [("Magik", "Magik_9"), ("Outfit", "Outfit_9_P"), ("Skin", "Skin_99")] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join(format!("{stem}.pak"));
+            fs::write(&file, b"other mod").unwrap();
+            assert_eq!(existing_install(dir.path(), name), None);
+            assert!(existing_mod_variants(dir.path(), name).is_empty());
+            assert!(existing_mod_variants(dir.path(), &format!("{name}_9999999_P")).is_empty());
+            assert_eq!(install_name(dir.path(), name), format!("{name}_9999999_P"));
+            assert_eq!(split_mod_name(stem).1, stem.trim_end_matches("_P"));
+        }
+    }
+
+    #[test]
     fn existing_install_finds_highest_installed_priority() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("Foo_99999999_P.pak"), b"x").unwrap();
@@ -836,8 +1008,12 @@ mod tests {
         fs::write(dir.path().join("Bar_9999999_P.pak"), b"x").unwrap();
         fs::write(dir.path().join("Qux_P.pak"), b"x").unwrap();
 
-        assert_eq!(existing_install(dir.path(), "Foo"), Some((false, Some(8))));
-        assert_eq!(existing_install(dir.path(), "Bar"), Some((false, Some(7))));
+        assert_eq!(existing_install(dir.path(), "Foo"), Some("Foo_99999999_P".into()));
+        fs::write(dir.path().join("Foo_10299999_P.pak"), b"x").unwrap();
+        assert_eq!(existing_install(dir.path(), "Foo"), Some("Foo_99999999_P".into()), "8 nines load above priority 2");
+        fs::write(dir.path().join("Foo_14999999_P.pak"), b"x").unwrap();
+        assert_eq!(existing_install(dir.path(), "Foo"), Some("Foo_14999999_P".into()), "and under priority 3");
+        assert_eq!(existing_install(dir.path(), "Bar"), Some("Bar_9999999_P".into()));
         assert_eq!(existing_install(dir.path(), "Baz"), None);
         assert_eq!(existing_install(dir.path(), "Qux"), None, "Qux_P is not an Unranked Qux");
     }
@@ -845,15 +1021,16 @@ mod tests {
     #[test]
     fn a_reinstall_keeps_priority_and_special_and_a_fresh_one_gets_the_baseline() {
         let dir = tempfile::tempdir().unwrap();
-        for f in ["Plain.pak", "Plain.utoc", "Two_99999999_P.bak_repak", "!Bang_999999999_P.pak", "!Off.pak.bak_repak"] {
+        for f in ["Plain.pak", "Plain.utoc", "Two_10299999_P.bak_repak", "!Bang_14999999_P.pak", "Older_99999999_P.pak", "!Off.pak.bak_repak"] {
             fs::write(dir.path().join(f), b"x").unwrap();
         }
         assert_eq!(install_name(dir.path(), "Plain"), "Plain", "an Unranked mod stays Unranked");
-        assert_eq!(install_name(dir.path(), "Two_P"), "Two_99999999_P", "priority 2 stays 2, off or on");
-        assert_eq!(install_name(dir.path(), "Bang"), "!Bang_999999999_P", "Special (!) and priority 3 stay");
+        assert_eq!(install_name(dir.path(), "Two_P"), "Two_10299999_P", "priority 2 stays 2, off or on");
+        assert_eq!(install_name(dir.path(), "Bang"), "!Bang_14999999_P", "Special (!) and priority 3 stay");
+        assert_eq!(install_name(dir.path(), "Older"), "Older_99999999_P", "a priority an older version gave stays");
         assert_eq!(install_name(dir.path(), "Off_9999999_P"), "!Off", "an Unranked ! mod keeps both");
         assert_eq!(install_name(dir.path(), "New"), "New_9999999_P", "a fresh install is priority 1, no !");
-        assert_eq!(install_name(dir.path(), "New_99999999_P"), "New_99999999_P", "a fresh install keeps the priority its name carries");
+        assert_eq!(install_name(dir.path(), "New_15999999_P"), "New_15999999_P", "a fresh install keeps the priority its name carries");
         assert!(existing_mod_variants(dir.path(), "Plain").contains(&dir.path().join("Plain.pak")), "the Unranked copy is the one replaced");
 
         let d2 = tempfile::tempdir().unwrap();

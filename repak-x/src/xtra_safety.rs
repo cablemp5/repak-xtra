@@ -193,11 +193,28 @@ pub async fn xtra_safety_remove_plugin(name: String, place: String, state: State
     Ok(left)
 }
 
+/// An answer is of the files as the list saw them (each mod's files_stamp): of a mod replaced since then nothing is told. A name's answer is of any files.
+fn as_listed(mut scan: Scan, listed: &[(String, String)]) -> Scan {
+    let mut parts = crate::xtra_broken::Parts::default();
+    for (p, stamp) in listed {
+        let path = Path::new(p);
+        if stamp.is_empty() || by_name(path).is_some() || crate::xtra_setup::is_managed_loader(path) || crate::xtra_broken::notice_stamp_in(path, "", &mut parts) == *stamp {
+            continue;
+        }
+        scan.risks.retain(|r| r.path != *p);
+        if !scan.unread.contains(p) {
+            scan.unread.push(p.clone());
+        }
+    }
+    scan
+}
+
 #[tauri::command]
-pub async fn xtra_safety_mods(mod_paths: Vec<String>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Scan, String> {
+pub async fn xtra_safety_mods(mod_paths: Vec<String>, stamps: Vec<String>, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Scan, String> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let unread = std::cell::RefCell::new(Vec::new());
+        let listed: Vec<_> = mod_paths.iter().cloned().zip(stamps).collect();
         let risks = mod_paths.into_iter().filter_map(|p| {
             let path = PathBuf::from(&p);
             // built-ins too: No Screen Shake, No Bullet Holes, and No Impact are what the notice bans
@@ -223,7 +240,7 @@ pub async fn xtra_safety_mods(mod_paths: Vec<String>, state: State<'_, Arc<Mutex
             }
             risk
         }).collect();
-        Scan { risks, unread: unread.into_inner() }
+        as_listed(Scan { risks, unread: unread.into_inner() }, &listed)
     }).await.map_err(|e| e.to_string())
 }
 
@@ -233,6 +250,22 @@ mod tests {
 
     fn j(files: &[&str]) -> bool {
         judge(&files.iter().map(|s| s.to_string()).collect::<Vec<_>>()).is_some()
+    }
+
+    #[test]
+    fn a_mod_replaced_since_it_was_listed_gets_no_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = |name: &str| {
+            let p = dir.path().join(format!("{name}_9999999_P.pak"));
+            fs::write(&p, "a").unwrap();
+            (p.to_string_lossy().into_owned(), crate::xtra_broken::notice_stamp(&p, ""))
+        };
+        let listed = [made("Same"), made("Risky"), made("Clean"), made("NoRecoil")];
+        listed[1..].iter().for_each(|(p, _)| fs::write(p, "another file").unwrap());
+        let risk = |i: usize| Risk { path: listed[i].0.clone(), short: String::new(), reason: String::new() };
+        let scan = as_listed(Scan { risks: vec![risk(0), risk(1), risk(3)], unread: Vec::new() }, &listed);
+        assert_eq!(scan.risks, [risk(0), risk(3)], "what its name says holds for any files");
+        assert_eq!(scan.unread, [listed[1].0.clone(), listed[2].0.clone()], "neither risky nor clean");
     }
 
     #[test]

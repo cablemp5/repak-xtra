@@ -27,7 +27,7 @@ export function normalTex(t: NonNullable<Tex>) {
 /** The textures a slot draws, by role (scene.ts loads them). */
 export type Maps = { base: Tex; normal: Tex; orm: Tex; emissive: Tex; spec: Tex; cube: Tex; cubeMask: Tex; rimMask: Tex; shadow: Tex; opacity: Tex; shift: Tex; fx?: Record<string, Tex> }
 /** One viewer's shared state: GPU objects to free on dispose, ramps by band values, the outline switch. */
-export type Kit = { effectClock?: ReturnType<typeof uniform>; rates?: Set<number>; studio?: boolean; dancing?: boolean; owned: { dispose?: () => void }[]; ramps: Map<string, unknown>; outline: Node; outlineDist: Node; rim: ShowRim; shells: { visible: boolean }[]; cosmic?: boolean }
+export type Kit = { effectClock?: ReturnType<typeof uniform>; rates?: Set<number>; drift?: Set<number>; studio?: boolean; dancing?: boolean; owned: { dispose?: () => void }[]; ramps: Map<string, unknown>; outline: Node; outlineDist: Node; rim: ShowRim; shells: { visible: boolean }[]; cosmic?: boolean }
 /** the skin's show rim light values the post material reads (direction in view space, colors linear) */
 export type ShowRim = { direction: number[]; fresnelPower: number; range: number; separation: number; color: number[]; outline: number[]; offset: number[] }
 // Black Panther's default skin; its RimColor and TintColor overrides are ignored, since the master no longer reads them
@@ -99,12 +99,13 @@ export function fxGlow(m: Mat, fx: Record<string, Tex>, clock = time, rates?: Se
         const phase = uv().mul(vec2(nt[0] || 1, nt[1] || 1)).add(pan.mul(clock))
         const coord = fabricGlow(m) ? vec2(phase.x, phase.y.add(1 - (nt[1] || 1))) : phase
         const noise = texture(fx.FX_FlowTex, coord).r
-        pulse = smoothstep(0.15, 0.85, pow(noise, Math.max(1, num(m, ['FlowNoisePower'], 1) * 0.6)))
+        // a quarter of the light stays on between pulses, or most of a dark suit's pattern is never seen
+        pulse = mix(0.25, 1, smoothstep(0.15, 0.85, pow(noise, Math.max(1, num(m, ['FlowNoisePower'], 1) * 0.6))))
       }
       const strength = Math.min(4, Math.max(1, num(m, ['FlowMaskIntensity'], 1) * num(m, ['FlowNoiseIntensity', 'FX_FlowNoise_Strength'], 1) * 0.6))
       // line colors over white feed the bloom as stops over white, so the halo matches. shortcut: stops, not the master's own scaling
       const hdr = Math.max(1, Math.log2(1 + peak))
-      add(lines.mul(col([cr / peak, cg / peak, cb / peak])).mul(pulse).mul(strength * .5 * hdr * (fabricGlow(m) ? 1.2 : 1)))
+      add(lines.mul(col([cr / peak, cg / peak, cb / peak])).mul(pulse).mul(strength * .75 * hdr * (fabricGlow(m) ? 1.2 : 1)))
     }
   }
   // glitter stars barely visible, as in the game's lobby. shortcut: the 0.06 is picked by eye, the flicker timing is not read
@@ -221,15 +222,17 @@ export function proceduralEye(mat: InstanceType<typeof THREE.MeshStandardNodeMat
   }
 }
 
-/** the galaxy seen through a cosmic surface: fixed to the screen, with cloud layers, star maps and scattered stars kept to the galaxy mask */
-export function galaxyLayer(m: Mat, fx: Record<string, Tex>, clock: Node = time): Node {
+/** the galaxy seen through a cosmic surface (`drift` collects how fast its layers move): fixed to the screen, with cloud layers, star maps and scattered stars kept to the galaxy mask */
+export function galaxyLayer(m: Mat, fx: Record<string, Tex>, clock: Node = time, drift?: Set<number>): Node {
   const edge = float(1).sub(saturate(dot(normalWorld, normalize(cameraPosition.sub(positionWorld)))))
   // the galaxy: screen coordinates (1 = the view's diagonal), scaled up as the camera backs off (1 m to 3 m: 0.125 to 0.75)
   const k = clamp(length(cameraPosition).sub(1).div(2), 0, 1).mul(0.625).add(0.125)
   const sp = screenUV.sub(0.5).mul(screenSize).div(length(screenSize)).mul(0.5774).mul(k)
   const uvsOf = (name: string, d: number[]) => vec(m, [`${name}_UVS`], d)
-  const layer = (name: string, size: number, uvs: number[]) =>
-    vec2(uvs[2], uvs[3]).mul(clock).add(sp.mul(vec2(uvs[0], uvs[1])).div(Math.max(num(m, [`${name}_Size`], size), 1e-3)))
+  const layer = (name: string, size: number, [u = 1, v = 1, du = 0, dv = 0]: number[]) => {
+    drift?.add(du).add(dv)
+    return vec2(du, dv).mul(clock).add(sp.mul(vec2(u, v)).div(Math.max(num(m, [`${name}_Size`], size), 1e-3)))
+  }
   let galaxy: Node = vec3(0)
   if (fx.GalaxyTex1) {
     const g1 = pow(max(texture(fx.GalaxyTex1, layer('GalaxyTex1', 0.1, uvsOf('GalaxyTex1', [1, 1, -0.01, -0.02]))).rgb, 1e-4), vec3(num(m, ['GalaxyTex1_Power'], 1)))
@@ -255,7 +258,7 @@ export function galaxyLayer(m: Mat, fx: Record<string, Tex>, clock: Node = time)
 }
 
 /** the jelly galaxy master, unlit as the game draws it: painted color in a fake three-step shade, plus matcap, cube map and the galaxy through the body */
-export function jellyGalaxyMaterial(m: Mat, base: Tex, fx: Record<string, Tex>, opacity: Tex, masked: boolean, clock?: Node) {
+export function jellyGalaxyMaterial(m: Mat, base: Tex, fx: Record<string, Tex>, opacity: Tex, masked: boolean, clock?: Node, drift?: Set<number>) {
   const mat = new THREE.MeshBasicNodeMaterial()
   const V = normalize(cameraPosition.sub(positionWorld)), N = normalWorld
   const ndv = saturate(dot(N, V)), edge = float(1).sub(ndv)
@@ -287,7 +290,7 @@ export function jellyGalaxyMaterial(m: Mat, base: Tex, fx: Record<string, Tex>, 
   const H = normalize(V.add(normalize(vec3(fd[0], fd[2], fd[1]))))
   sum = sum.add(col(vec(m, ['FakeSpecularColorTint'], [1, 1, 1])).mul(pow(max(dot(N, H), 0), Math.max(1000 - 980 * num(m, ['FakeSpecularRoughness'], 0), 1))))
   sum = sum.add(col(vec(m, ['RimLightColor'], [0.02, 0.1, 0.2])).mul(smoothstep(0, 1, saturate(pow(max(edge, 1e-4), num(m, ['RimFresnelPower'], 3)).div(Math.max(1 - num(m, ['RimRange'], 0.2), 1e-3))))))
-  const galaxy = galaxyLayer(m, fx, clock)
+  const galaxy = galaxyLayer(m, fx, clock, drift)
   mat.colorNode = vec4(sum.add(galaxy).mul(num(m, ['FakeSpecularNormalStrength'], 1)), 1)
   mat.emissiveNode = galaxy
   if (masked && opacity) { mat.opacityNode = texture(opacity, uv()).r; mat.alphaTest = maskClip(m) }
@@ -685,4 +688,10 @@ export function outlineShell(kit: Kit, mesh: InstanceType<typeof THREE.Mesh>, so
   shell.userData.outline = true
   mesh.parent.add(shell)
   kit.owned.push(mat, geo)
+}
+
+if (import.meta.env.DEV) {
+  const drift = new Set<number>()
+  galaxyLayer({}, { GalaxyTex1: new THREE.Texture() as never }, float(0), drift)
+  console.assert(drift.has(-.01) && drift.has(-.02), 'a galaxy reports how fast it drifts, so a clip can loop it')
 }

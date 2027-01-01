@@ -19,7 +19,7 @@ type Props = {
   encrypted?: (path: string) => boolean // repakxtra: the Encrypted tab, shown while any mod is encrypted
 }
 
-const BROKEN_TITLE = 'Mods marked Broken (will not work in this game version), Needs update or May crash. Hover a badge for why'
+const BROKEN_TITLE = 'Mods marked Broken (will not work in this game version), Needs update, May crash, Waiting for mappings, and Safety unknown. Hover a badge for why'
 
 /** Whether the tabs fit beside the header's title and buttons, measured live. */
 function useFolded(tabs: React.RefObject<HTMLDivElement | null>) {

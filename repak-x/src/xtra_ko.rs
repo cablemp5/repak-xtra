@@ -13,6 +13,8 @@ use crate::AppState;
 mod hero_list;
 #[path = "xtra_ko_cache.rs"]
 mod hero_cache;
+#[path = "xtra_ko_read.rs"]
+mod read;
 
 const WIDGETS: &str = "Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/";
 /// Serialize each cache separately. build_dir only sweeps folders of the same kind.
@@ -26,7 +28,7 @@ fn root() -> PathBuf {
 
 pub(crate) fn paks(state: &State<'_, Arc<Mutex<AppState>>>) -> Result<PathBuf, String> {
     let mods = state.lock().unwrap().game_path.clone();
-    crate::xtra_broken::paks_dir(&mods).ok_or_else(|| "Set the game folder in Setup first.".to_string())
+    crate::xtra_broken::paks_dir(&mods).ok_or_else(|| "Set the mods folder in Settings > General first.".to_string())
 }
 
 // The editor fetches PNGs after the command returns. Keep prompt generations used
@@ -230,22 +232,36 @@ pub(crate) fn game_path(r: &str) -> String {
     format!("/Game/{}", r.trim_start_matches("Marvel/Content/"))
 }
 
-/// The hero's widget with its materials and textures: JSON and PNGs, made once per game build.
-#[tauri::command]
-pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<KoLoaded, String> {
-    let _open = crate::xtra_vfx::preview_open();
-    // the editor's loading bar: which of the three slow steps runs now (custom/ko/KoEditor.tsx)
-    let step = |n: u8| { let _ = window.emit("ko-progress", n); };
-    // case-insensitive: the game's file lists and a patch can spell a folder differently
+/// `work` by our own reader when it goes first. None: UAssetTool does it.
+pub(crate) async fn natively<T: Send + 'static>(what: &str, work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<Option<T>, String> {
+    if !crate::xtra_native_route::enabled() {
+        return Ok(None);
+    }
+    crate::xtra_native_route::or_tool(what, crate::blocking(work).await)
+}
+
+/// The game folder's spelling of a widget differs between file lists, so its case does not matter.
+fn prompt_path(widget: &str) -> Result<(), String> {
     if widget.contains("..") || widget.contains(['\\', ':']) || !is_ko_widget(&format!("{widget}.uasset"))
         || !widget.to_ascii_lowercase().starts_with(&WIDGETS.to_ascii_lowercase()) {
         return Err("Not a KO prompt".into());
     }
+    Ok(())
+}
+
+/// The hero's widget with its materials and textures: JSON and PNGs, made once per game build. `whole`: the JSON must be one a widget can be built from, UAssetTool's.
+#[tauri::command]
+pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, whole: Option<bool>, state: State<'_, Arc<Mutex<AppState>>>) -> Result<KoLoaded, String> {
+    let _open = crate::xtra_vfx::preview_open();
+    // the editor's loading bar: which of the three slow steps runs now (custom/ko/KoEditor.tsx)
+    let step = |n: u8| { let _ = window.emit("ko-progress", n); };
+    prompt_path(&widget)?;
     let paks = paks(&state)?;
     let stem = widget.rsplit('/').next().unwrap_or("widget").to_string();
     // a finished cache is only read, so it never waits for a mod's read under way
     let dir = dir_of(&paks, &usmap_path, "").0;
-    let cached = hero_cache::saved(&dir, &stem, &widget);
+    let whole = whole == Some(true) || !crate::xtra_native_route::enabled();
+    let cached = hero_cache::saved(&dir, &stem, &widget, whole);
     let _one = if cached.is_some() { None } else { Some(ONE.lock().await) };
     let (dir, base) = match cached {
         Some(base) => (dir, base),
@@ -257,18 +273,25 @@ pub async fn xtra_ko_load(window: Window, usmap_path: String, widget: String, st
     };
     let (ex, json, png) = (base.join("extract"), base.join("json"), base.join("png"));
     let done = base.join(".done");
-    if !done.exists() || !json.join(format!("{widget}.json")).is_file() {
+    if hero_cache::saved(&dir, &stem, &widget, whole).is_none() {
         let _ = std::fs::remove_dir_all(&base);
         step(1);
-        // Prepare the JSON converter while the command line extracts the widget and its dependencies.
-        let (assets, session) = tokio::join!(
-            extract_hero(&paks, &ex, &widget),
-            crate::vfx_updater::uasset_tool::ensure_vfx_uat_session(Path::new("")),
-        );
-        assets?;
-        session?;
         let previous: Vec<_> = hero_cache::entries(&dir).collect();
-        decode_hero(&base, &widget, &usmap_path, &previous, step).await?;
+        let native = if whole { None } else {
+            let (paks, usmap, base, widget, made) = (paks.clone(), usmap_path.clone(), base.clone(), widget.clone(), previous.clone());
+            natively(&stem, move || read::Source::new(&paks, &usmap)?.prompt(&base, &widget, &read::Own::default(), false, &made)).await?
+        };
+        if native.is_none() {
+            let _ = std::fs::remove_dir_all(&base);
+            // Prepare the JSON converter while the command line extracts the widget and its dependencies.
+            let (assets, session) = tokio::join!(
+                extract_hero(&paks, &ex, &widget),
+                crate::vfx_updater::uasset_tool::ensure_vfx_uat_session(Path::new("")),
+            );
+            assets?;
+            session?;
+            decode_hero(&base, &widget, &usmap_path, &previous, step).await?;
+        }
         let _ = std::fs::write(&done, "");
     }
     let widget_json = json.join(format!("{widget}.json"));
@@ -319,13 +342,25 @@ pub fn xtra_ko_stage() -> Result<String, String> {
     Ok(dir.to_string_lossy().replace('\\', "/"))
 }
 
+/// A mod of the game's own prompt with `paints` over its colors, at `base`.pak. None: the editor goes through UAssetTool.
+#[tauri::command]
+pub async fn xtra_ko_export(usmap_path: String, widget: String, paints: Vec<read::Paint>, base: String, state: State<'_, Arc<Mutex<AppState>>>) -> Result<Option<String>, String> {
+    prompt_path(&widget)?;
+    let base = PathBuf::from(base);
+    crate::xtra_lock::output(&base)?;
+    let paks = paks(&state)?;
+    let name = widget.rsplit('/').next().unwrap_or("widget").to_string();
+    let pak = natively(&name, move || read::Source::new(&paks, &usmap_path)?.export(&widget, &paints, &base)).await?;
+    Ok(pak.map(|p| p.to_string_lossy().replace('\\', "/")))
+}
+
 /// An IoStore entry's path, forward slashes, lowercase.
 fn norm(entry: &str) -> String {
     entry.replace('\\', "/").to_ascii_lowercase()
 }
 
 /// Whether an IoStore entry is a hero's KO prompt widget (its hero folder and name, any version).
-fn is_ko_widget(entry: &str) -> bool {
+pub(crate) fn is_ko_widget(entry: &str) -> bool {
     let e = norm(entry);
     e.ends_with(".uasset") && e.contains("/ui/blueprints/battle/custom/") && e.rsplit('/').next().is_some_and(|n| n.starts_with("wbp_battle_kill_"))
 }
@@ -337,7 +372,7 @@ fn is_ko_part(entry: &str) -> bool {
 }
 
 /// The mod's assets, or None when its file list cannot be read (the preview kit gets it then).
-async fn mod_assets(mod_path: &str) -> Option<(PathBuf, Vec<String>)> {
+pub(crate) async fn mod_assets(mod_path: &str) -> Option<(PathBuf, Vec<String>)> {
     let utoc = crate::xtra_bundle::companion(Path::new(mod_path), "utoc"); // an off .pak.bak_repak's too
     if !utoc.exists() {
         return None;
@@ -349,7 +384,7 @@ async fn mod_assets(mod_path: &str) -> Option<(PathBuf, Vec<String>)> {
 }
 
 /// A KO prompt mod: one KO widget, maybe with the prompt's textures and materials, nothing else.
-fn is_ko_only(assets: &[String]) -> bool {
+pub(crate) fn is_ko_only(assets: &[String]) -> bool {
     assets.iter().filter(|a| is_ko_widget(a)).count() == 1 && assets.iter().all(|a| is_ko_widget(a) || is_ko_part(a))
 }
 
@@ -702,6 +737,9 @@ pub(crate) async fn ready_converter(paks: &Path) {
 /// A KO mod's Generate is likely: only the converter, never the kit's reader, which would take the CPU the click needs
 #[tauri::command]
 pub async fn xtra_ko_ready(state: State<'_, Arc<Mutex<AppState>>>) -> Result<(), String> {
+    if crate::xtra_native_route::enabled() {
+        return Ok(()); // our reader needs no readying
+    }
     ready_converter(&paks(&state)?).await;
     Ok(())
 }
@@ -713,11 +751,31 @@ async fn read_mod(paks: Result<PathBuf, String>, usmap_path: &str, mod_path: &st
         return Ok(None);
     }
     let paks = paks?;
+    if crate::xtra_native_route::enabled() {
+        crate::xtra_extract::check_iostore(&utoc)?; // neither reader gets it
+    }
     let usmap_path = usmap_path.to_string();
     // the editor's read has its own folder, so a preview reading its files at the same time keeps them
     let (dir, generation) = build_dir(&paks, &usmap_path, "");
     let name = if colors_only == Some(true) { "mod-open" } else { "mod" };
     let mut base = fresh_base(&dir, name).ok_or("The mod's folder could not be made")?;
+    let native = {
+        let (paks, usmap, base, utoc, made) = (paks.clone(), usmap_path.clone(), base.clone(), utoc.clone(), hero_cache::entries(&dir).collect::<Vec<_>>());
+        natively(mod_path, move || {
+            let own = read::own(&utoc)?;
+            let Some(widget) = own.paths().find(|p| is_ko_widget(&format!("{p}.uasset"))).cloned() else { return Ok(None) };
+            let game = read::Source::new(&paks, &usmap)?.prompt(&base, &widget, &own, colors_only == Some(true), &made)?;
+            Ok(Some((widget, game)))
+        }).await?
+    };
+    if let Some(read) = native {
+        let Some((widget, game)) = read else { return Ok(None) };
+        return Ok(ko_mod(&base, &widget, &assets, |k| game.iter().any(|g| g == k)));
+    }
+    if crate::xtra_native_route::enabled() {
+        // what our reader wrote before it gave up is not the tool's
+        base = fresh_base(&dir, name).ok_or("The mod's folder could not be made")?;
+    }
     let (ex, slim) = (base.join("extract"), base.join("slim"));
     let library = readied(&usmap_path);
     let (cached, _) = tokio::join!(read_own(&paks, generation, &utoc, &dir, &ex, &slim, library), ready(&dir, &usmap_path));
@@ -737,7 +795,7 @@ async fn read_mod(paks: Result<PathBuf, String>, usmap_path: &str, mod_path: &st
     let text = |p: &PathBuf| p.to_string_lossy().to_string();
     let Some(widget) = files.iter().find(|p| is_ko_widget(&text(p))).cloned() else { return Ok(None) };
     let r = rel(&ex, &widget);
-    let Some(hero) = r.split('/').rev().nth(1).filter(|id| id.chars().all(|c| c.is_ascii_digit())).map(str::to_string) else { return Ok(None) };
+    if prompt_hero(&r).is_none() { return Ok(None) }
     // its dependencies come along too: the materials and textures it points at, which need not be its own hero's
     let mi = |p: &PathBuf| norm(&text(p)).contains("/ui/materials/") && p.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().starts_with("mi_"));
     // a game package's JSON and PNG are the hero cache's own files, only the mod's get converted
@@ -752,21 +810,33 @@ async fn read_mod(paks: Result<PathBuf, String>, usmap_path: &str, mod_path: &st
     if !pngs.is_empty() && colors_only != Some(true) {
         uat(VfxUatRequest { action: "batch_extract_texture_png", file_paths: Some(pngs), usmap_path: Some(&usmap_path), output_path: Some(png.to_string_lossy().to_string()), base_path, parallel: Some(true), ..Default::default() }, "Reading the mod's textures").await?;
     }
-    let out = json.join(format!("{r}.json"));
+    Ok(ko_mod(&base, &r, &assets, |k| from.contains_key(&norm(&format!("Marvel/Content/{}", k.trim_start_matches("/Game/"))))))
+}
+
+/// The hero a prompt's folder is named after.
+fn prompt_hero(widget: &str) -> Option<String> {
+    widget.split('/').rev().nth(1).filter(|id| id.chars().all(|c| c.is_ascii_digit())).map(str::to_string)
+}
+
+/// What a read left under `base`. `game`: whether a package path is the game's own.
+fn ko_mod(base: &Path, widget: &str, assets: &[String], game: impl Fn(&String) -> bool) -> Option<KoMod> {
+    let hero = prompt_hero(widget)?;
+    let json = base.join("json");
+    let out = json.join(format!("{widget}.json"));
     if !out.exists() {
-        return Ok(None);
+        return None;
     }
-    let stem = r.rsplit('/').next().unwrap_or_default().to_string();
-    let (materials, textures) = (listed(&json, "json").into_iter().filter(|(k, _)| !k.ends_with(&stem)).collect::<Vec<_>>(), listed(&png, "png"));
-    let game = materials.iter().chain(&textures).map(|(k, _)| k).filter(|k| from.contains_key(&norm(&format!("Marvel/Content/{}", k.trim_start_matches("/Game/"))))).cloned().collect();
-    Ok(Some(KoMod {
+    let stem = widget.rsplit('/').next().unwrap_or_default();
+    let (materials, textures) = (listed(&json, "json").into_iter().filter(|(k, _)| !k.ends_with(stem)).collect::<Vec<_>>(), listed(&base.join("png"), "png"));
+    let game = materials.iter().chain(&textures).map(|(k, _)| k).filter(|k| game(k)).cloned().collect();
+    Some(KoMod {
         hero,
         widget_json: out.to_string_lossy().replace('\\', "/"),
         materials,
         textures,
         game,
         own_parts: assets.iter().any(|a| is_ko_part(a)),
-    }))
+    })
 }
 
 /// the WebM comes as the raw body, not a JSON array of numbers, with its mod key in the key header
@@ -787,20 +857,60 @@ pub fn xtra_ko_save_preview(app: tauri::AppHandle, request: tauri::ipc::Request<
     Ok(())
 }
 
-/// a non-forced Regenerate keeps a preview newer than every file of the mod
+/// What koPreview.ts tells a mod's saved clip from another mod's of the same name by.
+#[derive(Serialize)]
+pub struct KoClip {
+    /// the mod's files now: their sizes and times, not where they are. None: no file found
+    source: Option<String>,
+    /// a clip of that name is saved
+    saved: bool,
+    /// and none of the mod's files is newer
+    newer: bool,
+}
+
+/// A mod's files as they are now, and whether the clip saved under its name is newer.
 #[tauri::command]
-pub fn xtra_ko_preview_fresh(mod_path: String, key: String) -> bool {
-    if key.is_empty() || key.contains(['/', '\\', ':']) || key.contains("..") { return false; }
-    let made = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let Some(preview) = made(&crate::app_dir().join("previews").join(format!("{key}.webm"))) else { return false };
-    let path = Path::new(&mod_path);
-    let files: Vec<_> = ["pak", "utoc", "ucas"].iter().filter_map(|x| made(&crate::xtra_bundle::companion(path, x))).collect();
-    !files.is_empty() && files.iter().all(|t| *t <= preview) // no file found: no evidence, render it
+pub fn xtra_ko_preview_fresh(mod_path: String, key: String) -> KoClip {
+    let named = !(key.is_empty() || key.contains(['/', '\\', ':']) || key.contains(".."));
+    let clip = named.then(|| crate::app_dir().join("previews").join(format!("{key}.webm")));
+    clip_of(Path::new(&mod_path), clip.as_deref())
+}
+
+fn clip_of(path: &Path, clip: Option<&Path>) -> KoClip {
+    let look = |p: &Path| std::fs::metadata(p).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
+    let saved = clip.and_then(look).map(|(_, at)| at);
+    let files: Vec<_> = [path.to_path_buf(), crate::xtra_bundle::companion(path, "utoc"), crate::xtra_bundle::companion(path, "ucas")].iter().filter_map(|p| look(p)).collect();
+    let ns = |t: &std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    KoClip {
+        source: (!files.is_empty()).then(|| files.iter().map(|(len, at)| format!("{len}:{}", ns(at))).collect::<Vec<_>>().join(" ")),
+        saved: saved.is_some(),
+        newer: !files.is_empty() && saved.is_some_and(|clip| files.iter().all(|(_, at)| *at <= clip)), // no file found: no evidence, render it
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clip_is_told_from_one_of_a_same_named_mod() {
+        let d = tempfile::tempdir().unwrap();
+        let pak = |folder: &str| d.path().join(folder).join("Gold.pak");
+        for (folder, ucas) in [("A", "one"), ("B", "another")] {
+            std::fs::create_dir(d.path().join(folder)).unwrap();
+            for (ext, bytes) in [("pak", "p"), ("utoc", "t"), ("ucas", ucas)] { std::fs::write(pak(folder).with_extension(ext), bytes).unwrap(); }
+        }
+        let clip = d.path().join("Gold.webm");
+        assert!(!clip_of(&pak("A"), Some(&clip)).saved);
+        std::fs::write(&clip, "clip").unwrap();
+        let (a, b) = (clip_of(&pak("A"), Some(&clip)), clip_of(&pak("B"), Some(&clip)));
+        assert!(a.saved && a.newer && b.newer, "the times alone say the clip is both mods'");
+        assert!(a.source.is_some() && a.source != b.source);
+        std::fs::rename(pak("A"), pak("A").with_extension("bak_repak")).unwrap();
+        assert_eq!(clip_of(&pak("A").with_extension("bak_repak"), Some(&clip)).source, a.source, "turned off it is the same mod");
+        let gone = clip_of(&d.path().join("Gone.pak"), Some(&clip));
+        assert!(gone.source.is_none() && !gone.newer);
+    }
 
     #[test]
     fn the_game_is_read_only_when_a_needed_package_is_not_cached() {
@@ -946,6 +1056,49 @@ mod tests {
         println!("[ko gate] {} identical files", expected.len());
     }
 
+    /// `REPAKXTRA_KO_MODS` lists KO prompt mods split by `|`: each read by the tool and here. The JSON goes under `REPAKXTRA_OUT` for the editor's own compare.
+    #[test]
+    #[ignore = "needs the installed game, mods and the tool"]
+    fn a_mod_is_read_as_the_tool_reads_it() {
+        let (Some(paks), Ok(usmap), Ok(mods), Some(out)) = (std::env::var_os("REPAKXTRA_BENCH_PAKS").map(PathBuf::from), std::env::var("REPAKXTRA_BENCH_USMAP"), std::env::var("REPAKXTRA_KO_MODS"), std::env::var_os("REPAKXTRA_OUT").map(PathBuf::from)) else { return };
+        let rounds: usize = std::env::var("REPAKXTRA_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+        crate::xtra_vfx::tune_dotnet_gc();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(ready(&dir_of(&paks, &usmap, "").0, &usmap));
+        let mut bad = Vec::new();
+        for m in mods.split('|') {
+            let stem = Path::new(m).file_stem().unwrap().to_string_lossy().into_owned();
+            let (mut took, mut read) = ([vec![], vec![]], [None, None]);
+            for turn in 0..rounds * 2 {
+                std::env::set_var(crate::xtra_native_route::SWITCH, (turn % 2).to_string());
+                let t = std::time::Instant::now();
+                let r = rt.block_on(read_mod(Ok(paks.clone()), &usmap, m, None)).unwrap_or_else(|e| { println!("[ko mod] {stem}: {e}"); None });
+                took[turn % 2].push(t.elapsed().as_secs_f64() * 1000.0);
+                read[turn % 2] = r.map(|r| {
+                    let json = out.join(["tool", "ours"][turn % 2]).join(&stem).join("json");
+                    std::fs::create_dir_all(&json).unwrap();
+                    for (k, p) in r.materials.iter().chain([&("widget".to_string(), r.widget_json.clone())]) {
+                        std::fs::copy(p, json.join(format!("{}.json", if k == "widget" { "WBP_widget" } else { k.rsplit('/').next().unwrap() }))).unwrap();
+                    }
+                    let pictures: Vec<_> = r.textures.iter().map(|(k, p)| (k.clone(), rgba(&std::fs::read(p).unwrap()))).collect();
+                    let materials: Vec<_> = r.materials.iter().map(|(k, _)| k.clone()).collect();
+                    (r.hero, r.own_parts, materials, pictures)
+                });
+            }
+            let range = |v: &mut Vec<f64>| { v.sort_by(f64::total_cmp); format!("{:.0} ({:.0} to {:.0})", v[v.len() / 2], v[0], v[v.len() - 1]) };
+            let [a, b] = &mut took;
+            println!("[ko mod] {stem}: {} then {} ms, {:?}", range(a), range(b), read[1].as_ref().map(|r| (&r.0, r.1, r.2.len(), r.3.len())));
+            let [Some(tool), Some(ours)] = &read else { bad.push(format!("{stem}: read by one only")); continue };
+            // the tool also reads a material's parent and its pictures, which nothing draws
+            let more: Vec<_> = tool.2.iter().chain(tool.3.iter().map(|p| &p.0)).filter(|k| !ours.2.contains(k) && !ours.3.iter().any(|p| p.0 == **k)).collect();
+            println!("[ko mod] {stem}: only the tool reads {more:?}");
+            if (&tool.0, tool.1) != (&ours.0, ours.1) || !ours.2.iter().all(|k| tool.2.contains(k)) || !ours.3.iter().all(|p| tool.3.contains(p)) {
+                bad.push(format!("{stem}: another hero, part, material, or picture"));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
     /// times a cold KO prompt load's three steps, run by hand with the REPAKXTRA_BENCH_PAKS and REPAKXTRA_BENCH_USMAP variables
     #[test]
     #[ignore]
@@ -1012,6 +1165,171 @@ mod tests {
             other => panic!("unexpected PNG layout {other:?}"),
         };
         (w, h, out)
+    }
+
+    /// What a launch no longer does with the native routes first: one sample a process.
+    #[test]
+    #[ignore = "starts UAssetTool"]
+    fn what_starting_the_tool_at_launch_costs() {
+        let Ok(usmap) = std::env::var("REPAKXTRA_BENCH_USMAP") else { return };
+        let megabytes = || {
+            let me = sysinfo::get_current_pid().unwrap();
+            let mut s = sysinfo::System::new();
+            s.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[me]), true);
+            s.process(me).unwrap().memory() as f64 / 1_048_576.0
+        };
+        let before = megabytes();
+        let t = std::time::Instant::now();
+        uasset_toolkit::init_global_toolkit().unwrap();
+        let (started, held) = (t.elapsed().as_secs_f64() * 1e3, megabytes() - before);
+        let d = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(ready(d.path(), &usmap));
+        println!("[tool start] {started:.0} ms and {held:.0} MB, with the mappings {:.0} ms and {:.0} MB", t.elapsed().as_secs_f64() * 1e3, megabytes() - before);
+    }
+
+    /// What readWidget walks: every linear color, by export and property names. `to` replaces its red, green, and blue.
+    fn colors(asset: &mut serde_json::Value, to: [f32; 3]) -> Vec<serde_json::Value> {
+        fn walk(list: &mut serde_json::Value, path: &[String], to: [f32; 3], out: &mut Vec<Vec<String>>) {
+            for p in list.as_array_mut().into_iter().flatten() {
+                let Some(name) = p["Name"].as_str() else { continue };
+                let path = [path, &[name.to_string()]].concat();
+                if p["$type"].as_str().is_some_and(|t| t.contains("LinearColorPropertyData")) && p["Value"].is_object() {
+                    for (k, v) in ["R", "G", "B"].into_iter().zip(to) { p["Value"][k] = serde_json::json!(v); }
+                    out.push(path);
+                } else if p["Value"][0]["$type"].is_string() {
+                    walk(&mut p["Value"], &path, to, out);
+                }
+            }
+        }
+        let mut all = Vec::new();
+        for (i, e) in asset["Exports"].as_array_mut().unwrap().iter_mut().enumerate() {
+            let mut paths = Vec::new();
+            walk(&mut e["Data"], &[], to, &mut paths);
+            let object = e["ObjectName"].clone();
+            all.extend(paths.into_iter().map(|path| serde_json::json!({ "export": i, "object": object, "path": path, "rgb": to })));
+        }
+        all
+    }
+
+    fn json_file(p: &Path) -> serde_json::Value {
+        let b = std::fs::read(p).unwrap();
+        serde_json::from_slice(b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&b)).unwrap()
+    }
+
+    /// Both routes read and recolor every hero's prompt, or REPAKXTRA_KO's, and leave their JSON in REPAKXTRA_OUT.
+    #[test]
+    #[ignore = "reads the installed game, and UAssetTool"]
+    fn a_prompt_is_read_and_recolored_as_the_tool_does() {
+        let (Some(paks), Ok(usmap), Some(out)) = (std::env::var_os("REPAKXTRA_BENCH_PAKS").map(PathBuf::from), std::env::var("REPAKXTRA_BENCH_USMAP"), std::env::var_os("REPAKXTRA_OUT").map(PathBuf::from)) else { return };
+        let only = std::env::var("REPAKXTRA_KO").unwrap_or_default();
+        let rounds: usize = std::env::var("REPAKXTRA_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+        crate::xtra_vfx::tune_dotnet_gc();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let g = crate::xtra_iostore_read::generation_hash(&crate::xtra_iostore_read::game_stamps(&paks));
+        let quiet = crate::vfx_updater::progress::NoOpProgressSink;
+        let range = |mut v: Vec<f64>| { v.sort_by(f64::total_cmp); format!("{:.0} ({:.0} to {:.0})", v[v.len() / 2], v[0], v[v.len() - 1]) };
+        let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1000.0;
+        let mut bad = Vec::new();
+        for h in heroes_listed(&paks, g).unwrap() {
+            let stem = h.widget.rsplit('/').next().unwrap().to_string();
+            if !only.is_empty() && !only.split(' ').any(|o| o == stem) { continue; }
+            let (tool, ours) = (out.join("tool").join(&stem), out.join("ours").join(&stem));
+            let (mut read, mut write) = ([vec![], vec![]], [vec![], vec![]]);
+            let mut done: Result<(), String> = Ok(());
+            for _ in 0..rounds {
+                for d in [&tool, &ours] { let _ = std::fs::remove_dir_all(d); std::fs::create_dir_all(d.join("pack")).unwrap(); }
+                let t = std::time::Instant::now();
+                rt.block_on(async { extract_hero(&paks, &tool.join("extract"), &h.widget).await?; decode_hero(&tool, &h.widget, &usmap, &[], |_| ()).await }).unwrap();
+                read[0].push(ms(t));
+                let t = std::time::Instant::now();
+                done = read::Source::new(&paks, &usmap).and_then(|s| s.prompt(&ours, &h.widget, &read::Own::default(), false, &[])).map(|_| ());
+                read[1].push(ms(t));
+                if done.is_err() { break; }
+
+                let widget = tool.join("json").join(format!("{}.json", h.widget));
+                let t = std::time::Instant::now();
+                let mut json = json_file(&widget);
+                let paints = colors(&mut json, [0.25, 0.5, 0.75]);
+                let edited = tool.join("edited").join(format!("{}.json", h.widget));
+                std::fs::create_dir_all(edited.parent().unwrap()).unwrap();
+                std::fs::write(&edited, serde_json::to_vec(&json).unwrap()).unwrap();
+                let s = |p: PathBuf| p.to_string_lossy().to_string();
+                let utoc = rt.block_on(async {
+                    crate::vfx_updater::pipeline::step_convert_json_to_uassets(Path::new(""), &usmap, &s(tool.join("edited")), &s(tool.join("out")), &quiet).await?;
+                    let unread = crate::xtra_mi_layout::verify(&usmap, &s(tool.join("out")), &[h.widget.clone()], &s(tool.join("edited")), &s(tool.clone()), &quiet).await?;
+                    assert!(unread.is_empty());
+                    crate::vfx_updater::pipeline::step_pack_to_iostore(Path::new(""), &usmap, &s(tool.join("out")), &s(tool.join("pack/a")), Some(&[format!("{}.uasset", h.widget)]), &quiet).await
+                }).unwrap();
+                write[0].push(ms(t));
+                let paints: Vec<read::Paint> = serde_json::from_value(serde_json::Value::Array(paints)).unwrap();
+                let t = std::time::Instant::now();
+                done = (|| {
+                    let source = read::Source::new(&paks, &usmap)?;
+                    source.export(&h.widget, &paints, &ours.join("pack/a"))?;
+                    write[1].push(ms(t));
+                    // both packs by one reader: the same exports and values
+                    let mut made = Vec::new();
+                    for (utoc, to) in [(PathBuf::from(&utoc), tool.join("back")), (ours.join("pack/a.utoc"), ours.join("back"))] {
+                        source.prompt(&to, &h.widget, &read::own(&utoc)?, true, &[])?;
+                        made.push(json_file(&to.join("json").join(format!("{}.json", h.widget))));
+                    }
+                    let same = made[0]["Exports"].as_array().unwrap().iter().zip(made[1]["Exports"].as_array().unwrap()).all(|(a, b)| a["ObjectName"] == b["ObjectName"] && a["Data"] == b["Data"]);
+                    if !same || made[0]["Exports"].as_array().map(Vec::len) != made[1]["Exports"].as_array().map(Vec::len) { return Err("the packs differ".into()); }
+                    Ok(())
+                })();
+                if done.is_err() { break; }
+            }
+            let mut pictures = 0;
+            for (k, ours) in listed(&ours.join("png"), "png") {
+                let theirs = tool.join("png").join(format!("Marvel/Content/{}.png", k.trim_start_matches("/Game/")));
+                match std::fs::read(&theirs) {
+                    Ok(t) if rgba(&t) == rgba(&std::fs::read(&ours).unwrap()) => pictures += 1,
+                    Ok(_) => bad.push(format!("{stem}: {k} has other pixels")),
+                    Err(_) => bad.push(format!("{stem}: {k} is not in the tool's")),
+                }
+            }
+            // only the JSON is compared later
+            for side in [&tool, &ours] { for d in ["extract", "png", "out", "edited", "pack", "back"] { let _ = std::fs::remove_dir_all(side.join(d)); } }
+            if let Err(why) = done { bad.push(format!("{stem}: {why}")); println!("[ko] {stem} refused: {why}"); continue; }
+            let [a, b] = read; let [c, d] = write;
+            println!("[ko] {stem}: read {} then {} ms, recolor {} then {} ms, {pictures} pictures the same", range(a), range(b), range(c), range(d));
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// A KO prompt mod whose file list leads out of its folders is refused by both routes, and nothing is written there.
+    #[test]
+    #[ignore = "needs the game and its mappings"]
+    fn a_prompt_listed_outside_its_folders_writes_nothing() {
+        use crate::xtra_container_write::{chunk_id, empty_pak, package_id, store_of, write, Chunk, PACKAGE_DATA};
+        let (Some(paks), Ok(usmap)) = (std::env::var_os("REPAKXTRA_BENCH_PAKS").map(PathBuf::from), std::env::var("REPAKXTRA_BENCH_USMAP")) else { return };
+        let key = crate::xtra_iostore_read::aes_key();
+        let g = crate::xtra_iostore_read::generation_hash(&crate::xtra_iostore_read::game_stamps(&paks));
+        let widget = heroes_listed(&paks, g).unwrap().swap_remove(0).widget;
+        let data = crate::xtra_iostore_read::Index::stock(&paks, &key).unwrap().package(&game_path(&widget), &key).unwrap();
+        let package = crate::xtra_zen::Package::read(&data).unwrap();
+        let d = tempfile::tempdir().unwrap();
+        let (outside, rest) = (d.path().join("outside"), widget.strip_prefix("Marvel/Content/").unwrap());
+        // up from in/json/Marvel/Content, and by a drive
+        let drive = outside.to_string_lossy().replace('\\', "/");
+        for (n, listed) in [format!("Marvel/Content/../../../../outside/Marvel/Content/{rest}"), format!("{drive}/Marvel/Content/{rest}")].iter().enumerate() {
+            let utoc = d.path().join(format!("Crafted{n}_9999999_P.utoc"));
+            let chunk = Chunk { id: chunk_id(package_id(&package.own_name().unwrap()), PACKAGE_DATA), path: Some(format!("{listed}.uasset")), data: data.clone(), store: Some(store_of(&package).unwrap()) };
+            write(&utoc, &[chunk], &|_| None).unwrap();
+            std::fs::write(utoc.with_extension("pak"), empty_pak(&key)).unwrap();
+            let read = read::own(&utoc).and_then(|own| {
+                let widget = own.paths().next().unwrap().clone();
+                read::Source::new(&paks, &usmap)?.prompt(&d.path().join("in"), &widget, &own, true, &[])
+            });
+            assert!(!outside.exists(), "{listed}: written outside");
+            assert!(read.is_err(), "{listed}: read");
+            if crate::xtra_native_route::enabled() {
+                let whole = tokio::runtime::Runtime::new().unwrap().block_on(read_mod(Ok(paks.clone()), &usmap, &utoc.with_extension("pak").to_string_lossy(), Some(true)));
+                assert!(whole.is_err_and(|e| e.contains("outside its own folders")), "{listed}: given to the tool");
+                assert!(!outside.exists(), "{listed}: written outside by the tool");
+            }
+        }
     }
 
     /// The reader matches UAssetTool's hero list and logos on the installed game (needs REPAKXTRA_BENCH_PAKS and REPAKXTRA_BENCH_USMAP)

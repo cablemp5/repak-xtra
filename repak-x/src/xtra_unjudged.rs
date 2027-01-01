@@ -8,7 +8,7 @@ pub(crate) type Unjudged = HashMap<String, u32>;
 
 const STARTS: u32 = 2;
 
-/// A mod's key here: its layout key holds the .utoc alone, and a repair can replace only a .ucas.
+/// A mod's key here: its layout key with each .ucas, which a repair can replace alone.
 pub(crate) fn key(layout_key: &str, utoc: &Path) -> String {
     let parts = crate::xtra_uat_cli::files_of(utoc).unwrap_or_default();
     let at = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -55,9 +55,16 @@ pub(crate) fn written_rel(rel: &str) -> String {
     let rel = rel.trim_start_matches("../");
     match rel.split_once('/') {
         Some((mount, rest)) if mount.eq_ignore_ascii_case("Game") => format!("Marvel/Content/{rest}"),
+        // a mod's own folder that holds a Content folder is no mount
+        Some((_, rest)) if rest.get(..8).is_some_and(|r| r.eq_ignore_ascii_case("content/")) => rel.to_string(),
         Some((mount, rest)) if !["marvel", "engine", "content"].contains(&mount.to_ascii_lowercase().as_str()) => format!("Marvel/Plugins/{mount}/Content/{rest}"),
         _ => rel.to_string(),
     }
+}
+
+/// Where the game keeps a package a mod roots at Content/ alone, as vanillaRel in pipeline.ts maps it.
+pub(crate) fn game_rel(rel: &str) -> std::borrow::Cow<'_, str> {
+    if rel.get(..8).is_some_and(|r| r.eq_ignore_ascii_case("content/")) { format!("Marvel/{rel}").into() } else { rel.into() }
 }
 
 /// true only when the game's copies decode and the mod's copy does not, so the mod's copy is at fault
@@ -104,6 +111,11 @@ mod tests {
     #[test]
     fn written_rel_keeps_content_root_without_wrapping_as_plugin() {
         assert_eq!(written_rel("../../../Content/Marvel/VFX/Particles/NS_Foo"), "Content/Marvel/VFX/Particles/NS_Foo");
+        assert_eq!(written_rel("Marvel/Content/Marvel/VFX/Particles/NS_Foo"), "Marvel/Content/Marvel/VFX/Particles/NS_Foo");
+        assert_eq!(written_rel("Game/Marvel/VFX/Particles/NS_Foo"), "Marvel/Content/Marvel/VFX/Particles/NS_Foo");
+        assert_eq!(written_rel("MarvelGAS/Marvel/VFX/Particles/NS_Foo"), "Marvel/Plugins/MarvelGAS/Content/Marvel/VFX/Particles/NS_Foo");
+        assert_eq!(game_rel("Content/Marvel/VFX/Particles/NS_Foo"), "Marvel/Content/Marvel/VFX/Particles/NS_Foo");
+        for same in ["Marvel/Content/Marvel/VFX/Particles/NS_Foo", "Marvel/Plugins/P/Content/A", "Contents/A", "Ünï"] { assert_eq!(game_rel(same), same); }
     }
 
     #[test]
@@ -161,6 +173,7 @@ mod tests {
             ("MarvelGAS/Marvel/VFX/NS_A", "Marvel/Plugins/MarvelGAS/Content/Marvel/VFX/NS_A"),
             ("../../../Marvel/Plugins/MarvelGAS/Content/Marvel/VFX/NS_A", "Marvel/Plugins/MarvelGAS/Content/Marvel/VFX/NS_A"),
             ("Engine/Content/NS_A", "Engine/Content/NS_A"),
+            ("../../../Skin_Bows/Content/Marvel/VFX/NS_A", "Skin_Bows/Content/Marvel/VFX/NS_A"),
             ("NS_A", "NS_A"),
         ] {
             assert_eq!(written_rel(listed), written);

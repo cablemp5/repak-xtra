@@ -2,13 +2,14 @@
 import { cue } from './sounds'
 import { togglePref, toggleTags } from './uiPrefs'
 import { modalOpen } from './dialogFocus'
+import { setView } from './loadoutStore'
 
 export type Shortcut = { keys: string[]; action: string }
 /** each header button's Shift + letter shows or hides it; Shift+C stays the conflict warnings; Shift never fires its plain letter */
 const HEADER = [
   { key: 'k', pref: 'ko-tab', name: 'KO Editor tab' },
   { key: 'u', pref: 'sounds-tab', name: 'Sound Editor tab' },
-  { key: 'm', pref: 'vfx-updater', name: 'Mod Updater' },
+  { key: 'm', pref: 'vfx-updater', name: 'Mod Updater tab' },
   { key: 'g', pref: 'galacta', name: 'Galacta Converter' },
   { key: 't', pref: 'tools', name: 'Tools' },
 ]
@@ -112,7 +113,7 @@ window.addEventListener('keydown', e => {
     if (key === 'g') click('[data-tour="launch-btn"]')
     else if (key === 'o') click('[data-tour="install-btn"]')
     else if (key === 's') click('[data-tour="setup-btn"]')
-    else if (key === 'm') click('[data-tour="vfx-updater-btn"]')
+    else if (key === 'm') { e.preventDefault(); cue('select'); setView('updater') }
     else if (key === 't') click('[data-tour="tools-btn"]')
     return
   }

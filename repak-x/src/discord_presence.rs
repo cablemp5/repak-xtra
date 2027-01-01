@@ -65,7 +65,9 @@ impl DiscordPresenceManager {
     /// Set the color theme for the Discord logo
     /// This will be applied immediately if connected
     pub fn set_theme(&self, theme: &str) {
-        *self.current_theme.lock() = theme.to_string();
+        if std::mem::replace(&mut *self.current_theme.lock(), theme.to_string()) == theme {
+            return; // every settings save sets it, and the same status is not sent again
+        }
         info!("Discord theme set to: {}", theme);
 
         let line = { self.current_line.lock().clone() };
@@ -167,4 +169,20 @@ pub type SharedDiscordPresence = Arc<DiscordPresenceManager>;
 
 pub fn create_discord_manager() -> SharedDiscordPresence {
     Arc::new(DiscordPresenceManager::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unchanged_theme_sends_nothing() {
+        let (jobs, inbox) = std::sync::mpsc::channel::<Job>();
+        let m = DiscordPresenceManager { jobs, ..DiscordPresenceManager::new() };
+        m.set_activity("Browsing").unwrap();
+        m.set_theme("red");
+        assert_eq!((inbox.try_iter().count(), m.get_theme().as_str()), (2, "red"), "the status, and again for the new theme");
+        m.set_theme("red");
+        assert_eq!(inbox.try_iter().count(), 0);
+    }
 }

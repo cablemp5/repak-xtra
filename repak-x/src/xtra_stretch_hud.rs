@@ -1,8 +1,11 @@
 //! Rivals draws at most 2400 UI units tall: a 3200 wide canvas makes 4:3 exactly that, so no bars, and the menus are narrowed to fit.
+use std::ops::Range;
 use std::path::Path;
 
 use serde_json::Value;
 
+use crate::xtra_asset_read::{trace, Block, Declared, Pkg, Schema, Stop};
+use crate::xtra_builtins::native::Game;
 use crate::vfx_updater::progress::NoOpProgressSink;
 use crate::vfx_updater::uasset_tool::{convert_json_to_uassets, convert_uassets_to_json, pack_to_iostore};
 
@@ -92,10 +95,116 @@ fn edit(doc: &mut Value, edits: &[Edit]) -> Result<(), String> {
             }
         }
         if done != count {
-            return Err(format!("{object} {}: {done} of {count} values match", path.join(".")));
+            return Err(misfit(object, path, done, count));
         }
     }
     Ok(())
+}
+
+/// Where the value at an edit's path is. None: not there, or saved as zero.
+fn place(blocks: &[Block], path: &[&str]) -> Option<Range<usize>> {
+    let (mut block, mut path) = (blocks.first()?, path);
+    loop {
+        let (name, rest) = path.split_first()?;
+        let item = block.items.iter().find(|i| *i.name == **name && !i.zero)?;
+        if rest.is_empty() {
+            return Some(item.at.clone());
+        }
+        let Some(inside) = blocks.iter().find(|b| item.even && b.header.start == item.at.start) else {
+            // a vector is its two numbers alone, and the path repeats its name as UAssetTool's JSON does
+            return (*rest == [*name, "X"]).then(|| item.at.start..item.at.start + item.at.len() / 2);
+        };
+        (block, path) = (inside, rest);
+    }
+}
+
+fn number(b: &[u8]) -> Option<f64> {
+    b.try_into().map(|b| f64::from(f32::from_le_bytes(b))).or_else(|_| b.try_into().map(f64::from_le_bytes)).ok()
+}
+
+/// `edit` on the package itself. The inner error is the same misfit, the outer one leaves it to UAssetTool: also a value that could not be reached.
+#[allow(clippy::cast_possible_truncation)] // the file stores some of these numbers as f32
+fn edit_here(bytes: &[u8], pkg: &Pkg, schema: &Schema, edits: &[Edit]) -> Result<Result<Vec<u8>, String>, String> {
+    if pkg.tagged() {
+        return Err(format!("{} names its own properties", pkg.name));
+    }
+    let mut more = Declared::default();
+    more.add(pkg, schema);
+    let mut out = bytes.to_vec();
+    for &(object, path, from, to, count) in edits {
+        let (mut done, mut unread) = (0, None);
+        for (i, e) in pkg.exports.iter().enumerate().filter(|(_, e)| e.name == object) {
+            let blocks = match trace(pkg, i, schema, &more) {
+                (_, Ok(read), blocks) if !read.disputed => blocks,
+                (_, Err(Stop::Raw(why)), _) => {
+                    unread = Some(why);
+                    continue;
+                }
+                (_, Err(Stop::Unsure(why)), _) => return Err(format!("{object}: {why}")),
+                _ => return Err(format!("{object} is read another way by UAssetTool")),
+            };
+            let Some((at, held)) = place(&blocks, path).and_then(|at| Some((at.clone(), number(&e.data[at])?))) else {
+                unread = Some("it is not stored there".into());
+                continue;
+            };
+            if held != from {
+                continue;
+            }
+            let start = e.data.as_ptr() as usize - bytes.as_ptr() as usize + at.start;
+            let new = if at.len() == 4 { (to as f32).to_le_bytes().to_vec() } else { to.to_le_bytes().to_vec() };
+            out[start..start + at.len()].copy_from_slice(&new);
+            done += 1;
+        }
+        if done != count {
+            let what = misfit(object, path, done, count);
+            // one not reached may be a fault of the reader: only a value that was read is the game's change
+            return unread.map_or(Ok(Err(what.clone())), |why| Err(format!("{what}, {why}")));
+        }
+    }
+    if !only_edits(bytes, &out, edits) {
+        return Err(format!("{} changed in more than its edits", pkg.name));
+    }
+    Ok(Ok(out))
+}
+
+fn misfit(object: &str, path: &[&str], done: usize, count: usize) -> String {
+    format!("{object} {}: {done} of {count} values match", path.join("."))
+}
+
+/// A package that did not fit: older mappings can be why, then wait for them. Without its scale rule there is no mod.
+fn left_alone(paks: &Path, usmap: &str, package: &str, why: &str) -> Result<(), String> {
+    crate::xtra_builtins::usmap_ready(paks, usmap, &inputs())?;
+    if package == RULE { return Err(format!("The game changed how it scales the HUD ({why})")); }
+    log::warn!("[stretched-hud] {package} left as the game ships it: {why}");
+    Ok(())
+}
+
+fn summary(made: usize) -> String {
+    let menus = PACKAGES.len() - 1;
+    let left = PACKAGES.len() - made;
+    if left == 0 { format!("HUD scale and {menus} menus fitted") } else { format!("HUD scale fitted, {left} of {menus} menus left as the game ships them") }
+}
+
+/// `make` without UAssetTool. The inner error is final, the outer one leaves it to UAssetTool.
+pub(crate) fn make_here(paks: &Path, usmap: &str, out_base: &Path) -> Result<Result<String, String>, String> {
+    let game = Game::open(paks, usmap)?;
+    let files = PACKAGES.iter().map(|(package, _)| game.package(&format!("{ROOT}{package}"))).collect::<Result<Vec<_>, _>>()?;
+    let packages = files.iter().flatten().map(|b| Pkg::read(b).ok_or("a package of no known shape")).collect::<Result<Vec<_>, _>>()?;
+    let layouts = game.layouts(&packages)?;
+    let mut packages = packages.iter();
+    let mut made = Vec::new();
+    for ((package, edits), bytes) in PACKAGES.iter().zip(&files) {
+        let done = match bytes.as_deref().zip(bytes.as_ref().and_then(|_| packages.next())) {
+            Some((bytes, pkg)) => edit_here(bytes, pkg, &layouts.schema, edits)?,
+            None => Err("the game does not have it".to_string()),
+        };
+        match done {
+            Ok(new) => made.push((format!("{ROOT}{package}.uasset"), new)),
+            Err(why) => if let Err(e) = left_alone(paks, usmap, package, &why) { return Ok(Err(e)) },
+        }
+    }
+    game.pack(&made, out_base)?;
+    Ok(Ok(summary(made.len())))
 }
 
 /// Only the edited numbers may differ: proof on bytes, so mappings older than the game cannot spoil a build unnoticed.
@@ -137,12 +246,7 @@ pub(crate) async fn make(tool: &Path, usmap: &str, paks: &Path, work: &Path, out
                 crate::xtra_builtins::write_json(&edited.join(format!("{rel}.json")), &doc)?;
                 made.push((rel, *edits));
             }
-            Err(e) => {
-                // Older mappings can be why it did not fit: then wait for them.
-                crate::xtra_builtins::usmap_ready(paks, usmap, &inputs())?;
-                if *package == RULE { return Err(format!("The game changed how it scales the HUD ({e})")); }
-                log::warn!("[stretched-hud] {package} left as the game ships it: {e}");
-            }
+            Err(e) => left_alone(paks, usmap, package, &e)?,
         }
     }
 
@@ -161,9 +265,7 @@ pub(crate) async fn make(tool: &Path, usmap: &str, paks: &Path, work: &Path, out
         std::fs::copy(from(&rebuilt, "uexp"), from(&staged, "uexp")).map_err(|e| format!("{rel}: {e}"))?;
     }
     pack_to_iostore(tool, usmap, &s(&staged), &s(out_base), None, &sink).await?;
-    let menus = PACKAGES.len() - 1;
-    let left = PACKAGES.len() - made.len();
-    Ok(if left == 0 { format!("HUD scale and {menus} menus fitted") } else { format!("HUD scale fitted, {left} of {menus} menus left as the game ships them") })
+    Ok(summary(made.len()))
 }
 
 #[cfg(test)]
@@ -189,6 +291,40 @@ mod tests {
             { "Name": "StandardSize", "Value": [{ "Name": "StandardSize", "Value": { "X": 3840.0, "Y": 2160.0 } }] }] }] });
         edit(&mut rule, PACKAGES[0].1).unwrap();
         assert_eq!(rule["Exports"][0]["Data"][0]["Value"][0]["Value"], json!({ "X": 3200.0, "Y": 2160.0 }));
+    }
+
+    /// Two slots and a rule: a widget's offsets are single numbers, its alignment and the rule's size are doubles.
+    fn menu(left: f32, align: f64, width: f64) -> Vec<u8> {
+        use crate::xtra_zen::header;
+        let floats = |all: &[f32]| all.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>();
+        let two = |x: f64| [x.to_le_bytes(), 0.5f64.to_le_bytes()].concat();
+        let mut m = crate::xtra_asset_answers::tests::Made::new("/Game/Menu");
+        for (name, left, align) in [("Slot", left, align), ("Slot_Other", 702.0, 0.5)] {
+            let layout = [header(&[(0, false), (1, false)], 2), header(&[(0, false), (2, false)], 3), floats(&[left, 702.0]), two(align)].concat();
+            m.add(name, "Actor", None, [header(&[(1, false)], 3), layout, vec![0; 4]].concat());
+        }
+        m.add("Rule", "Actor", None, [header(&[(0, true), (2, false)], 3), two(width), vec![0; 4]].concat());
+        m.write()
+    }
+
+    #[test]
+    fn a_package_is_edited_only_where_the_game_still_holds_the_values() {
+        let layouts = crate::xtra_update_types::tests::built(&[
+            ("Actor", &[("WidthOverride", "Float"), ("LayoutData", "Struct<Layout>"), ("StandardSize", "Struct<Vector2D>")]),
+            ("Layout", &[("Offsets", "Struct<Sides>"), ("Alignment", "Struct<Vector2D>")]),
+            ("Sides", &[("Left", "Float"), ("Top", "Float"), ("Right", "Float")]),
+        ], &[]);
+        let edits: &[Edit] = &[("Slot", LEFT, 702.0, 690.0, 1), ("Slot", ALIGN, 0.5, 0.55, 1), ("Rule", &["StandardSize", "StandardSize", "X"], 3840.0, 3200.0, 1)];
+        let done = |bytes: &[u8], edits| edit_here(bytes, &Pkg::read(bytes).unwrap(), &layouts.schema, edits).unwrap();
+        let game = menu(702.0, 0.5, 3840.0);
+        assert_eq!(done(&game, edits), Ok(menu(690.0, 0.55, 3200.0)));
+        assert_eq!(done(&menu(5.0, 0.5, 3840.0), edits), Err("Slot LayoutData.Offsets.Left: 0 of 1 values match".into()));
+        assert!(done(&game, &[("Gone", LEFT, 702.0, 690.0, 1)]).is_err());
+        let asked = |edits, layouts: &crate::xtra_update_types::Layouts| edit_here(&game, &Pkg::read(&game).unwrap(), &layouts.schema, edits);
+        assert!(asked(&[("Rule", BOX_WIDTH, 0.0, 690.0, 1)], &layouts).is_err(), "one saved as zero has no bytes to read");
+        assert!(asked(&[("Slot", PAD_LEFT, 702.0, 690.0, 1)], &layouts).is_err(), "a value that is nowhere in it");
+        let short = crate::xtra_update_types::tests::built(&[("Actor", &[("WidthOverride", "Float")])], &[]);
+        assert!(asked(edits, &short).is_err(), "an object the layouts do not read");
     }
 
     #[test]

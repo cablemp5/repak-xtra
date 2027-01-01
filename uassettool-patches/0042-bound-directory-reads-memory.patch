@@ -11,12 +11,12 @@
              // UTF-16 string
              int charCount = -length;
 -            byte[] bytes = reader.ReadBytes(charCount * 2);
-+            byte[] bytes = reader.ReadBytes((int)Math.Min(charCount * 2, remaining));
++            byte[] bytes = reader.ReadBytes((int)Math.Min(-(long)length * 2, Math.Min(remaining, int.MaxValue)));
              string str = Encoding.Unicode.GetString(bytes);
              // Trim null terminator
 @@ -875,4 +877,4 @@
              // ASCII/UTF-8 string
 -            byte[] bytes = reader.ReadBytes(length);
-+            byte[] bytes = reader.ReadBytes((int)Math.Min(length, remaining));
++            byte[] bytes = reader.ReadBytes((int)Math.Min(length, Math.Min(remaining, int.MaxValue)));
              string str = Encoding.UTF8.GetString(bytes);
              // Trim null terminator

@@ -11,30 +11,86 @@ use std::path::Path;
 /// a fix there can change the file lists any one saved.
 pub fn cache_stamps() {
     let native = native_reader_text();
-    let notice = [no_tests("src/xtra_never_touch.rs"), whole("src/utoc_utils.rs"), whole("src/xtra_bundle.rs")];
+    let notice = [no_tests("src/xtra_never_touch.rs"), whole("src/utoc_utils.rs"), whole("src/xtra_bundle.rs"), part("src/xtra_vfx.rs", "pub(crate) fn is_ko_prompt(")];
     println!("cargo:rustc-env=REPAKXTRA_NOTICE_LOGIC={:016x}", fnv(&(notice.concat() + &native)));
     println!("cargo:rustc-env=REPAKXTRA_MESH_READ_LOGIC={:016x}", fnv(&(no_tests("src/xtra_mesh.rs") + &native)));
-    let names = [part("src/xtra_vfx_names.rs", "pub(crate) fn mismatch("), part("src/xtra_broken.rs", "fn numbered_mismatch("), no_tests("src/xtra_iostore_read.rs")];
+    let names = [
+        part("src/xtra_vfx_names.rs", "pub(crate) fn mismatch("),
+        part("src/xtra_broken.rs", "fn numbered_mismatch("),
+        no_tests("src/xtra_iostore_read.rs"),
+        // the names a scan read on its way and hands over
+        part("src/xtra_vfx_names.rs", "pub(crate) fn note("),
+        part("src/xtra_vfx_names.rs", "fn noted("),
+        part("src/xtra_scan_pass.rs", "fn open("),
+        part("src/xtra_scan_pass.rs", "    fn head(&self"),
+        part("src/xtra_scan_pass.rs", "pub(crate) fn run("),
+    ];
     println!("cargo:rustc-env=REPAKXTRA_NAME_LOGIC={:016x}", fnv(&(names.concat() + &native)));
     // without the background scans' loops: which mods they visit and in what order changes no decoded file or answer
     // (a change there that changes what a saved record means bumps that store's file name instead)
     let decode = [
         no_tests("src/vfx_updater/uasset_tool.rs"),
         without(&no_tests("src/xtra_niagara.rs"), "pub async fn xtra_vfx_layout_scan("),
+        part("src/xtra_legacy.rs", "pub(crate) fn effect_classes("),
+        part("src/xtra_legacy.rs", "fn numbered("),
+        part("src/xtra_legacy.rs", "impl Legacy {"),
+        part("src/xtra_native_route.rs", "fn modules("),
+        part("src/xtra_native_route.rs", "struct EffectSchemaNames"),
+        part("src/xtra_native_route.rs", "fn effect_identifier("),
+        part("src/xtra_native_route.rs", "impl Schema {"),
+        part("src/xtra_native_route.rs", "pub(crate) const CUSTOM:"),
         without(&no_tests("src/xtra_layout.rs"), "pub async fn xtra_layout_scan("),
         no_tests("src/xtra_old_layout.rs"),
-        part("src/xtra_usmap_diff.rs", "fn any_moved_in("),
-        part("src/xtra_usmap_diff.rs", "fn flat("),
-        part("src/xtra_usmap_diff.rs", "fn alike_in("),
+        no_tests("src/xtra_usmap_diff.rs"),
         no_tests("src/xtra_mi_layout.rs"),
     ];
+    // what the native reader's saved answers about a mod's materials come from (xtra_native_route.rs MATERIALS)
+    let materials = [
+        no_tests("src/xtra_scan_pass.rs"),
+        no_tests("src/xtra_scan_checks.rs"),
+        no_tests("src/xtra_mi_read.rs"),
+        no_tests("src/xtra_asset_read.rs"),
+        no_tests("src/xtra_asset_answers.rs"),
+        no_tests("src/xtra_asset_shaders.rs"),
+        no_tests("src/xtra_usmap_diff.rs"),
+        no_tests("src/xtra_mi_layout.rs"),
+        no_tests("src/xtra_iostore_read.rs"),
+        no_tests("src/xtra_native_route.rs"),
+        no_tests("src/xtra_zen.rs"),
+        no_tests("src/xtra_zen_write.rs"),
+        no_tests("src/xtra_layout_write.rs"),
+        no_tests("src/xtra_container_write.rs"),
+        no_tests("src/xtra_update_types.rs"),
+        no_tests("src/xtra_stamp.rs"),
+        part("src/xtra_scan_native.rs", "fn tell_materials("),
+        part("src/xtra_scan_native.rs", "fn materials_told("),
+        part("src/xtra_vfx_check.rs", "fn from_pass("),
+        part("src/xtra_vfx_check.rs", "impl VfxCheck {"),
+        part("src/xtra_vfx_check.rs", "async fn pass_answers("),
+        part("src/xtra_vfx_check.rs", "pub(crate) fn filters_of("),
+        part("src/xtra_niagara.rs", "pub(crate) fn usmap_build("),
+        part("src/xtra_niagara.rs", "pub(crate) async fn older_usmaps("),
+        part("src/xtra_niagara.rs", "async fn mappings_before("),
+        part("src/xtra_niagara.rs", "pub(crate) async fn older_usmaps_back("),
+        part("src/xtra_broken.rs", "pub(crate) fn is_package("),
+        part("src/xtra_broken.rs", "pub(crate) fn match_key("),
+        part("src/xtra_broken.rs", "pub(crate) fn fingerprint("),
+        part("src/xtra_broken.rs", "pub(crate) fn is_game_container("),
+        part("src/xtra_broken.rs", "pub(crate) fn game_containers("),
+        part("src/xtra_broken.rs", "pub(crate) fn package_builds("),
+    ];
+    println!("cargo:rustc-env=REPAKXTRA_MATERIALS_LOGIC={:016x}", fnv(&materials.concat()));
+    println!("cargo:rustc-env=REPAKXTRA_LAYOUT_MOVES_LOGIC={:016x}", fnv(&no_tests("src/xtra_usmap_diff.rs")));
     println!("cargo:rustc-env=REPAKXTRA_DECODE_LOGIC={:016x}", fnv(&(decode.concat() + &native)));
     let details = [
         part("src/main_tauri.rs", "struct ModDetails {"),
         part("src/main_tauri.rs", "fn compute_mod_details("),
+        part("src/main_tauri.rs", "pub(crate) fn named_as_blueprint("),
         whole("src/utils.rs"),
         whole("src/xtra_classify.rs"),
         whole("src/xtra_library_files.rs"),
+        part("src/xtra_never_touch.rs", "fn is_art("),
+        part("src/xtra_never_touch.rs", "pub(crate) fn is_blueprint("),
         whole("src/utoc_utils.rs"),
         whole("src/character_data.rs"),
         no_tests("src/xtra_details_direct.rs"), // the .utoc and .pak lists and the encrypted flag read without UAssetTool

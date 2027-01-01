@@ -23,15 +23,17 @@ export function SnapshotCard({ alert, gamePath }: { alert: Alert; gamePath: stri
   const [asking, setAsking] = useState<string | null>(null) // the snapshot whose Delete asks first, in its own row
   const [failed, setFailed] = useState<string | null>(null)
   const { finished, finish } = useFinished()
-  const refresh = () => {
+  const refresh = (listed = false) => {
     // a failed read says so, it never reads as None yet
-    invoke<Snapshot[]>('snapshot_list').then(l => { setList(l); setFailed(null) }).catch(e => setFailed(String(e)))
+    if (!listed) invoke<Snapshot[]>('snapshot_list').then(l => { setList(l); setFailed(null) }).catch(e => setFailed(String(e)))
     invoke<[number, number]>('snapshot_estimate').then(setEstimate).catch(() => {})
   }
-  useEffect(refresh, [])
-  const run = async (what: string, f: () => Promise<void>) => {
+  useEffect(() => refresh(), [])
+  // `f` returns true when it read the list itself: counting it reads every backup's folder
+  const run = async (what: string, f: () => Promise<boolean | void>) => {
+    let listed = false
     setBusy(what)
-    try { await f() } catch (e) { alert.warning('Backups', String(e)) } finally { setBusy(null); refresh() }
+    try { listed = await f() === true } catch (e) { alert.warning('Backups', String(e)) } finally { setBusy(null); refresh(listed) }
   }
   // making one keeps the newest 3 in all: imports can leave more, so it can drop several (newest first in the list)
   const drops = list && list.length >= 3 ? list.slice(2) : []
@@ -46,6 +48,7 @@ export function SnapshotCard({ alert, gamePath }: { alert: Alert; gamePath: stri
     const kept = after ? drops.filter(d => after.some(x => x.id === d.id)).length : 0
     const pruned = !drops.length ? '' : !after ? ' Could not check that the older ones were removed.' : kept ? ` Could not remove ${plural(kept, 'older backup')}. Delete ${kept === 1 ? 'it' : 'them'} below.` : ` Removed ${dropText}.`
     alert[kept || (drops.length && !after) ? 'warning' : 'success']('Backup saved', `${plural(s.files, 'file')}, ${size(s.bytes)}, with your loadouts and settings.${pruned} You can verify game files in Steam now.`)
+    return Boolean(after)
   })
   // a .zip of a snapshot or of mod files becomes the newest snapshot (snapshot_import keeps only mod files)
   const importZip = async () => {
@@ -72,7 +75,7 @@ export function SnapshotCard({ alert, gamePath }: { alert: Alert; gamePath: stri
     const app = await restoreApp(id, gamePath)
     const back = [r.mods && plural(r.mods, 'mod file'), r.setup && plural(r.setup, 'bypass file'), ...app.back].filter(Boolean)
     const what = back.length ? `Put back: ${back.join(', ')}.` : app.failed.length ? '' : 'Nothing was missing.'
-    alert[app.failed.length ? 'warning' : 'success'](app.failed.length ? 'Backup partly restored' : 'Backup restored', [what, ...app.failed, ...app.notes].filter(Boolean).join(' '))
+    alert[app.failed.length ? 'warning' : 'success'](app.failed.length ? 'Backup partly restored' : 'Backup restored', [what, ...app.failed, ...app.notes].filter(Boolean).join(' '), { keep: true })
   })
   const remove = (id: string) => run(`delete:${id}`, async () => { setAsking(null); await invoke('snapshot_delete', { id }) })
   const locked = Boolean(busy || asking)
@@ -82,7 +85,7 @@ export function SnapshotCard({ alert, gamePath }: { alert: Alert; gamePath: stri
       <SetupRow name="Backups" warn={Boolean(failed)} note={failed}
         line={failed ? 'Could not read your backups.' : drops.length ? `You have ${list!.length} backups, and 3 are kept. A new one replaces ${dropText}.`
           : 'Saves your mods, bypass files, loadouts, and repakxtra settings. Restore puts back what goes missing.'}
-        right={failed ? <button type="button" className={setupBtn()} disabled={locked} onClick={refresh}><RotateCw size={14} aria-hidden="true" />Try again</button> : <>
+        right={failed ? <button type="button" className={setupBtn()} disabled={locked} onClick={() => refresh()}><RotateCw size={14} aria-hidden="true" />Try again</button> : <>
           <button type="button" className={setupBtn()} disabled={locked || !list} onClick={importZip} title="Reads a .zip of a backup or of mod files">
             <Import size={14} aria-hidden="true" />{busy === 'import' ? 'Importing…' : 'Import'}</button>
           {/* only once the list is read: the line about the oldest one has to be right before a new one can drop it */}

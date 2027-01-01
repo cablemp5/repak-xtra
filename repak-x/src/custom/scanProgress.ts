@@ -5,8 +5,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { blend, learn, typical } from './eta'
 import { modStem } from './loadoutIdentity'
 
-/** classes: the game classes of the mods (xtra_broken.rs class_marks_of), read before the run's own steps */
-export type ScanStep = { step: 'classes' | 'effects' | 'materials' | 'blueprints' | 'meshes'; at: number; total: number; path: string }
+/** classes: the game classes of the mods (xtra_broken.rs class_marks_of), read before the run's own steps. mods: the one read (xtra_scan_native.rs), also before them */
+export type ScanStep = { step: 'classes' | 'mods' | 'effects' | 'materials' | 'blueprints' | 'meshes'; at: number; total: number; path: string }
 /** Sent when a full run of the checks ends (finished, stopped for the game, or failed) */
 export const SCAN_DONE = 'repakxtra-scan-done'
 export const SCAN_STARTED = 'repakxtra-scan-started'
@@ -21,8 +21,8 @@ export const progressLine = (path: string, pct: number, mods: number) => `${modL
 const SHOW_AFTER_MS = 1500
 
 /** `shown`: the run has read mods for a moment; `paused`: the last run stopped with mods left; `held`: Pause or Cancel stopped it until Resume */
-export type ScanRun = { running: boolean; shown: boolean; paused: boolean; last: ScanStep | null; read: number; held: 'paused' | 'cancelled' | null; stage: number; weights: number[]; mods: number; counting: boolean; pct: number; started: number; game: boolean }
-let run: ScanRun = { running: false, shown: false, paused: false, last: null, read: 0, held: null, stage: 0, weights: [1], mods: 0, counting: false, pct: 0, started: 0, game: false }
+export type ScanRun = { running: boolean; shown: boolean; paused: boolean; last: ScanStep | null; read: number; held: 'paused' | 'cancelled' | null; stage: number; weights: number[]; mods: number; counting: boolean; from: number; pct: number; started: number; game: boolean }
+let run: ScanRun = { running: false, shown: false, paused: false, last: null, read: 0, held: null, stage: 0, weights: [1], mods: 0, counting: false, from: 0, pct: 0, started: 0, game: false }
 const units = (weights: number[]) => weights.reduce((a, w) => a + w, 0)
 /** the run's time left in ms: this PC's time per unit of work from finished runs, else the run's own pace once 2% in */
 export const scanLeft = (r: ScanRun, now = Date.now()) => {
@@ -36,7 +36,7 @@ export const scanLeft = (r: ScanRun, now = Date.now()) => {
 const listeners = new Set<() => void>()
 const set = (next: Partial<ScanRun>) => {
   run = { ...run, ...next }
-  run.pct = Math.max(run.pct, runPercent(run.stage, run.weights, run.counting ? run.last : null))
+  run.pct = Math.max(run.pct, run.counting ? past(run.from, runPercent(run.stage, run.weights, run.last)) : readPercent(run.last))
   listeners.forEach(l => l())
 }
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
@@ -49,8 +49,12 @@ export const runPercent = (stage: number, weights: number[], last: { at: number;
   const done = weights.slice(0, stage).reduce((a, w) => a + w, 0) + (weights[stage] ?? 0) * (last && last.total > 0 ? Math.min(1, last.at / last.total) : 0)
   return Math.min(100, (done / all) * 100)
 }
-/** Where step `stage` ends, 0 to 100: how far a step with no count yet may creep. Pure. */
-export const stageEnd = (stage: number, weights: number[]) => runPercent(stage + 1, weights, null)
+/** How much of the bar opening the game's files may take, and where the one read of the mods ends: the planned steps take the rest */
+const OPENED = 5, READ = 60
+/** The one read's place in the bar. A mod is told as it begins, so the last one never counts as read. Pure. */
+export const readPercent = (last: ScanStep | null) => last?.step === 'mods' && last.total > 0 ? OPENED + (READ - OPENED) * Math.min(1, Math.max(0, last.at - 1) / last.total) : 0
+/** The planned steps' percent, in what is left of the bar after `from`. Pure. */
+const past = (from: number, pct: number) => from + (100 - from) * pct / 100
 
 let showTimer: number | undefined
 let pending = false
@@ -64,7 +68,7 @@ const showSoon = () => {
 /** brokenMods.ts: a run of the checks starts, reading the game's files first (step 0). */
 export const scanStarted = () => {
   pending = true
-  set({ running: true, last: null, read: 0, stage: 0, weights: [1], mods: 0, counting: false, pct: 0, started: Date.now() })
+  set({ running: true, last: null, read: 0, stage: 0, weights: [1], mods: 0, counting: false, from: 0, pct: 0, started: Date.now() })
   run.pct = 0
   showSoon()
   void emit(SCAN_STARTED).catch(() => {})
@@ -73,7 +77,7 @@ export const scanStarted = () => {
 export const scanPlan = (weights: number[], mods: number) => set({ weights, mods })
 /** a step of the run starts (its mods counted from 0); `count` is for textures, which the frontend counts itself */
 export const scanStage = (stage: number, weights: number[], mods: number, count?: { at: number; total: number; path: string }) => {
-  set({ stage, weights, mods, counting: true, last: count ? { step: 'materials', ...count } : null })
+  set({ stage, weights, mods, counting: true, from: run.counting ? run.from : run.pct, last: count ? { step: 'materials', ...count } : null })
   showSoon()
 }
 /** brokenMods.ts: the run ended. `finished`: false when it stopped with mods left to read, or failed. */
@@ -116,8 +120,8 @@ export const unlessHeld = <T>(work: Promise<T>, held = scanHeld, listen = subscr
 export function useScanProgress() {
   useEffect(() => {
     const off = listen<ScanStep>('mod-scan-progress', e => {
-      // outside a run the classes step would start with nothing to end it, and it is not a count of the run's step
-      if (e.payload.step === 'classes' && (!run.running || run.counting)) return
+      // outside a run these would start one with nothing to end it, and they are not a count of the run's step
+      if ((e.payload.step === 'classes' || e.payload.step === 'mods') && (!run.running || run.counting)) return
       // a mod being read means a run is on, whatever the start and end calls said
       set({ last: e.payload, read: run.read + 1, running: true, paused: false })
       showSoon()
@@ -141,7 +145,6 @@ if (import.meta.env.DEV) {
   // three mods on (five quick steps) and 200 off: the first pass is a sliver of the run, not five twelfths of it
   const w = [10, ...Array(5).fill(3), ...Array(5).fill(200), 20]
   console.assert(runPercent(0, w, null) === 0 && runPercent(6, w, null) < 5 && runPercent(11, w, { at: 9, total: 9 }) === 100, 'run percent by weight', runPercent(6, w, null))
-  console.assert(stageEnd(0, w) === runPercent(1, w, null), 'stage end')
   // a manual Check's mods first: their counts move nothing until the run's own first step
   const keep = run
   run = { ...run, running: true, stage: 0, weights: w, mods: 205, counting: false, pct: 0 }
@@ -149,6 +152,20 @@ if (import.meta.env.DEV) {
   const before = run.pct
   scanStage(1, w, 205)
   console.assert(before === 0 && run.pct < 5, 'priority mods move nothing', before, run.pct)
+  // the one read moves the bar, never to its end, and the plan after it goes on from there
+  run = { ...keep, running: true, stage: 0, weights: [1], mods: 0, last: null, counting: false, from: 0, pct: 0 }
+  console.assert(run.pct === 0, 'no progress before the first report')
+  const seenPct = [0]
+  for (let at = 1; at <= 200; at++) { set({ last: { step: 'mods', at, total: 200, path: 'a' } }); seenPct.push(run.pct) }
+  console.assert(seenPct.every((p, i) => i === 0 || p > seenPct[i - 1]!) && run.pct < READ, 'one read: each mod moves the bar', run.pct)
+  const readTo = run.pct
+  scanPlan(w, 205)
+  scanStage(0, w, 205)
+  console.assert(run.pct === readTo, 'one read: the plan steps nothing back', run.pct)
+  scanStage(6, w, 205)
+  const midway = run.pct
+  scanStage(11, w, 205, { at: 9, total: 9, path: 'a' })
+  console.assert(midway > readTo && midway < 100 && run.pct === 100, 'one read: the planned steps fill the rest', midway, run.pct)
   // a scan the game stopped resumes when it closes, one the person paused does not
   run = { ...keep, running: false, paused: true, held: null, game: false }
   console.assert(!scanGame(true) && scanGame(false) && !scanGame(false), 'scanGame: resumes once when the game closes')

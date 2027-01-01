@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::State;
 
-use crate::install_mod::AES_KEY_HEX;
-use crate::xtra_soundmerge::{alignment, decode_wem, extract, game_files, media, paks_of, sections, write_entry};
+use crate::xtra_container_write::MOST_HELD;
+use crate::xtra_soundmerge::{bank_with, decode_wem, extract, game_files, media, pack, paks_of, sections};
 
 static SLOTS: &str = include_str!("data/sound_slots.json");
 /// safe characters only, then the top load order suffix; SoundsScreen.tsx soundStem matches installed mods by the same rule
@@ -212,6 +212,66 @@ fn render(pcm: &[i16], rate: u32, ch: u16, edit: &Edit) -> Vec<i16> {
     kept.iter().enumerate().map(|(i, s)| (*s as f32 * volume * gain[i / ch]).round() as i16).collect()
 }
 
+/// Loudness in LUFS (ITU-R BS.1770-4: K-weighted, 400 ms blocks a quarter apart, both gates). None for silence. A sound under 400 ms is one block.
+#[allow(clippy::cast_possible_truncation)] // a sound is at most a few million samples
+fn loudness(pcm: &[i16], rate: u32, ch: u16) -> Option<f64> {
+    let (ch, fs) = (ch as usize, rate as f64);
+    // the standard's two filters, worked out for this rate: a high shelf, then a high pass
+    let shelf = {
+        let (k, q) = ((std::f64::consts::PI * 1681.974450955533 / fs).tan(), 0.7071752369554196);
+        let vh = 10f64.powf(3.999843853973347 / 20.0);
+        let vb = vh.powf(0.4996667741545416);
+        let a0 = 1.0 + k / q + k * k;
+        [(vh + vb * k / q + k * k) / a0, 2.0 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0, 2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0]
+    };
+    let pass = {
+        let (k, q) = ((std::f64::consts::PI * 38.13547087602444 / fs).tan(), 0.5003270373238773);
+        let a0 = 1.0 + k / q + k * k;
+        [1.0, -2.0, 1.0, 2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0]
+    };
+    let frames = pcm.len() / ch;
+    let mut power = vec![0f64; frames]; // all channels together
+    for c in 0..ch {
+        let mut held = [[0f64; 2]; 2];
+        for (i, p) in power.iter_mut().enumerate() {
+            let mut x = pcm[i * ch + c] as f64 / 32768.0;
+            for ([b0, b1, b2, a1, a2], z) in [shelf, pass].into_iter().zip(&mut held) {
+                let y = b0 * x + z[0];
+                *z = [b1 * x - a1 * y + z[1], b2 * x - a2 * y];
+                x = y;
+            }
+            *p += x * x;
+        }
+    }
+    let block = ((fs * 0.4) as usize).clamp(1, frames.max(1));
+    let blocks: Vec<f64> = power.windows(block).step_by((block / 4).max(1)).map(|w| w.iter().sum::<f64>() / block as f64).collect();
+    let lufs = |p: f64| -0.691 + 10.0 * p.log10();
+    let mean = |over: f64| {
+        let kept: Vec<f64> = blocks.iter().copied().filter(|p| lufs(*p) > over).collect();
+        (!kept.is_empty()).then(|| lufs(kept.iter().sum::<f64>() / kept.len() as f64))
+    };
+    mean(-70.0).and_then(|all| mean((all - 10.0).max(-70.0)))
+}
+
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct Match {
+    db: f64,
+    /// its volume cannot go far enough to sound as loud as the original
+    short: bool,
+}
+
+/// The volume, in the slider's half dB steps, that makes the kept part as loud as `target`. None for silence.
+fn match_volume(target: f64, pcm: &[i16], rate: u32, ch: u16, edit: Edit) -> Option<Match> {
+    let at = |db: f64| loudness(&render(pcm, rate, ch, &Edit { db, ..edit }), rate, ch);
+    // turned up, the limiter holds the peaks back, so what came out is measured again
+    let mut db = 0f64;
+    for _ in 0..4 {
+        db = (db + target - at(db)?).clamp(-24.0, 12.0);
+    }
+    let db = (db * 2.0).round() / 2.0;
+    Some(Match { db, short: (target - at(db)?).abs() > 1.0 })
+}
+
 #[allow(clippy::cast_possible_truncation)] // read_wav caps a sound at 31 seconds
 fn write_wav(pcm: &[i16], rate: u32, ch: u16) -> Vec<u8> {
     let size = pcm.len() as u32 * 2;
@@ -251,35 +311,20 @@ fn sound_objects(b: &[u8]) -> Result<HashMap<u32, SoundObj>, String> {
 
 /// returns the bank and the streamed files to write beside it (media id, bytes)
 /// slots go in place of their files, even shared ones; for a file listed twice the first entry wins, so real sounds come before silences
-fn put_sounds(game: &[u8], slots: &[(&[u32], &[u8])]) -> Result<(Vec<u8>, Vec<(u32, Vec<u8>)>), String> {
+/// `room`: the most bytes the bank may have
+fn put_sounds(room: u64, game: &[u8], slots: &[(&[u32], &[u8])]) -> Result<(Vec<u8>, Vec<(u32, Vec<u8>)>), String> {
     let objs = sound_objects(game)?;
-    let mut pick: BTreeMap<u32, Vec<u8>> = media(game)?.into_iter().map(|(id, d)| (id, d.to_vec())).collect();
-    let align = alignment(&media(game)?, game);
+    let mut pick: BTreeMap<u32, &[u8]> = media(game)?.into_iter().collect();
     let (mut replaced, mut streamed) = (BTreeSet::new(), vec![]);
     for (sounds, wem) in slots {
         for sid in *sounds {
             let o = objs.get(sid).ok_or("The game changed these sounds. repakxtra needs an update for them.")?;
             if !pick.contains_key(&o.source) { return Err("The game changed these sounds. repakxtra needs an update for them.".into()) }
-            if replaced.insert(o.source) { pick.insert(o.source, wem.to_vec()); }
-            if o.stream != 0 && !streamed.iter().any(|(m, _): &(u32, Vec<u8>)| *m == o.source) { streamed.push((o.source, pick[&o.source].clone())) }
+            if replaced.insert(o.source) { pick.insert(o.source, wem); }
+            if o.stream != 0 && !streamed.iter().any(|(m, _): &(u32, Vec<u8>)| *m == o.source) { streamed.push((o.source, pick[&o.source].to_vec())) }
         }
     }
-    let (mut didx, mut data) = (vec![], vec![]);
-    for (id, bytes) in &pick { // DIDX sorted by id: Wwise binary-searches it
-        data.resize(data.len().div_ceil(align) * align, 0);
-        didx.extend_from_slice(&id.to_le_bytes());
-        didx.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        didx.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-        data.extend_from_slice(bytes);
-    }
-    let mut out = Vec::with_capacity(game.len() + data.len());
-    for (tag, r) in sections(game)? {
-        let body: &[u8] = match &tag { b"DIDX" => &didx, b"DATA" => &data, _ => &game[r] };
-        out.extend_from_slice(&tag);
-        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
-        out.extend_from_slice(body);
-    }
-    Ok((out, streamed))
+    Ok((bank_with(room, game, &pick, None)?, streamed))
 }
 
 #[derive(serde::Serialize)]
@@ -293,14 +338,23 @@ pub struct SoundsState {
     can_play_original: bool,
 }
 
+/// One slot's name and edit, as sounds_state tells them for every slot.
+fn saved_in(dir: &Path, slot: &str) -> Result<Option<(String, Option<Edit>)>, String> {
+    let (mut names, mut edits) = (names(dir)?, edits(dir)?);
+    Ok(names.remove(slot).filter(|_| wav_in(dir, slot).is_file()).map(|name| (name, edits.remove(slot))))
+}
+
 /// A saved WAV's length from its header and size, without reading its samples. The page writes the plain 44-byte header.
 fn wav_seconds(path: &Path) -> Option<f32> {
     let (mut head, mut file) = ([0u8; 44], std::fs::File::open(path).ok()?);
     std::io::Read::read_exact(&mut file, &mut head).ok()?;
-    if &head[12..16] != b"fmt " || &head[36..40] != b"data" { return None }
+    seconds_of(&head, file.metadata().ok()?.len())
+}
+
+fn seconds_of(head: &[u8], len: u64) -> Option<f32> {
+    if head.get(12..16)? != b"fmt " || head.get(36..40)? != b"data" { return None }
     let rate = u32::from_le_bytes(head[28..32].try_into().ok()?);
-    let size = file.metadata().ok()?.len().saturating_sub(44);
-    (rate > 0).then(|| size as f32 / rate as f32)
+    (len >= 44 && rate > 0).then(|| (len - 44) as f32 / rate as f32)
 }
 
 /// The folder a streamed file sits in under Media: its id's first two digits.
@@ -325,16 +379,25 @@ pub fn sounds_state(recover: Option<bool>) -> Result<SoundsState, String> {
     Ok(SoundsState { names, edits, seconds, can_play_original: vgmstream().is_file() })
 }
 
-/// saves a slot's sound from a raw 48 kHz 16-bit WAV body; slot, name, and the edit an Undo brings back come as headers
+/// What a slot holds before a save takes its place, without reading every other sound.
 #[tauri::command(async)]
-pub fn sounds_set(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+pub fn sounds_saved(slot: String) -> Result<Option<(String, Option<Edit>)>, String> {
+    wav_of(&slot)?;
+    let _one = one();
+    saved_in(&dir(), &slot)
+}
+
+/// saves a slot's sound from a raw 48 kHz 16-bit WAV body; slot, name, and the edit an Undo brings back come as headers. Returns its seconds as sounds_state tells them
+#[tauri::command(async)]
+pub fn sounds_set(request: tauri::ipc::Request<'_>) -> Result<Option<f32>, String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("Not a sound".into()) };
     let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).and_then(|v| urlencoding::decode(v).ok()).map(|v| v.into_owned()).unwrap_or_default();
     let (slot, name) = (header("slot"), header("name"));
     wav_of(&slot)?;
     read_wav(bytes)?; // only a WAV the encoder can take is kept
     let edit = match header("edit") { e if e.is_empty() => None, e => Some(serde_json::from_str::<Edit>(&e).map_err(|e| e.to_string())?.checked()?) };
-    put(&dir(), &slot, name.chars().take(200).collect(), bytes, edit)
+    put(&dir(), &slot, name.chars().take(200).collect(), bytes, edit)?;
+    Ok(seconds_of(bytes, bytes.len() as u64))
 }
 
 #[tauri::command(async)]
@@ -397,22 +460,40 @@ pub fn sounds_folder(path: String) -> Vec<String> {
 #[tauri::command]
 pub async fn sounds_original(slot: String, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<tauri::ipc::Response, String> {
     let paks = paks_of(&state).ok_or("The game folder is not set.")?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let exe = vgmstream();
-        if !exe.is_file() { return Err("The sound decoder is missing. Reinstall the app.".to_string()) }
-        let s = slots().into_iter().find(|s| s.id == slot).ok_or("Not a sound slot")?;
-        let files = game_files(&paks);
-        let (pak, entry) = files.get(&s.banks[0]).ok_or("The game's sound bank was not found.")?;
-        let bank = extract(pak, entry).ok_or("The game's sound bank could not be read.")?;
-        let objs = sound_objects(&bank)?;
-        let src = objs.get(&s.sounds[0]).ok_or("The game changed this sound.")?.source;
-        // a streamed sound's bank copy is only its start: the whole file sits in Media
-        let loose = format!("{}{}/{src}.wem", media_dir(&s.banks[0]), first2(src));
-        let wem = files.get(&loose).and_then(|(p, e)| extract(p, e)).map(|b| b.to_vec())
-            .or_else(|| media(&bank).ok()?.into_iter().find(|(m, _)| *m == src).map(|(_, d)| d.to_vec()))
-            .ok_or("The game's sound could not be found.")?;
-        decode_wem(&exe, wem).map(tauri::ipc::Response::new)
-    }).await.map_err(|e| e.to_string())?
+    crate::blocking(move || original_wav(&slot, &paks).map(tauri::ipc::Response::new)).await
+}
+
+/// The volume that makes a slot's kept part as loud as the game's own sound.
+#[tauri::command]
+pub async fn sounds_match(slot: String, edit: Edit, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Match, String> {
+    let (paks, edit) = (paks_of(&state).ok_or("The game folder is not set.")?, edit.checked()?);
+    crate::blocking(move || {
+        let upload = { let _one = one(); saved_wav(&slot)? };
+        let (game, rate, ch) = read_wav(&original_wav(&slot, &paks)?)?;
+        let target = loudness(&game, rate, ch).ok_or("The in-game sound is silent, so there is nothing to match.")?;
+        let (pcm, rate, ch) = read_wav(&upload)?;
+        let to = match_volume(target, &pcm, rate, ch, edit).ok_or("The part you kept is silent.")?;
+        let _one = one();
+        if saved_wav(&slot)? != upload { return Err("The upload changed. Try again.".into()); }
+        Ok(to)
+    }).await
+}
+
+fn original_wav(slot: &str, paks: &Path) -> Result<Vec<u8>, String> {
+    let exe = vgmstream();
+    if !exe.is_file() { return Err("The sound decoder is missing. Reinstall the app.".to_string()) }
+    let s = slots().into_iter().find(|s| s.id == slot).ok_or("Not a sound slot")?;
+    let files = game_files(paks);
+    let (pak, entry) = files.get(&s.banks[0]).ok_or("The game's sound bank was not found.")?;
+    let bank = extract(pak, entry).ok_or("The game's sound bank could not be read.")?;
+    let objs = sound_objects(&bank)?;
+    let src = objs.get(&s.sounds[0]).ok_or("The game changed this sound.")?.source;
+    // a streamed sound's bank copy is only its start: the whole file sits in Media
+    let loose = format!("{}{}/{src}.wem", media_dir(&s.banks[0]), first2(src));
+    let wem = files.get(&loose).and_then(|(p, e)| extract(p, e)).map(|b| b.to_vec())
+        .or_else(|| media(&bank).ok()?.into_iter().find(|(m, _)| *m == src).map(|(_, d)| d.to_vec()))
+        .ok_or("The game's sound could not be found.")?;
+    decode_wem(&exe, wem)
 }
 
 /// 16-bit PCM WAV -> (samples, rate, channels).
@@ -504,25 +585,24 @@ fn make(dir: &Path, paks: PathBuf, stem: &str) -> Result<String, String> {
         let files = game_files(&paks);
         let quiet = crate::xtra_wem::silence();
         let by_bank = bank_picks(chosen.iter().map(|(s, ..)| s), &wems, &quiet);
-        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
         let mut entries = vec![];
         for (key, slots) in by_bank {
             let Some((pak, entry)) = files.get(key) else {
                 if media_dir(key) != "wwiseaudio/media/" { continue } // a voice language this install lacks
-                return Err("The game's sound bank was not found. Check the game folder in Setup.".into());
+                return Err("The game's sound bank was not found. Check the mods folder in Settings > General.".into());
             };
             let game = extract(pak, entry).ok_or_else(|| format!("{key} could not be read"))?;
             let media_dir = media_dir(key);
             let lang = media_dir != "wwiseaudio/media/";
-            let (bank, streamed) = put_sounds(&game, &slots).map_err(|e| format!("{key}: {e}"))?;
+            let (bank, streamed) = put_sounds(MOST_HELD, &game, &slots).map_err(|e| format!("{key}: {e}"))?;
             // the entry's own case for the folders: Marvel/Content/WwiseAudio/English(US)/bnk_vo_system.bnk
             let real_lang = entry.replace('\\', "/").rsplit('/').nth(1).filter(|_| lang).map(str::to_string);
             let bank_file = match &real_lang { Some(l) => format!("Marvel/Content/WwiseAudio/{l}/{}", key.rsplit('/').next().unwrap()), None => format!("Marvel/Content/WwiseAudio/{}", key.rsplit('/').next().unwrap()) };
-            write_entry(tmp.path(), key, &bank_file, bank, &mut entries)?;
+            entries.push((bank_file, bank));
             for (id, wem) in streamed {
                 let first2 = first2(id);
                 let file = match &real_lang { Some(l) => format!("Marvel/Content/WwiseAudio/Media/{l}/{first2}/{id}.wem"), None => format!("Marvel/Content/WwiseAudio/Media/{first2}/{id}.wem") };
-                write_entry(tmp.path(), &format!("{media_dir}{first2}/{id}.wem"), &file, wem, &mut entries)?;
+                entries.push((file, wem));
             }
         }
         if entries.is_empty() { return Err("The game's sound banks were not found.".into()) }
@@ -531,8 +611,7 @@ fn make(dir: &Path, paks: PathBuf, stem: &str) -> Result<String, String> {
         let _ = std::fs::remove_dir_all(&out);
         std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
         let dest = out.join(format!("{stem}.pak"));
-        uasset_toolkit::create_pak(&dest.to_string_lossy(), entries, Some("../../../"), Some(0), Some(AES_KEY_HEX))
-            .map_err(|e| format!("Could not pack the sounds: {e}"))?;
+        pack(&dest, &entries).map_err(|e| format!("Could not pack the sounds: {e}"))?;
         Ok(dest.to_string_lossy().to_string())
     }
 }
@@ -540,6 +619,23 @@ fn make(dir: &Path, paks: PathBuf, stem: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matching_measures_the_trim_before_volume_and_gates_silence() {
+        let tone = |a: i16| (0..48000).map(|i| if i % 48 < 24 { a } else { -a }).collect::<Vec<_>>();
+        let mut own = tone(10000);
+        own.extend(tone(1200));
+        let edit = Edit { start: 1.0, end: 2.0, db: -8.0 };
+        let gain = |a| loudness(&tone(a), 48000, 1).and_then(|target| match_volume(target, &own, 48000, 1, edit));
+        assert_eq!(gain(2400), Some(Match { db: 6.0, short: false }));
+        assert_eq!(gain(24000), Some(Match { db: 12.0, short: true }));
+        assert_eq!(gain(30), Some(Match { db: -24.0, short: true }));
+        assert_eq!(gain(0), None);
+        let mono = tone(1200);
+        let stereo: Vec<_> = mono.iter().flat_map(|&s| [s, s]).collect();
+        assert!((loudness(&stereo, 48000, 2).unwrap() - loudness(&mono, 48000, 1).unwrap() - 3.01).abs() < 0.01);
+        assert!(loudness(&mono[..4800], 48000, 1).is_some());
+    }
 
     #[test]
     fn sound_names_include_disabled_and_nested_mods_and_require_a_readable_folder() {
@@ -567,6 +663,8 @@ mod tests {
         wav.resize(44 + 96000, 0);
         std::fs::write(&path, &wav).unwrap();
         assert_eq!(wav_seconds(&path), Some(0.5));
+        assert_eq!(seconds_of(&wav, wav.len() as u64), wav_seconds(&path), "a save answers what the next state read finds");
+        assert_eq!(seconds_of(&wav[..20], 20), None);
         std::fs::write(&path, &wav[..20]).unwrap();
         assert_eq!(wav_seconds(&path), None);
     }
@@ -606,7 +704,7 @@ mod tests {
         // Sounds 10 and 11 share file 100 (First KO and Double kill), Sound 12 alone plays 200 (streamed)
         let game = bank(&[(10, 0, 100), (11, 0, 100), (12, 1, 200)], &[(100, b"aaaa"), (200, b"bbbb")]);
         let silence: &[u8] = b"QUIET";
-        let (out, streamed) = put_sounds(&game, &[(&[10], b"NEW1"), (&[12], b"NEW2"), (&[11], silence)]).unwrap();
+        let (out, streamed) = put_sounds(MOST_HELD, &game, &[(&[10], b"NEW1"), (&[12], b"NEW2"), (&[11], silence)]).unwrap();
         let objs = sound_objects(&out).unwrap();
         let m: BTreeMap<u32, Vec<u8>> = media(&out).unwrap().into_iter().map(|(i, d)| (i, d.to_vec())).collect();
         assert_eq!((objs[&10].source, objs[&11].source, objs[&12].source), (100, 100, 200), "no Sound object is pointed at a new file");
@@ -619,11 +717,25 @@ mod tests {
     }
 
     #[test]
+    fn a_small_sound_file_that_unpacks_past_the_limit_is_not_built() {
+        // ten numbers for the same bytes, as a damaged bank lists them
+        let mut game = bank(&[(10, 0, 100)], &[(100, &[7; 1000])]);
+        let one = sections(&game).unwrap().into_iter().find(|(t, _)| t == b"DIDX").unwrap().1;
+        let entries: Vec<u8> = (100u32..110).flat_map(|id| [&id.to_le_bytes(), &game[one.start + 4..one.end]].concat()).collect();
+        game.splice(one.start - 4..one.end, [&(entries.len() as u32).to_le_bytes()[..], &entries].concat());
+        let put = |room: u64| put_sounds(room, &game, &[(&[10], b"NEW")]).map(|(b, _)| b.len() as u64);
+        let whole = put(MOST_HELD).unwrap();
+        assert!(whole > 9_000 && game.len() < 2_000);
+        assert_eq!(put(whole), Ok(whole));
+        assert!(put(whole - 1).is_err());
+    }
+
+    #[test]
     fn a_replacement_is_in_the_codec_its_sound_object_declares() {
         let tone: Vec<i16> = (0..4800).map(|i| ((i as f32 * 0.05).sin() * 12000.0) as i16).collect();
         for wem in [crate::xtra_wem::encode(&tone, 48000, 1).unwrap(), crate::xtra_wem::silence()] {
             let game = bank(&[(10, 0, 100)], &[(100, b"aaaa")]);
-            let (out, _) = put_sounds(&game, &[(&[10], &wem)]).unwrap();
+            let (out, _) = put_sounds(MOST_HELD, &game, &[(&[10], &wem)]).unwrap();
             let body = sound_objects(&out).unwrap()[&10].body;
             assert_eq!(out[body..body + 4], [1, 0, 4, 0], "the bank says Vorbis");
             let made = media(&out).unwrap().into_iter().find(|(id, _)| *id == 100).unwrap().1;
@@ -650,7 +762,7 @@ mod tests {
                 .flat_map(|e| if e.path().is_dir() { std::fs::read_dir(e.path()).unwrap().flatten().map(|f| f.path()).collect() } else { vec![e.path()] })
                 .find(|p| p.to_string_lossy().replace('\\', "/").to_lowercase().ends_with(rel)).unwrap();
             let game = std::fs::read(&path).unwrap();
-            let (bank, streamed) = put_sounds(&game, &picks).unwrap();
+            let (bank, streamed) = put_sounds(MOST_HELD, &game, &picks).unwrap();
             let dest = PathBuf::from(&out).join(rel);
             std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
             std::fs::write(&dest, bank).unwrap();
@@ -733,6 +845,23 @@ mod tests {
     }
 
     #[test]
+    fn one_slot_is_told_the_same_as_all_of_them() {
+        let d = tempfile::tempdir().unwrap();
+        let (dir, all) = (d.path(), slots());
+        let cut = Edit { start: 0.5, end: 1.0, db: 3.0 };
+        for (s, edit) in [(&all[0], Some(cut)), (&all[1], None), (&all[2], Some(cut))] { put(dir, &s.id, format!("{}.wav", s.id), b"a", edit).unwrap() }
+        std::fs::remove_file(wav_in(dir, &all[2].id)).unwrap();
+        let same = |dir: &Path| {
+            let (names, edits) = (filled(dir).unwrap(), edits(dir).unwrap());
+            for s in &all[..4] { assert_eq!(saved_in(dir, &s.id).unwrap(), names.get(&s.id).map(|n| (n.clone(), edits.get(&s.id).copied())), "{}", s.id) }
+            names.len()
+        };
+        assert_eq!(same(dir), 2, "a sound taken away is not told as saved");
+        std::fs::write(dir.join("names.json"), b"{\"comb").unwrap();
+        assert_eq!(same(dir), 2, "a list cut short is told the same way");
+    }
+
+    #[test]
     fn damaged_edits_are_never_replaced_or_built_as_whole_sounds() {
         let d = tempfile::tempdir().unwrap();
         let (dir, all) = (d.path(), slots());
@@ -787,6 +916,43 @@ mod tests {
         assert!((peak(&whole(&pcm, -6.0)) - 0.401).abs() < 0.01);
         let full: Vec<i16> = (0..4800).map(at(1.0)).collect();
         assert!(peak(&whole(&full, 1.0)) >= peak(&full) - 0.01, "turning a full file up never makes it quieter");
+    }
+
+    #[test]
+    fn loudness_reads_the_standards_test_tones() {
+        let tone = |rate: u32, ch: usize, dbfs: f64, secs: f64| -> Vec<i16> {
+            let amp = 10f64.powf(dbfs / 20.0) * 32767.0;
+            (0..(rate as f64 * secs) as usize).flat_map(|i| std::iter::repeat_n(((i as f64 * 997.0 * std::f64::consts::TAU / rate as f64).sin() * amp).round() as i16, ch)).collect()
+        };
+        for rate in [48000, 44100, 24000] {
+            // BS.1770: a full scale 997 Hz tone in one channel is -3.01 LUFS, in both 0 LUFS
+            for (ch, dbfs, want) in [(1u16, 0.0, -3.01), (2, -23.0, -23.0), (2, -33.0, -33.0)] {
+                let got = loudness(&tone(rate, ch as usize, dbfs, 2.0), rate, ch).unwrap();
+                assert!((got - want).abs() < 0.15, "{rate} Hz, {ch} channels at {dbfs}: {got} against {want}");
+            }
+        }
+        let mut quiet_end = tone(48000, 1, -20.0, 2.0);
+        let alone = loudness(&quiet_end, 48000, 1).unwrap();
+        quiet_end.extend(vec![0i16; 48000 * 4]);
+        assert!((loudness(&quiet_end, 48000, 1).unwrap() - alone).abs() < 0.5, "silence after it does not count");
+        assert!(loudness(&tone(48000, 1, -20.0, 0.05), 48000, 1).is_some(), "a click is measured whole");
+        assert_eq!([loudness(&[0; 48000], 48000, 1), loudness(&[], 48000, 1)], [None, None]);
+    }
+
+    #[test]
+    fn a_matched_sound_is_as_loud_as_the_original() {
+        let noisy = |amp: f64, secs: f64| -> Vec<i16> { // a decaying hit, as most of these sounds are
+            (0..(48000.0 * secs) as usize).map(|i| { let t = i as f64 / 48000.0; ((t * 700.0 * std::f64::consts::TAU).sin() * (-t * 3.0).exp() * amp * 32767.0) as i16 }).collect()
+        };
+        let edit = Edit { start: 0.1, end: 1.0, db: 5.0 };
+        let heard = |pcm: &[i16], db| loudness(&render(pcm, 48000, 1, &Edit { db, ..edit }), 48000, 1).unwrap();
+        for (mine, target) in [(0.9, -30.0), (0.1, -25.0), (0.3, -14.0)] {
+            let pcm = noisy(mine, 1.5);
+            let m = match_volume(target, &pcm, 48000, 1, edit).unwrap();
+            assert!(!m.short && (heard(&pcm, m.db) - target).abs() <= 0.75 && (m.db * 2.0).fract() == 0.0, "{mine} to {target}: {m:?}, heard {}", heard(&pcm, m.db));
+        }
+        assert_eq!(match_volume(-8.0, &noisy(0.02, 1.5), 48000, 1, edit), Some(Match { db: 12.0, short: true }), "too quiet to reach it: as loud as it goes, and said");
+        assert_eq!(match_volume(-20.0, &[0; 48000], 48000, 1, edit), None);
     }
 
     #[test]

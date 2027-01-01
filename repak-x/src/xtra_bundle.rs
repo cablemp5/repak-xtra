@@ -40,7 +40,7 @@ pub(crate) fn owner(file: &Path) -> Option<PathBuf> {
         let s = stem(&name);
         let legacy = file.with_file_name(format!("{s}.pak.utoc"));
         let own = file.with_file_name(format!("{s}.utoc"));
-        return match (legacy.is_file(), own.is_file()) {
+        return match (crate::xtra_look::is_file(&legacy), crate::xtra_look::is_file(&own)) {
             (true, true) => None,
             (true, false) => Some(file.with_file_name(format!("{s}.pak"))),
             _ => Some(file.with_file_name(s)),
@@ -59,12 +59,12 @@ fn bundle_names(base: &Path) -> Vec<PathBuf> {
 
 /// The files of the mod with this base that exist, by `owner`: never a file of another mod under one of its names.
 pub(crate) fn bundle_files(base: &Path) -> Vec<PathBuf> {
-    bundle_names(base).into_iter().filter(|p| p.exists() && owner(p).is_some_and(|o| same_name(&o, base))).collect()
+    bundle_names(base).into_iter().filter(|p| crate::xtra_look::exists(p) && owner(p).is_some_and(|o| same_name(&o, base))).collect()
 }
 
 /// Files under the names of the mod with this base that are another mod's, or whose mod cannot be told.
 pub(crate) fn foreign_files(base: &Path) -> Vec<PathBuf> {
-    bundle_names(base).into_iter().filter(|p| p.exists() && !owner(p).is_some_and(|o| same_name(&o, base))).collect()
+    bundle_names(base).into_iter().filter(|p| crate::xtra_look::exists(p) && !owner(p).is_some_and(|o| same_name(&o, base))).collect()
 }
 
 /// The names the mod's main file can have, the on one first, then this app's off one, whether or not they exist.
@@ -97,6 +97,77 @@ pub fn existing_companions(pak: &Path) -> Vec<PathBuf> {
     ["utoc", "ucas"].iter().map(|e| companion(pak, e)).filter(|p| p.is_file()).collect()
 }
 
+/// the endings of a mod's container files, with the off forms an older tool left
+pub(crate) const PARTS: [&str; 6] = ["utoc", "ucas", "utoc.bak_repak", "ucas.bak_repak", "utoc.pak_disabled", "ucas.pak_disabled"];
+
+/// A container file, on or in an off form, which can end like a main file.
+pub(crate) fn is_part(p: &Path) -> bool {
+    let n = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    PARTS.iter().any(|x| n.strip_suffix(x).is_some_and(|s| s.ends_with('.')))
+}
+
+/// Whether the game mounts the mod by this file: its main one, and no container in an off form, which can end like one.
+pub(crate) fn mounts(p: &Path) -> bool {
+    is_main(p) && !is_part(p)
+}
+
+/// `base`, also of a container in an off form: one path for every file of a mod.
+pub(crate) fn mod_base(p: &Path) -> PathBuf {
+    let b = base(p);
+    if is_part(p) && is_main(p) { base(&b) } else { b }
+}
+
+/// The name the main file of a file's mod has while it is on.
+pub(crate) fn main_of(p: &Path) -> PathBuf {
+    let mut name = mod_base(p).into_os_string();
+    name.push(".pak");
+    name.into()
+}
+
+/// Every file of the mod at `main` that gets another name when the mod goes to `to`, the main file last.
+pub(crate) fn set_moves(main: &Path, to: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let parts = PARTS.iter().map(|x| (companion(main, x), companion(to, x))).filter(|(from, to)| from.exists() && from != to);
+    parts.chain([(main.to_path_buf(), to.to_path_buf())]).collect()
+}
+
+/// Refuses a move of `main` to `to` whose names are too long, or that would take a container another copy of the mod in its folder needs too.
+pub(crate) fn can_move(main: &Path, to: &Path) -> Result<(), String> {
+    const LONGEST: usize = 255;
+    let len = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().encode_utf16().count();
+    let moves = set_moves(main, to);
+    // its off name too, or it could never be switched off. A name that does not grow was already lived with
+    let off = is_main(to).then(|| (companion(main, "bak_repak"), companion(to, "bak_repak")));
+    let longest = moves.iter().chain(&off).filter(|(from, to)| len(to) > len(from)).map(|m| len(&m.1)).max().unwrap_or(0);
+    if longest > LONGEST {
+        let over = longest - LONGEST;
+        return Err(format!("That name is too long for Windows. Make it at least {over} character{} shorter. Nothing was changed.", if over == 1 { "" } else { "s" }));
+    }
+    if mounts(main) && !owner(main).is_some_and(|o| same_name(&o, &base(main))) {
+        return Err("An older tool switched this mod off, so its files do not share one name. Switch it on first, then try again. Nothing was changed.".into());
+    }
+    let leaves = moves.iter().any(|(from, to)| is_part(from) && !same_name(from, to));
+    if leaves && is_main(main) && !other_mains(main).is_empty() {
+        return Err("Another copy of this mod uses the same .utoc and .ucas files, so this one cannot be renamed or moved on its own. Delete the copy you do not need first. Nothing was changed.".into());
+    }
+    Ok(())
+}
+
+/// custom/typedName.tsx shows the same sentence at the field.
+const BAD_NAME: &str = "Use a name without < > : \" / \\ | ? *, with no dot or space at the end, and not one Windows keeps for itself, such as CON.";
+
+/// Whether a typed mod name is one Windows can hold and stays a plain name: never a path, and none of its own names.
+pub(crate) fn typed_name(name: &str) -> Result<(), String> {
+    if name.contains(['/', '\\']) || !crate::xtra_extract::safe_entry(name) {
+        return Err(BAD_NAME.into());
+    }
+    Ok(())
+}
+
+/// `typed_name` for a folder under the mods folder, each part of "Hero/Skins" on its own.
+pub(crate) fn typed_folder(folder: &str) -> Result<(), String> {
+    folder.strip_suffix(['/', '\\']).unwrap_or(folder).split(['/', '\\']).try_for_each(typed_name)
+}
+
 /// Whether this is a mod's main file, which the game mounts it by (on, or the name it gets while off).
 pub(crate) fn is_main(p: &Path) -> bool {
     let n = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -114,6 +185,13 @@ pub(crate) fn same_name(a: &Path, b: &Path) -> bool {
 pub(crate) fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(test)]
     RACE.with(|r| if let Some(f) = &*r.borrow() { f(to) });
+    #[cfg(not(windows))]
+    {
+        if to.exists() {
+            return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("{} already exists", to.display())));
+        }
+        fs::rename(from, to)
+    }
     #[cfg(windows)]
     {
         #[link(name = "kernel32")]
@@ -123,13 +201,6 @@ pub(crate) fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
         let (a, b) = (wide(from), wide(to));
         // SAFETY: two NUL-terminated wide strings that live across the call; flags 0 never replaces
         if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 0) } != 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
-    }
-    #[cfg(not(windows))]
-    {
-        if to.exists() {
-            return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("{} already exists", to.display())));
-        }
-        rename_case(from, to)
     }
 }
 
@@ -184,59 +255,65 @@ fn copy_new_portable(from: &Path, to: &Path) -> std::io::Result<()> {
     done
 }
 
-/// the one replacing rename allowed: a case-only change is the same file, which a non-replacing move may refuse
-pub(crate) fn rename_case(from: &Path, to: &Path) -> std::io::Result<()> {
-    if !same_name(from, to) && cfg!(windows) {
-        return Err(std::io::Error::other("not a change of case"));
-    }
-    fs::rename(from, to)
-}
-
-/// `move_new`, or `rename_case` when the two names are one file.
-pub(crate) fn move_or_case(from: &Path, to: &Path) -> std::io::Result<()> {
-    if same_name(from, to) { rename_case(from, to) } else { move_new(from, to) }
-}
-
 // test only: runs before each move_new so a test can fill that name the way another program would
 #[cfg(test)]
 thread_local! {
     pub(crate) static RACE: std::cell::RefCell<Option<Box<dyn Fn(&Path)>>> = std::cell::RefCell::new(None);
 }
 
-/// renames every pair or none: a target that exists stops the move before anything changes; a failed rename undoes the rest
+/// renames every pair or none, also when the app closes in between: a set is noted first (xtra_journal.rs)
 pub fn move_all(moves: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+    let plan = if moves.len() > 1 { Some(crate::xtra_journal::begin(&crate::xtra_journal::Plan { renames: moves.to_vec(), ..Default::default() })?) } else { None };
+    move_all_stamped(moves).map(|_| ()).map_err(|(e, stuck)| {
+        if let Some(plan) = plan.as_ref().filter(|_| !stuck.is_empty()) {
+            plan.keep();
+        }
+        e
+    })
+}
+
+pub(crate) const NOT_PUT_BACK: &str = "These files could not be put back";
+type Moved<'a> = (&'a (PathBuf, PathBuf), Option<crate::xtra_copy::FileStamp>);
+type Stuck<'a> = Vec<&'a (PathBuf, PathBuf)>;
+
+/// Gives the moves it could not undo. A different file may have taken either place since.
+fn undo<'a>(done: &[Moved<'a>]) -> Stuck<'a> {
+    done.iter().rev().filter(|(m, landed)| landed.is_none() || crate::xtra_copy::stamp(&m.1) != *landed || move_new(&m.1, &m.0).is_err()).map(|(m, _)| *m).collect()
+}
+
+fn not_put_back(stuck: &Stuck<'_>) -> String {
+    let all: Vec<String> = stuck.iter().map(|(from, to)| format!("{} (should be {})", to.display(), from.display())).collect();
+    format!("{NOT_PUT_BACK}: {}", all.join(", "))
+}
+
+fn move_all_stamped(moves: &[(PathBuf, PathBuf)]) -> Result<Vec<Moved<'_>>, (String, Stuck<'_>)> {
     for (from, to) in moves {
         if !from.exists() {
-            return Err(format!("{} is missing", from.display()));
+            return Err((format!("{} is missing", from.display()), vec![]));
         }
         if to.exists() && !same_name(from, to) {
-            return Err(format!("{} already exists", to.display()));
+            return Err((format!("{} already exists", to.display()), vec![]));
         }
     }
-    crate::xtra_lock::moves(moves, &[])?; // the last thing before the first rename
-    let mut done: Vec<&(PathBuf, PathBuf)> = Vec::new();
+    crate::xtra_lock::moves(moves, &[]).map_err(|e| (e, vec![]))?; // the last thing before the first rename
+    let mut done = Vec::new();
     // a .pak after its .utoc and .ucas: the game mounts a container by it
     let mut order: Vec<&(PathBuf, PathBuf)> = moves.iter().collect();
-    order.sort_by_key(|m| is_main(&m.1));
+    order.sort_by_key(|m| mounts(&m.1));
     for pair in order {
-        if let Err(e) = move_or_case(&pair.0, &pair.1) {
-            let mut stuck = Vec::new();
-            for (from, to) in done.iter().rev() {
-                if move_or_case(to, from).is_err() {
-                    stuck.push(format!("{} (should be {})", to.display(), from.display()));
-                }
-            }
+        if let Err(e) = move_new(&pair.0, &pair.1) {
+            let stuck = undo(&done);
             // all back, and the file was in use: a refusal, tagged by who holds it, as the lock's own
             let held = crate::xtra_ops::io(&e).filter(|_| stuck.is_empty());
             let mut msg = held.unwrap_or_else(|| format!("Could not rename {}: {}", pair.0.display(), e));
             if !stuck.is_empty() {
-                msg.push_str(&format!(". These files could not be put back: {}", stuck.join(", ")));
+                msg.push_str(&format!(". {}", not_put_back(&stuck)));
             }
-            return Err(msg);
+            return Err((msg, stuck));
         }
-        done.push(pair);
+        done.push((pair, crate::xtra_copy::stamp(&pair.1)));
     }
-    Ok(())
+    Ok(done)
 }
 
 /// puts each new file in place as one step; files already at a target go to Recently deleted first (its trash id is returned), and all come back if one fails
@@ -246,9 +323,9 @@ pub fn replace_all(moves: &[(PathBuf, PathBuf)]) -> Result<Option<String>, Strin
 
 /// replace_all also moves retire (other files of the replaced mod) to the same Recently deleted entry
 pub fn replace_all_retiring(moves: &[(PathBuf, PathBuf)], retire: &[PathBuf]) -> Result<Option<String>, String> {
-    // a destination nothing retired is checked on disk: Windows may hold another mod's file under that spelling
+    // checked on disk: Windows may hold another mod's file under that spelling. One that only changes case is the moved file itself
     let mut old: Vec<&PathBuf> = Vec::new();
-    for p in retire.iter().chain(moves.iter().map(|(_, d)| d)) {
+    for p in retire.iter().chain(moves.iter().filter(|(f, d)| !same_name(f, d)).map(|(_, d)| d)) {
         if p.exists() && !old.iter().any(|o| same_name(o, p)) {
             old.push(p);
         }
@@ -265,16 +342,17 @@ fn replace_with(moves: &[(PathBuf, PathBuf)], old: &[&PathBuf], dir: &Path) -> R
     replace_checked(moves, old, dir, &|| Ok(()))
 }
 
-pub fn replace_verified(moves: &[(PathBuf, PathBuf)], owned: &[PathBuf], verify: &dyn Fn() -> Result<(), String>) -> Result<(), String> {
+/// replace_all over the `owned` files, with `verify` asked last, right before they go
+pub fn replace_verified(moves: &[(PathBuf, PathBuf)], owned: &[PathBuf], verify: &dyn Fn() -> Result<(), String>) -> Result<Option<String>, String> {
     crate::xtra_lock::moves(moves, owned)?;
     let old: Vec<&PathBuf> = owned.iter().collect();
-    replace_checked(moves, &old, &crate::xtra_trash::reserve(None)?, verify).map(|_| ())
+    replace_checked(moves, &old, &crate::xtra_trash::reserve(None)?, verify)
 }
 
 fn replace_checked(moves: &[(PathBuf, PathBuf)], old: &[&PathBuf], dir: &Path, verify: &dyn Fn() -> Result<(), String>) -> Result<Option<String>, String> {
-    // the files that could not go back
-    let put_back = |done: &[&PathBuf]| {
-        let stuck: Vec<String> = done.iter().rev().filter(|d| crate::xtra_trash::put_back(dir, d).is_err()).map(|d| d.display().to_string()).collect();
+    // the files that stay in Recently deleted, all of a mod that has a file of the new one stuck in its place among them
+    let put_back = |new: &Stuck<'_>| {
+        let stuck = crate::xtra_trash::put_set_back(dir, old, &new.iter().map(|m| &m.1).collect::<Vec<_>>());
         crate::xtra_trash::release_if_empty(dir);
         stuck
     };
@@ -300,28 +378,27 @@ fn replace_checked(moves: &[(PathBuf, PathBuf)], old: &[&PathBuf], dir: &Path, v
     }
     // the replaced names are free now, so move_all sees new mods: asked for them as the mods they were
     let was: Vec<&Path> = moves.iter().map(|m| m.1.as_path()).chain(old.iter().map(|p| p.as_path())).collect();
-    if let Err(e) = crate::xtra_lock::change(&was).and_then(|()| move_all(moves)) {
-        // move_all names the files it could not put back: the plan stays for the next start then
-        let stuck = put_back(old); // never over a file that took the name meanwhile: that one stays, the old copy is named
-        if !stuck.is_empty() || e.contains("could not be put back") {
-            plan.keep();
-        }
-        return Err(crate::xtra_lock::stayed(e, "Still in Settings > Recently deleted", &stuck));
-    }
-    if let Err(e) = galacta.commit() {
-        let mut stuck: Vec<String> = Vec::new();
-        let mut order: Vec<&(PathBuf, PathBuf)> = moves.iter().collect();
-        order.sort_by_key(|m| !is_main(&m.1)); // main file first when undoing
-        for (from, to) in order {
-            if let Err(re) = move_or_case(to, from) {
-                stuck.push(format!("{} (should be {}) ({re})", to.display(), from.display()));
+    let landed = match crate::xtra_lock::change(&was).map_err(|e| (e, vec![])).and_then(|()| move_all_stamped(moves)) {
+        Ok(landed) => landed,
+        Err((e, new_stuck)) => {
+            let stuck = put_back(&new_stuck);
+            if !stuck.is_empty() || !new_stuck.is_empty() {
+                plan.keep();
             }
+            return Err(crate::xtra_lock::stayed(e, "Still in Settings > Recently deleted", &stuck));
         }
-        stuck.extend(put_back(old));
-        if !stuck.is_empty() {
+    };
+    if let Err(e) = galacta.commit() {
+        let new_stuck = undo(&landed);
+        let stuck = put_back(&new_stuck);
+        if !new_stuck.is_empty() || !stuck.is_empty() {
             plan.keep();
         }
-        return Err(crate::xtra_lock::stayed(e, "Still in Settings > Recently deleted", &stuck));
+        let mut message = crate::xtra_lock::stayed(e, "Still in Settings > Recently deleted", &stuck);
+        if !new_stuck.is_empty() {
+            message.push_str(&format!(" {}.", not_put_back(&new_stuck)));
+        }
+        return Err(message);
     }
     Ok(dir.file_name().map(|n| n.to_string_lossy().to_string()))
 }
@@ -347,26 +424,112 @@ pub fn library_walk(e: &walkdir::DirEntry) -> bool {
 
 /// a work file one of the app's writes leaves when cut short; never a mod's or a player's own name
 fn is_leftover(name: &str) -> bool {
-    [".repakxtra-tmp", ".repakxtra-restoring", ".pak.part", REPLACED].iter().any(|s| name.ends_with(s))
+    [".repakxtra-tmp", ".repakxtra-restoring", ".pak.part"].iter().any(|s| name.ends_with(s))
         || (name.starts_with(crate::xtra_setup::GALACTA_STEM) && name.ends_with(".part"))
 }
+// what an older version's rename left when it was cut short: a replaced mod's files, and a file between two names
 const REPLACED: &str = ".repakx_replaced";
+const RENAMING: &str = ".repakx_rename_tmp_";
+
+/// a set an older replace put aside goes back when its place is free, else all of it goes to Recently deleted: it can be the only copy
+fn settle_replaced(files: Vec<(PathBuf, PathBuf)>) {
+    let mut sets: std::collections::BTreeMap<String, Vec<(PathBuf, PathBuf)>> = Default::default();
+    for f in files {
+        sets.entry(mod_base(&f.1).to_string_lossy().to_lowercase()).or_default().push(f);
+    }
+    for mut set in sets.into_values() {
+        // a file whose place is taken goes last, so what a sweep cut short leaves still shows that the place is another mod's
+        set.sort_by_key(|(_, home)| (home.exists(), mounts(home)));
+        let replaced = !set.iter().any(|(_, home)| mounts(home)) && mains(&main_of(&set[0].1)).iter().any(|m| m.exists());
+        let trash = if replaced || set.iter().any(|(_, home)| home.exists()) {
+            match crate::xtra_trash::reserve(None) {
+                Ok(dir) => Some(dir),
+                Err(e) => { log::warn!("A replaced mod stays aside: {e}"); continue }
+            }
+        } else { None };
+        let _busy = trash.as_deref().map(crate::xtra_trash::busy);
+        for (i, (at, home)) in set.iter().enumerate() {
+            let done = match &trash {
+                Some(dir) => crate::xtra_trash::discard_as(dir, at, home),
+                None => move_new(at, home),
+            };
+            if let Err(e) = done {
+                log::warn!("{} stays aside: {e}", at.display());
+                // home, the rest follows at the next start, its main file last. Recently deleted gets a set whole or not at all
+                if let Some(dir) = &trash {
+                    for (at, _) in &set[..i] {
+                        if let Err(e) = crate::xtra_trash::put_back(dir, at) { log::warn!("{} stays in Recently deleted: {e}", at.display()) }
+                    }
+                }
+                break;
+            }
+        }
+        if let Some(dir) = trash { crate::xtra_trash::release_if_empty(&dir) }
+    }
+}
+
+/// a file an older rename left between two names gets the name of the one mod in its folder that misses it
+fn settle_renaming(file: &Path) {
+    use std::io::{Read, Seek, SeekFrom};
+    let read = |from: SeekFrom| -> std::io::Result<Vec<u8>> {
+        let (mut f, mut b) = (fs::File::open(file)?, Vec::new());
+        f.seek(from)?;
+        f.take(512).read_to_end(&mut b)?;
+        Ok(b)
+    };
+    let size = fs::metadata(file).map_or(0, |m| m.len());
+    let (Ok(head), Ok(tail)) = (read(SeekFrom::Start(0)), read(SeekFrom::Start(size.saturating_sub(512)))) else { return };
+    // a container's index by its first bytes, a .pak by the mark in its last ones
+    let ext = if head.starts_with(b"-==--==--==--==-") { "utoc" } else if tail.windows(4).any(|w| w == 0x5A6F12E1u32.to_le_bytes()) { "pak" } else { "ucas" };
+    let mut mods: std::collections::BTreeMap<String, (PathBuf, [bool; 3])> = Default::default();
+    for p in fs::read_dir(file.parent().unwrap_or(Path::new(""))).into_iter().flatten().flatten().map(|e| e.path()) {
+        let kind = match p.extension().and_then(|x| x.to_str()).map(str::to_lowercase).as_deref() {
+            Some("utoc") => 0,
+            Some("ucas") => 1,
+            _ if mounts(&p) => 2,
+            _ => continue,
+        };
+        mods.entry(base(&p).to_string_lossy().to_lowercase()).or_insert_with(|| (p, [false; 3])).1[kind] = true;
+    }
+    let misses = |has: &[bool; 3]| match ext { "utoc" => !has[0] && has[1], "ucas" => !has[1] && has[0], _ => !has[2] };
+    let mut one = mods.values().filter(|(_, has)| misses(has));
+    // off, since nothing says whether it was on
+    let end = if ext == "pak" { "bak_repak" } else { ext };
+    let to = match (one.next(), one.next()) {
+        (Some((p, _)), None) => companion(p, end),
+        _ if ext == "pak" => {
+            let dir = file.parent().unwrap_or(Path::new(""));
+            dir.join(format!("{}.bak_repak", crate::install_mod::install_mod_logic::free_name(dir, "Recovered mod_9999999_P")))
+        }
+        _ => {
+            crate::ui_log::warn("Mods", format!("A rename was cut short in an older version. This file belongs to a mod in its folder, and which one is not known: {}", file.display()));
+            return;
+        }
+    };
+    match move_new(file, &to) {
+        Ok(()) => crate::ui_log::warn("Mods", format!("A rename was cut short in an older version. The file it left is {} again{}.", to.display(), if ext == "pak" { ", switched off" } else { "" })),
+        Err(e) => log::warn!("{} keeps its passing name: {e}", file.display()),
+    }
+}
 
 /// repakxtra: removes staging folders (one level deep) and work files a closed run left, only those last changed before this run started
-/// a rename's set-aside copy goes back under its name when that name is free, as the only copy then
+/// what an older version's rename left is a mod's file, never removed (settle_replaced, settle_renaming)
 pub fn sweep_staging(mods: &Path, before: std::time::SystemTime) {
     let is_staging = |n: &str| ["installing", "incoming", "encrypt"].iter().any(|t| n.starts_with(&format!(".repakxtra-{}-", t)));
     let mut dirs = vec![mods.to_path_buf()];
     while let Some(d) = dirs.pop() {
+        let (mut replaced, mut renaming) = (Vec::new(), Vec::new());
         for e in fs::read_dir(&d).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             let Ok(meta) = fs::symlink_metadata(e.path()) else { continue };
-            if meta.is_file() && is_leftover(&name) && meta.modified().is_ok_and(|t| t < before) {
-                let back = name.strip_suffix(REPLACED).map(|n| e.path().with_file_name(n)).filter(|b| !b.exists());
-                let _ = match back {
-                    Some(b) => move_new(&e.path(), &b),
-                    None => fs::remove_file(e.path()),
-                };
+            if meta.is_file() && meta.modified().is_ok_and(|t| t < before) {
+                if let Some(home) = name.strip_suffix(REPLACED) {
+                    replaced.push((e.path(), e.path().with_file_name(home)));
+                } else if name.starts_with(RENAMING) {
+                    renaming.push(e.path());
+                } else if is_leftover(&name) {
+                    let _ = fs::remove_file(e.path());
+                }
                 continue;
             }
             if !meta.is_dir() || meta.file_type().is_symlink() { continue; }
@@ -381,6 +544,11 @@ pub fn sweep_staging(mods: &Path, before: std::time::SystemTime) {
                 dirs.push(e.path());
             }
         }
+        if replaced.is_empty() && renaming.is_empty() { continue }
+        // never beside a restore: it could take a mod that is only half in Recently deleted, or lose one of its names to a leftover
+        let _one = crate::xtra_trash::ONE_MOVE.blocking_lock();
+        settle_replaced(replaced);
+        renaming.iter().for_each(|f| settle_renaming(f));
     }
 }
 
@@ -408,6 +576,45 @@ pub(crate) mod tests {
     impl Drop for Race {
         fn drop(&mut self) {
             RACE.with(|r| *r.borrow_mut() = None);
+        }
+    }
+
+    #[test]
+    fn a_typed_name_never_leaves_its_folder() {
+        for bad in ["..\\A", "../A", "C:A", "C:\\A", "/A", "a/b", "..", ".", "", "a<b", "a>b", "a\"b", "a|b", "a?b", "a*b", "a\nb", "Skin.", "Skin ", "CON", "nul", "com1.v2", "LPT9"] {
+            assert!(typed_name(bad).is_err(), "{bad:?}");
+        }
+        for good in ["Skin", "!Skin.v2_9999999_P", "Skin (1)", "Ünï 名 🙂", "Console", "..Skin", "Skin's & co, [v2]"] {
+            assert_eq!(typed_name(good), Ok(()), "{good:?}");
+        }
+        // the fields say the same sentence before anything is sent
+        assert!(include_str!("custom/typedName.tsx").contains(&BAD_NAME.replace('\\', "\\\\")));
+    }
+
+    #[test]
+    fn a_guarded_swap_never_trashes_a_file_that_filled_a_free_place() {
+        let d = tempfile::tempdir().unwrap();
+        let stage = d.path().join("stage");
+        fs::create_dir_all(&stage).unwrap();
+        let (a, utoc) = (d.path().join("A_P.pak"), d.path().join("A_P.utoc"));
+        fs::write(&a, b"old").unwrap();
+        fs::write(stage.join("A_P.pak"), b"new").unwrap();
+        fs::write(stage.join("A_P.utoc"), b"new toc").unwrap();
+        let moves = [(stage.join("A_P.pak"), a.clone()), (stage.join("A_P.utoc"), utoc.clone())];
+        // the .utoc place was free when the plan was checked: another program fills it right at the last check
+        let fill = || { if !utoc.exists() { fs::write(&utoc, b"another program's").unwrap(); } Ok(()) };
+        assert!(replace_verified(&moves, &[a.clone()], &fill).is_err());
+        assert_eq!(fs::read(&utoc).unwrap(), b"another program's", "never moved aside");
+        assert_eq!(fs::read(&a).unwrap(), b"old", "the old version is back");
+    }
+
+    #[test]
+    fn a_typed_folder_stays_in_the_mods_folder() {
+        for bad in ["..", "../Outside", "Hero/../../Outside", "Hero\\..\\..\\Outside", "/Outside", "\\Outside", "C:/Outside", "C:Outside", "Hero//Skins", "", "New./Skins", "Hero/a?b", "Hero/CON"] {
+            assert!(typed_folder(bad).is_err(), "{bad:?}");
+        }
+        for good in ["Hero", "Hero/Skins", "Hero\\New", "New/Deep", "Hero/"] {
+            assert_eq!(typed_folder(good), Ok(()), "{good:?}");
         }
     }
 
@@ -469,6 +676,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_undo_moves_back_only_the_file_that_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let pair = |ext: &str| (dir.path().join(format!("A.{ext}")), dir.path().join(format!("B.{ext}")));
+        let moves = [pair("pak"), pair("utoc")];
+        for (from, _) in &moves { fs::write(from, "ours").unwrap(); }
+        let done = move_all_stamped(&moves).unwrap();
+        fs::write(&moves[0].1, "another mod").unwrap();
+        let stuck = undo(&done);
+        assert_eq!(stuck.len(), 1);
+        assert_eq!(stuck[0].1, moves[0].1);
+        assert!(!moves[0].0.exists());
+        assert_eq!(fs::read(&moves[0].1).unwrap(), b"another mod");
+        assert_eq!(fs::read(&moves[1].0).unwrap(), b"ours");
+    }
+
+    #[test]
     fn a_rollback_never_lands_on_a_name_filled_meanwhile() {
         // a rollback whose old name was taken meanwhile keeps the moved file where it is, never replacing anything
         let d = tempfile::tempdir().unwrap();
@@ -498,7 +721,7 @@ pub(crate) mod tests {
         assert_eq!(owner(&off), None, "both containers there: nobody can tell");
     }
 
-    /// tripwire: a bare fs rename in the mod-moving files fails the test; only rename_case may rename
+    /// tripwire: a bare fs rename in the mod-moving files fails the test; only move_new may rename
     #[test]
     fn no_bare_rename_where_another_program_could_take_the_name() {
         fn code(src: &str) -> &str {
@@ -533,7 +756,7 @@ pub(crate) mod tests {
                 // also catches imports of fs items under another name, which a scan for fs::rename( would miss
                 let import = c.trim_start().starts_with("use ") && (c.contains("rename") || c.contains("copy") || c.contains("std::fs::*") || c.contains("fs as "));
                 let banned = c.contains("fs::rename(") || c.contains("fs::copy(") || import;
-                if watched && banned && f != "rename_case" {
+                if watched && banned && f != "move_new" {
                     found.push(format!("{file}: {f}: {}", l.trim()));
                 }
             }
@@ -653,6 +876,140 @@ pub(crate) mod tests {
         let mut all: Vec<_> = walkdir::WalkDir::new(d.path()).into_iter().flatten().filter(|e| e.file_type().is_file()).collect();
         all.retain(|e| e.file_name() != "Lost_P.pak" && e.file_name() != "Taken_P.pak");
         assert_eq!(all.len(), keep.len(), "no other file touched or added");
+    }
+
+    /// the deletions that hold the B_P.utoc an older replace put aside in this folder
+    fn deletions_of(mods: &Path) -> Vec<PathBuf> {
+        fs::read_dir(crate::xtra_trash::trash_dir()).into_iter().flatten().flatten().map(|e| e.path())
+            .filter(|e| fs::read_to_string(e.join("B_P.utoc.repakx_replaced.from")).is_ok_and(|f| Path::new(&f) == mods.join("B_P.utoc"))).collect()
+    }
+
+    #[test]
+    fn a_set_an_older_replace_left_aside_is_never_mixed_or_deleted() {
+        let d = tempfile::tempdir().unwrap();
+        let p = |n: &str| d.path().join(n);
+        for f in ["B_P.pak", "B_P.utoc", "B_P.ucas"] { fs::write(p(&format!("{f}.repakx_replaced")), "old B").unwrap() }
+        for f in ["B_P.utoc", "A_P.ucas", "A_P.pak"] { fs::write(p(f), "A").unwrap() } // stopped after its first file moved
+        let (moves, beside) = <(std::rc::Rc<std::cell::Cell<i32>>, std::rc::Rc<std::cell::Cell<i32>>)>::default();
+        let (m, b) = (moves.clone(), beside.clone());
+        RACE.set(Some(Box::new(move |_| { m.set(m.get() + 1); if crate::xtra_trash::ONE_MOVE.try_lock().is_ok() { b.set(b.get() + 1) } })));
+        sweep_staging(d.path(), std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+        RACE.set(None);
+        assert_eq!((moves.get(), beside.get()), (3, 0), "a restore waits until all of the mod is in Recently deleted");
+        assert!(!p("B_P.pak").exists() && !p("B_P.ucas").exists() && fs::read_to_string(p("B_P.utoc")).unwrap() == "A");
+        let kept = deletions_of(d.path());
+        assert_eq!(kept.len(), 1, "one deletion with the whole mod");
+        assert!(["pak", "utoc", "ucas"].iter().all(|x| fs::read_to_string(kept[0].join(format!("B_P.{x}.repakx_replaced"))).unwrap() == "old B"));
+        fs::remove_dir_all(&kept[0]).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_set_with_a_file_in_use_goes_home_whole_at_a_later_start() {
+        use std::os::windows::fs::OpenOptionsExt;
+        for taken in [&[][..], &["B_P.utoc", "B_P.ucas"]] {
+            let (d, all) = (tempfile::tempdir().unwrap(), ["B_P.pak", "B_P.utoc", "B_P.ucas"]);
+            let aside = || all.iter().filter(|f| d.path().join(format!("{f}{REPLACED}")).exists()).count();
+            all.iter().for_each(|f| fs::write(d.path().join(format!("{f}{REPLACED}")), "old").unwrap());
+            taken.iter().for_each(|f| fs::write(d.path().join(f), "new").unwrap());
+            let sweep = || sweep_staging(d.path(), std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+            let held = fs::OpenOptions::new().read(true).share_mode(1).open(d.path().join(format!("B_P.utoc{REPLACED}"))).unwrap();
+            sweep();
+            assert!(!d.path().join("B_P.pak").exists(), "never home before its containers");
+            assert!(taken.is_empty() || aside() == 3, "a main file alone in Recently deleted could be restored beside another mod's containers");
+            drop(held);
+            sweep();
+            assert_eq!(aside(), 0);
+            assert!(all.iter().all(|f| d.path().join(f).exists() == (taken.is_empty() || taken.contains(f))));
+            let kept = deletions_of(d.path());
+            assert_eq!(kept.len(), usize::from(!taken.is_empty()));
+            for dir in kept {
+                assert!(all.iter().all(|f| dir.join(format!("{f}{REPLACED}")).exists()), "one deletion with the whole mod");
+                fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn what_an_older_replace_left_never_joins_the_mod_that_took_its_name() {
+        let old = ["B_P.pak", "B_P.utoc", "B_P.ucas"];
+        // the mod that took the name, and the files of the old one still aside: the old main file may be deleted already
+        for (new, aside) in [(&["B_P.pak"][..], &old[1..]), (&["B_P.bak_repak"], &old[2..]), (&["B_P.utoc"], &old[..]), (&["B_P.utoc", "B_P.ucas"], &old[..])] {
+            for stop in 1.. {
+                let d = tempfile::tempdir().unwrap();
+                new.iter().for_each(|f| fs::write(d.path().join(f), "new").unwrap());
+                aside.iter().for_each(|f| fs::write(d.path().join(format!("{f}{REPLACED}")), "old").unwrap());
+                let sweep = || sweep_staging(d.path(), std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+                let left = std::cell::Cell::new(stop);
+                RACE.set(Some(Box::new(move |_| { left.set(left.get() - 1); assert!(left.get() > 0, "stopped here") })));
+                let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(sweep));
+                RACE.set(None);
+                sweep();
+                let here: Vec<_> = fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().path()).map(|p| (stem_of(&p), p.extension().unwrap().to_owned(), fs::read_to_string(&p).unwrap())).collect();
+                assert!(here.len() == new.len() && here.iter().all(|f| f.2 == "new"), "{new:?} {aside:?} stop {stop}: {here:?}");
+                if run.is_ok() { break }
+            }
+        }
+        // cut short while it was set aside, main file first: its own containers are still home, and it goes back to them
+        let d = tempfile::tempdir().unwrap();
+        for f in ["B_P.pak.repakx_replaced", "B_P.utoc", "B_P.ucas"] { fs::write(d.path().join(f), "old").unwrap() }
+        sweep_staging(d.path(), std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+        assert!(old.iter().all(|f| d.path().join(f).exists()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_change_of_case_never_replaces_another_file() {
+        let d = tempfile::tempdir().unwrap();
+        // the plain form of a path drops a space at its end, this one does not: two files whose names count as one
+        let p = |n: &str| PathBuf::from(format!(r"\\?\{}\{n}", d.path().display()));
+        fs::write(p("A_P.pak"), "mine").unwrap();
+        fs::write(p("a_P.pak "), "another").unwrap();
+        assert!(same_name(&p("A_P.pak"), &p("a_P.pak ")));
+        assert!(move_new(&p("A_P.pak"), &p("a_P.pak ")).is_err());
+        assert_eq!((fs::read_to_string(p("A_P.pak")).unwrap(), fs::read_to_string(p("a_P.pak ")).unwrap()), ("mine".into(), "another".into()));
+        move_new(&p("A_P.pak"), &p("a_p.PAK")).unwrap();
+        assert!(fs::read_dir(d.path()).unwrap().any(|e| e.unwrap().file_name() == "a_p.PAK"));
+        // nor one that takes the new spelling in the last moment
+        fs::remove_file(p("a_P.pak ")).unwrap();
+        RACE.set(Some(Box::new(|to: &Path| fs::write(to, "another").unwrap())));
+        let moved = move_new(&p("a_p.PAK"), &p("a_P.pak "));
+        RACE.set(None);
+        assert!(moved.is_err());
+        assert_eq!((fs::read_to_string(p("a_p.PAK")).unwrap(), fs::read_to_string(p("a_P.pak ")).unwrap()), ("mine".into(), "another".into()));
+        fs::remove_file(p("a_P.pak ")).unwrap();
+    }
+
+    #[test]
+    fn every_file_of_a_mod_has_one_base() {
+        for (stem, mains) in [("A_P", &["A_P.pak", "A_P.bak_repak"][..]), ("A_P.pak", &["A_P.pak.pak", "A_P.pak.pak.bak_repak"]), ("A_P.utoc", &["A_P.utoc.pak"])] {
+            let files = mains.iter().map(|m| m.to_string()).chain(PARTS.iter().map(|x| format!("{stem}.{x}")));
+            for f in files { assert_eq!(mod_base(Path::new(&f)), Path::new(stem), "{f}") }
+        }
+    }
+
+    #[test]
+    fn a_file_an_older_rename_left_under_a_passing_name_gets_a_name_again() {
+        let (toc, pak) = (b"-==--==--==--==-rest".to_vec(), [b"data".as_slice(), &0x5A6F12E1u32.to_le_bytes(), b"footer"].concat());
+        let sweep = |files: &[(&str, &[u8])]| {
+            let d = tempfile::tempdir().unwrap();
+            for (n, b) in files { fs::write(d.path().join(n), b).unwrap() }
+            RACE.set(Some(Box::new(|_| assert!(crate::xtra_trash::ONE_MOVE.try_lock().is_err(), "a restore halfway in would look like the mod that misses this file"))));
+            sweep_staging(d.path(), std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+            RACE.set(None);
+            let mut v: Vec<(String, Vec<u8>)> = fs::read_dir(d.path()).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), fs::read(e.path()).unwrap())).collect();
+            v.sort();
+            v
+        };
+        let left = ".repakx_rename_tmp_1700000000000000000";
+        let named = |n: &str, b: &[u8], files: &[(&str, &[u8])]| assert!(sweep(files).contains(&(n.to_string(), b.to_vec())), "{n}: {:?}", sweep(files).iter().map(|f| &f.0).collect::<Vec<_>>());
+        named("a_P.utoc", &toc, &[(left, &toc), ("a_P.ucas", b"c"), ("a_P.pak", &pak), ("whole_P.pak", &pak), ("whole_P.utoc", &toc), ("whole_P.ucas", b"c")]);
+        named("a_P.ucas", b"c", &[(left, b"c"), ("a_P.utoc", &toc), ("a_P.bak_repak", &pak)]);
+        // a main file comes back switched off: whether it was on is not known
+        named("a_P.bak_repak", &pak, &[(left, &pak), ("a_P.utoc", &toc), ("a_P.ucas", b"c")]);
+        named("Recovered mod_9999999_P.bak_repak", &pak, &[(left, &pak), ("other_P.pak", &pak)]);
+        // two mods miss one: never guessed
+        named(left, &toc, &[(left, &toc), ("a_P.ucas", b"c"), ("a_P.pak", &pak), ("b_P.ucas", b"c"), ("b_P.pak", &pak)]);
     }
 
     #[test]

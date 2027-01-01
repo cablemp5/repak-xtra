@@ -5,18 +5,20 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { invoke } from '@tauri-apps/api/core'
 import { fabricGlow, recipeOf, toonMaterial, fxGlow, proceduralEye, jellyGalaxyMaterial, isGalaxy, isJellyGalaxy, FX_TEXTURES, fxColor, isFire, fireMaterial, outlineShell, isRimSlot, rimSlotMaterial, SHOW_RIM, type Mat, type Kit, type ShowRim } from './toon'
-import { studioLights, portrait, fittedLegs, danceCrop, dancePlayer, type Crop } from './studio'
+import { studioLights, portrait, posed, fittedLegs, danceCrop, dancePlayer, type Crop } from './studio'
 import { lobbyPhysics, type PhysicsData } from './physics'
 import { flameSheet, isCrystal, isFoxTail, isFlipbook, isHairCard, isEyeShadow, isEyeGlint, crystalMaterial, foxTailMaterial, flipbookMaterial, asHairCard, eyeShadowMaterial, eyeGlintMaterial, furShells } from './special'
 import { postChain, type RimBand } from './post'
 import { gpuDevice } from './gpuWarm'
-import { viewerLook, OUTLINE_EVENT } from '../viewerOutline'
+import { pictureStore } from './pictures'
+import { viewerLook, LOOK_SWITCHES, OUTLINE_EVENT } from '../viewerOutline'
+import { rest } from '../idlePause'
 
 type Track = { b: string; m: number; q: number; qo: number; t: number; to: number; rq: number[]; rt: number[] }
 type Idle = { v: number; anim?: string; frames?: number; seconds?: number; bin?: string; tracks?: Track[]; none?: string }
 type Prop = { glb: string; bone: string; t?: number[]; q?: number[]; idle?: string | null }
 /** cosmic: a part draws the game's galaxy material, which the viewer only approximates (the window says so). */
-export type Viewer = { rates?: Set<number>; effectFrame?: (seconds: number, width?: number, height?: number) => HTMLCanvasElement; paint?: (dt: number) => HTMLCanvasElement; dance?: ReturnType<typeof dancePlayer>; dispose: () => void; reset: () => void; cosmic: boolean; pause: (paused: boolean) => void; hold: (held: boolean) => void; lost: Promise<void> }
+export type Viewer = { rates?: Set<number>; effectFrame?: (seconds: number, width?: number, height?: number) => HTMLCanvasElement; paint?: (dt: number) => HTMLCanvasElement; dance?: ReturnType<typeof dancePlayer>; dispose: () => void; reset: () => void; cosmic: boolean; pause: (paused: boolean) => void; hold: (held: boolean) => void; lost: Promise<void>; mesh?: string }
 /** pause draws nothing; hold freezes the idle while turning; lost resolves on device loss or disposal */
 
 const FPS = 60
@@ -82,6 +84,7 @@ function clearPosterIdleTimer() {
 }
 
 function clearScene(scene: InstanceType<typeof THREE.Scene>) {
+  scene.matrixWorldAutoUpdate = true
   // lights' shadow maps too: on the shared GPU device nothing frees them with the renderer
   scene.traverse((o: { geometry?: { dispose: () => void }; isLight?: boolean; shadow?: { dispose?: () => void }; dispose?: () => void }) => {
     o.geometry?.dispose()
@@ -309,6 +312,7 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
   const io = (offline || pool) ? null : new IntersectionObserver(([e]) => { onScreen = !!e?.isIntersecting; schedule() })
   const ro = (offline || pool) ? null : new ResizeObserver(() => { resize(); schedule() })
   const onVisible = () => { clock.getDelta(); schedule() }
+  let unrest: (() => void) | undefined
   let tick: (now: number) => void = () => {} // set once the model is in
   // raf clears before tick runs; a frame asked for while the model loads would keep raf set and freeze the view
   const schedule = () => { if (!offline && !pool && !raf && !disposed) raf = requestAnimationFrame(now => { raf = 0; tick(now) }) }
@@ -332,6 +336,7 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
     if (raf) cancelAnimationFrame(raf)
     io?.disconnect(); ro?.disconnect()
     if (!offline && !pool) document.removeEventListener('visibilitychange', onVisible)
+    unrest?.()
     if (!preview) window.removeEventListener(OUTLINE_EVENT, onOutline)
     if (!offline && !pool) controls.dispose()
     mixers.forEach(m => m.stopAllAction())
@@ -371,10 +376,27 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
     if (preview?.poster && model.effects && !model.dance) {
       kit.effectClock = uniform(0)
       kit.rates = new Set()
+      kit.drift = new Set()
     }
     const dancing = Boolean(preview && model.dance)
     kit.dancing = dancing
     let dance: ReturnType<typeof dancePlayer> | undefined, crop: Crop | undefined
+    // the small files are read beside the model and used in their own order below
+    const early = <T,>(file: string, none: T): Promise<T> => dancing ? Promise.resolve(none) : readJson<T>(key, file).catch(() => none)
+    const showRim = early<Partial<ShowRim>>('showrim.json', {}), idleRead = early<Idle | null>('idle.json', null)
+    const soundsRead = early<{ t: number; file: string }[]>('sounds.json', []), propsRead = early<Prop[]>('props.json', [])
+    const physicsRead = early<PhysicsData>('physics.json', {}), rigRead = early<RigLight[]>('rig.json', RIG)
+    const idleBin = idleRead.then(i => i?.tracks && i.bin ? bytes(key, i.bin) : null)
+    const readProp = (p: Prop) => {
+      const dir = p.idle?.replace(/\/idle\.json$/, '')
+      const glb = bytes(key, p.glb), idle = dir ? readJson<Idle>(key, p.idle!).catch(() => null) : Promise.resolve(null)
+      const bin = idle.then(i => i?.tracks && i.bin ? bytes(key, `${dir}/${i.bin}`) : null)
+      glb.catch(() => undefined); bin.catch(() => undefined)
+      return { glb, idle, bin }
+    }
+    const PROP = /^props\/[\w.-]+\.glb$/i
+    const propFiles = propsRead.then(props => props.slice(0, 4).map(p => PROP.test(p.glb) ? readProp(p) : null)) // four at a time at most: a lobby has one or two
+    idleBin.catch(() => undefined); propFiles.catch(() => undefined) // a failed read is reported where its part is put on
     const [texMap, gltf] = await Promise.all([
       dancing ? {} as Record<string, string> : readJson<Record<string, string>>(key, 'textures.json').catch(() => ({} as Record<string, string>)),
       bytes(key, model.glb).then(parseGlb),
@@ -383,6 +405,11 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
     check()
     const root = gltf.scene
     scene.add(root)
+    const pictures = pictureStore(async (file, wanted) => {
+      const png = new Blob([await viewerBytes(key, file)], { type: 'image/png' })
+      return wanted() ? createImageBitmap(png, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }) : null
+    }, live)
+    owned.push(pictures)
     const textures = new Map<string, Promise<unknown | null>>()
     let asked = 0, loaded = 0 // textures, for the loader's step
     const counted = () => onStep(0.1 + 0.6 * (++loaded / Math.max(asked, 1)), `Loading textures (${loaded} of ${asked})`)
@@ -393,7 +420,7 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
       const id = `${file}|${color}|${normal}|${channel}`
       if (!textures.has(id)) {
         asked++
-        textures.set(id, loadTexture(key, file, color, normal, channel).then(t => { if (t) owned.push(t as never); return t }, e => { console.warn('[viewer3d] texture', file, e); return null }).finally(counted))
+        textures.set(id, pictures.get(file).then(image => { const t = textureOf(image, color, normal, channel); owned.push(t); return t }).catch(e => { if (!disposed && live()) console.warn('[viewer3d] texture', file, e); return null }).finally(counted))
       }
       return textures.get(id)!
     }
@@ -402,7 +429,7 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
       if (!materials.has(name)) materials.set(name, readJson<Mat>(key, `Materials/${name}.json`).catch(() => null))
       return materials.get(name)!
     }
-    if (!dancing) kit.rim = { ...SHOW_RIM, ...await readJson<Partial<ShowRim>>(key, 'showrim.json').catch(() => ({})) } // the skin's own, else Black Panther's
+    if (!dancing) kit.rim = { ...SHOW_RIM, ...await showRim } // the skin's own, else Black Panther's
     if (dancing) {
       const gray = new THREE.MeshStandardNodeMaterial({ color: new THREE.Color(.32, .32, .34), roughness: .67 })
 
@@ -421,7 +448,7 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
     const bones = boneMap(root)
     const pose = preview && portrait(bones)
     const refPose = new Map([...bones].map(([n, b]) => [n, b.quaternion.clone()])) // before the idle moves them: a pose driver may read its source from it
-    const idle = dancing ? null : await readJson<Idle>(key, 'idle.json').catch(() => null)
+    const idle = await idleRead
     if (dancing) {
       if (model.dance !== 1 && model.dance !== 2) throw new Error('Invalid dance length')
       const clips = await Promise.all(Array.from({ length: model.dance }, async (_, i) => {
@@ -448,36 +475,36 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
     } else if (idle?.tracks && idle.bin) {
       mixer = new THREE.AnimationMixer(root)
       mixers.push(mixer)
-      idleAction = mixer.clipAction(clipOf(idle, await bytes(key, idle.bin), bones, preview ? fittedLegs(bones, idle.tracks) : undefined)).play()
-      cues = await readJson<{ t: number; file: string }[]>(key, 'sounds.json').catch(() => [])
+      idleAction = mixer.clipAction(clipOf(idle, (await idleBin)!, bones, preview ? fittedLegs(bones, idle.tracks) : undefined)).play()
+      cues = await soundsRead
     }
     // the lobby weapon (Punisher's gun): its own glb hung at the body bone's socket, playing its own idle in step
-    for (const p of dancing ? [] : await readJson<Prop[]>(key, 'props.json').catch(() => [] as Prop[])) {
+    for (const [i, p] of (await propsRead).entries()) {
       const bone = bones.get(THREE.PropertyBinding.sanitizeNodeName(p.bone).toLowerCase())
-      if (!bone || !/^props\/[\w.-]+\.glb$/i.test(p.glb)) continue
+      if (!bone || !PROP.test(p.glb)) continue
       try {
-        const g = await parseGlb(await bytes(key, p.glb))
+        const files = (await propFiles)[i] ?? readProp(p)
+        const g = await parseGlb(await files.glb)
         const proot = g.scene
         await dress(proot, matOf, tex, kit)
         if (p.t?.length === 3) proot.position.fromArray(p.t)
         if (p.q?.length === 4) proot.quaternion.fromArray(p.q).normalize()
         bone.add(proot)
-        const dir = p.idle?.replace(/\/idle\.json$/, '')
-        const pi = dir ? await readJson<Idle>(key, p.idle!).catch(() => null) : null
+        const pi = await files.idle
         if (pi?.tracks && pi.bin) {
           const m = new THREE.AnimationMixer(proot)
           mixers.push(m)
-          m.clipAction(clipOf(pi, await bytes(key, `${dir}/${pi.bin}`), boneMap(proot))).play()
+          m.clipAction(clipOf(pi, (await files.bin)!, boneMap(proot))).play()
         }
       } catch (e) { console.warn('[viewer3d] lobby weapon left out', e) } // never fatal: the body still shows
     }
     mixers.forEach(m => m.update(0))
     // the lobby physics and pose drivers (hair, skirt, cape, ornaments), run after the idle each frame
-    const physics = mixer ? lobbyPhysics(root, await readJson<PhysicsData>(key, 'physics.json').catch(() => ({})), bones, refPose) : null
+    const physics = mixer ? lobbyPhysics(root, await physicsRead, bones, refPose) : null
     check()
 
     // the rig turns with the camera: fixed to the model, the rim lights washed the hero's back. shortcut: stage lights are not exported
-    const rigData = dancing ? RIG : await readJson<RigLight[]>(key, 'rig.json').catch(() => RIG)
+    const rigData = await rigRead
     const rigGroup = new THREE.Group()
     scene.add(rigGroup)
     const skin = /\/Characters\/(\d+)\/(\d+)\//.exec(model.target ?? model.mesh ?? '')
@@ -570,7 +597,7 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
     controls.maxPolarAngle = Math.PI
     if (!offline && !pool) controls.addEventListener('change', () => schedule())
     if (host && !preview?.poster) { io?.observe(host); ro?.observe(host) }
-    if (!offline && !pool) document.addEventListener('visibilitychange', onVisible)
+    if (!offline && !pool) { document.addEventListener('visibilitychange', onVisible); unrest = rest.subscribe(onVisible) }
     resize() // first: the bloom sizes its kernels from the real canvas
     if (crop) {
       const [x, y, z, angle, distance] = crop
@@ -582,8 +609,8 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
       controls.update()
       camera.updateMatrixWorld(true)
     }
+    const activeBands = look.rim || (!preview && LOOK_SWITCHES) ? bands : []
     if (pool) {
-      const activeBands = look.rim ? bands : []
       const postKey = dancing
         ? 'dance'
         : !look.rim
@@ -604,7 +631,7 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
         post = pool.post
       }
     } else {
-      post = postChain(renderer, scene, camera, kit.rim, rimOn, bands, !!preview, dancing)
+      post = postChain(renderer, scene, camera, kit.rim, rimOn, activeBands, !!preview, dancing)
     }
     follow()
     onStep(0.85, 'Drawing the first frame')
@@ -659,7 +686,7 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
       }
       follow()
       post!.render()
-      if (playing || moving) schedule()
+      if (moving || (playing && !rest.resting())) schedule()
     }
     schedule()
     const pause = (p: boolean) => { paused = p; if (!p) { sampleStart = samples = 0; clock.getDelta(); schedule() } }
@@ -684,11 +711,17 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
       return renderer.domElement
     } : undefined
     const timer = kit.effectClock
+    // a drifting galaxy alone is no reason for a clip, but a clip that shows one has to loop it too
+    if (kit.rates && [...kit.rates].some(Boolean)) for (const r of kit.drift ?? []) kit.rates.add(r)
     let effectSized = false
     const effectFrame = kit.rates?.size && timer ? (seconds: number, width = 384, height = 543) => {
       check()
       if (!effectSized) {
         effectSized = true
+        // only the effects move and they cast no shadow, so the first frame's shadow holds for the whole clip
+        if (!movingShadow(root)) for (const light of rig) if (light?.castShadow) { light.shadow.autoUpdate = false; light.shadow.needsUpdate = true }
+        scene.updateMatrixWorld()
+        scene.matrixWorldAutoUpdate = false // nothing but the effects' clock moves in a clip
         ro?.disconnect()
         renderer.setSize(width, height, false)
         camera.aspect = width / height
@@ -700,12 +733,25 @@ export async function createViewer(host: HTMLElement | null, key: string, still:
       post!.render()
       return renderer.domElement
     } : undefined
-    return { effectFrame, rates: kit.rates, paint, dance, dispose, reset: () => { fit.reset(); schedule() }, cosmic: Boolean(kit.cosmic), pause, hold, lost }
+    return { effectFrame, rates: kit.rates, paint, dance, dispose, reset: () => { fit.reset(); schedule() }, cosmic: Boolean(kit.cosmic), pause, hold, lost, mesh: model.mesh }
   } catch (e) {
     dispose()
     throw e
   }
 
+}
+
+/** whether an effect sits in a mesh that casts a shadow: three draws every part of such a mesh into the shadow */
+const movingShadow = (root: InstanceType<typeof THREE.Object3D>) => {
+  let moves = false
+  root.traverse((o: InstanceType<typeof THREE.Mesh>) => { moves ||= o.isMesh && o.castShadow && [o.material].flat().some(m => m.visible && m.userData.fire) })
+  return moves
+}
+if (import.meta.env.DEV) {
+  const mat = (fire: boolean, visible = true) => Object.assign(new THREE.MeshBasicMaterial(), { visible, userData: { fire } })
+  const moving = (casts: boolean, ...m: ReturnType<typeof mat>[]) => { const g = new THREE.Group(), o = new THREE.Mesh(new THREE.BufferGeometry(), m); o.castShadow = casts; g.add(o); return movingShadow(g) }
+  console.assert(!moving(true, mat(false)) && !moving(false, mat(true)) && !moving(true, mat(false), mat(true, false)), 'a still body and its loose flames keep one shadow for the clip')
+  console.assert(moving(true, mat(false), mat(true)), 'a flame inside a solid mesh has its shadow drawn every frame')
 }
 
 /** shadow map settings matching the game's lobby light: 2048 px, an 8 m box, PCF radius from Unreal's source angle */
@@ -719,7 +765,10 @@ function shadowed(light: InstanceType<typeof THREE.DirectionalLight>, sourceAngl
 }
 
 function parseGlb(buf: ArrayBuffer): Promise<{ scene: InstanceType<typeof THREE.Group> }> {
-  return new Promise((resolve, reject) => new GLTFLoader().parse(buf, '', resolve, reject))
+  return new Promise((resolve, reject) => new GLTFLoader()
+    // its own pictures are not decoded: every slot is drawn from the export's texture files
+    .register(() => ({ name: 'no-pictures', loadTexture: () => Promise.resolve(null) }) as never)
+    .parse(buf, '', resolve, reject))
 }
 
 /** Bones by lowercase name (glTF node names, sanitized as three's bindings name them). */
@@ -730,9 +779,7 @@ function boneMap(root: InstanceType<typeof THREE.Object3D>) {
 }
 
 /** a BC5 normal map (red and green only) is marked rebuildBlue, or every normal points sideways */
-async function loadTexture(key: string, file: string, color: boolean, normal: boolean, channel = 0): Promise<unknown | null> {
-  const blob = new Blob([await viewerBytes(key, file)], { type: 'image/png' })
-  const image: ImageBitmap = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
+function textureOf(image: ImageBitmap, color: boolean, normal: boolean, channel: number) {
   const t = new THREE.Texture(image)
   if (normal && blueEmpty(image)) t.userData.rebuildBlue = true
   t.flipY = false // glTF UVs
@@ -741,8 +788,6 @@ async function loadTexture(key: string, file: string, color: boolean, normal: bo
   t.anisotropy = 4
   t.channel = channel // the UV set it reads: 1 for a hair master's ShadowColor(UV1)
   t.needsUpdate = true
-  const dispose = t.dispose.bind(t)
-  t.dispose = () => { dispose(); image.close() }
   return t
 }
 
@@ -843,7 +888,7 @@ async function dress(root: InstanceType<typeof THREE.Object3D>, matOf: (name: st
         mat.dispose()
         kit.cosmic = kit.cosmic || Boolean(fx.GalaxyTex1)
         return own(crystalMaterial(m, { diffuse: await tex(t.DiffuseTex, true) as never, normal: await tex(t.CrystalNormal ?? t.BaseNormal ?? t.NormalMap ?? t.Normal, false, true) as never,
-          cube: await tex(t.CubeMap ?? t.ReflectTex, false) as never, base: fx.BaseTex, dia: fx.DiaColorTex, rimLine: await tex(t.RimLine, false) as never }, fx, /Masked/.test(m.BlendMode ?? ''), fxClock))
+          cube: await tex(t.CubeMap ?? t.ReflectTex, false) as never, base: fx.BaseTex, dia: fx.DiaColorTex, rimLine: await tex(t.RimLine, false) as never }, fx, /Masked/.test(m.BlendMode ?? ''), fxClock, kit.drift))
       }
       if (hairCard) return own(asHairCard(mat, baseMap, opacity))
       if (recipe === 'eye') proceduralEye(mat, m, fx)
@@ -851,7 +896,7 @@ async function dress(root: InstanceType<typeof THREE.Object3D>, matOf: (name: st
       const glow = fxGlow(m, fx, kit.effectClock ?? (kit.studio ? float(0) : undefined), kit.rates)
       if (isGalaxy(m) && (fx.GalaxyTex1 || fx.GalaxyTex2 || fx.StarTex1 || fx.StarTex2 || fx.StarTex3 || fx.StarTex4)) kit.cosmic = true
       if (isJellyGalaxy(m)) { // the game's jelly galaxy: its own unlit recipe in place of the toon one
-        const jelly = jellyGalaxyMaterial(m, baseMap, fx, opacity, /Masked/.test(m.BlendMode ?? ''), fxClock)
+        const jelly = jellyGalaxyMaterial(m, baseMap, fx, opacity, /Masked/.test(m.BlendMode ?? ''), fxClock, kit.drift)
         kit.owned.push(jelly)
         if (!Array.isArray(mesh.material)) mesh.userData.outlineFrom = jelly
         return jelly
@@ -903,15 +948,23 @@ function clipOf(idle: Idle, bin: ArrayBuffer, bones: Map<string, InstanceType<ty
   return new THREE.AnimationClip('idle', seconds, tracks)
 }
 
+/** A skinned mesh's bounds in the pose it is in, as computeBoundingBox measures them. */
+function posedBox(mesh: InstanceType<typeof THREE.Mesh>) {
+  const box = new THREE.Box3(), v = new THREE.Vector3(), point = posed(mesh)
+  for (let i = 0; i < mesh.geometry.attributes.position.count; i++) box.expandByPoint(point(i, v))
+  return box
+}
+
 /** measures the first pose and puts the camera at the game viewer's start (START); returns the framing and reset */
 function frame(root: InstanceType<typeof THREE.Object3D>, camera: InstanceType<typeof THREE.PerspectiveCamera>, controls: { target: { set: (x: number, y: number, z: number) => void }; update: () => void }) {
   root.updateMatrixWorld(true)
   const box = new THREE.Box3()
-  root.traverse((o: { isMesh?: boolean; isSkinnedMesh?: boolean; boundingBox: unknown; material: unknown }) => {
-    if (!o.isMesh) return
-    if (o.isSkinnedMesh) o.boundingBox = null // skinned bounds are cached from the bind pose: measure this pose
+  root.traverse((o: { isMesh?: boolean; isSkinnedMesh?: boolean; boundingBox: unknown; material: unknown; userData: { layerOf?: unknown } }) => {
+    if (!o.isMesh || o.userData.layerOf) return // a fur layer lies where its mesh does
     const mats = Array.isArray(o.material) ? o.material : [o.material]
-    if (mats.some((m: { visible: boolean }) => m.visible)) box.expandByObject(o)
+    const seen = mats.some((m: { visible: boolean }) => m.visible)
+    if (o.isSkinnedMesh) o.boundingBox = seen ? posedBox(o) : null // skinned bounds are cached from the bind pose: measure this pose
+    if (seen) box.expandByObject(o)
   })
   if (box.isEmpty()) box.setFromObject(root)
   const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3())

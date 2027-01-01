@@ -49,6 +49,7 @@ pub(crate) const EFFECTS: Kind = Kind {
 };
 
 impl Kind {
+    pub(crate) fn parts(&self) -> (Classes, &'static [&'static str]) { (self.classes, self.controls) } // stamp:skip
     pub(crate) fn is(&self, class: &str) -> bool {
         self.classes.contains(&class)
     }

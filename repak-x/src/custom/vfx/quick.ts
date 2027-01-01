@@ -1,59 +1,28 @@
 // repakxtra: Update VFX from a right-click: the window's run for one mod, with a progress toast, sharing the window's lock
-import { useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { emit } from '@tauri-apps/api/event'
 import { scanPending } from '../scanProgress'
 import type { useAlert } from '../../components/AlertHandler'
-import { opText, runOp } from '../opDialogs'
-import { ENCRYPTED, devSeed, mappingsChanged, rawVerdictOf, verdictLabel, verdictOf, verdictsChanged } from '../brokenMods'
-import { noticeKey, reasonHash } from '../updateDismiss'
+import { opKind, opText, runOp } from '../opDialogs'
+import { endUpdate, ENCRYPTED, mappingsChanged, rawVerdictOf, startUpdates, verdictLabel, verdictsChanged } from '../brokenMods'
 import { modKey, nameKey, renameModKey } from '../loadoutStore'
 import { renameSource } from '../nexusSource'
 import { readFilter } from './filter'
-import { fixInVfxWindow, openVfxWindow, sendReport, utocOf } from './handoff'
-import { NEVER_TOUCH, NEVER_UNSURE, plainToastError, STEPS, fixVfxMod, repairOutcome, type VfxReport } from './pipeline'
-import { claimRun, newRunToken, readKeepEncrypted, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, runLock } from './prefs'
+import { fixInUpdater, openUpdater, sendReport, utocOf } from './handoff'
+import { NEVER_TOUCH, NEVER_UNSURE, plainToastError, readAhead, readAheadDone, STEPS, fixVfxMod, isPartialRepair, repairOutcome, type VfxReport } from './pipeline'
+import { failText } from './failureText'
+import { omittedText } from './updaterText'
+import { claimRun, newRunToken, readKeepEncrypted, readNaming, readOriginals, readRepairPolicy, readSafety, releaseRun, runLock, updateFree } from './prefs'
 import { modStem } from '../loadoutIdentity'
+import { markOwn } from '../ownChanges'
+import { fileName } from './updating'
 import { RECENTLY_DELETED, openSettings } from '../showInLibrary'
 
 type Alert = ReturnType<typeof useAlert>
 let reserved = false // one right-click update at a time in this window, taken before anything is awaited
 
-// the mod a right-click update works on, by path without the extension so on and off match; its name shimmers while it runs
-let updating: string | null = null
-const watchers = new Set<() => void>()
-const fileKey = (p: string) => modStem(p.replace(/\\/g, '/')).toLowerCase()
-const setUpdating = (path: string | null) => { updating = path && fileKey(path); watchers.forEach(f => f()) }
-const watch = (f: () => void) => { watchers.add(f); return () => { watchers.delete(f) } }
-/** Whether a right-click update is working on the mod at `path` (any of its files). */
-export const useVfxUpdating = (path?: string | null) => useSyncExternalStore(watch, () => Boolean(path && updating === fileKey(path)))
-const fileName = (p: string) => p.replace(/\\/g, '/').split('/').pop() ?? p
-const nameOf = (p: string) => modStem(fileName(p)).replace(/(_\d+)?_P$/i, '')
+export const nameOf = (p: string) => modStem(fileName(p)).replace(/(_\d+)?_P$/i, '')
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
-
-/** whether the updater can update a mod (VFX, material or KO prompt); a mod that may crash for what no update rebuilds is never offered one */
-export const canUpdateVfx = (d?: { category?: string; files?: string[] } | null, path?: string) => {
-  const v = path !== undefined ? rawVerdictOf(path) : undefined
-  return !v?.offOnly && v?.kind !== 'broken' && (
-    d?.category === 'VFX' || Boolean(d?.files?.some(f => /^(mi_|wbp_battle_kill_).*\.uasset$/i.test(fileName(f)))) || v?.kind === 'vfx')
-}
-
-if (import.meta.env.DEV) {
-  console.assert(canUpdateVfx({ category: 'VFX' }) && canUpdateVfx({ category: 'Texture', files: ['Marvel\\Content\\X\\mi_Body_Glow.uasset'] }), 'VFX or a material instance')
-  console.assert(!canUpdateVfx({ category: 'Texture', files: ['a/T_Body.uasset', 'a/MI_Body.uexp', 'a/Mission_MI_01.bnk'] }) && !canUpdateVfx(undefined), 'no material instance')
-  console.assert(canUpdateVfx({ category: 'UI', files: ['Marvel/Content/Marvel/UI/Blueprints/Battle/Custom/1026/WBP_Battle_Kill_1026_V3.uasset'] }), 'a KO prompt')
-  // a mod whose notice the user dismissed is offered no more than its verdict allows: the badge goes, Turn off only stays
-  if (devSeed) {
-    const vfx = ['Marvel/Content/Marvel/VFX/Particles/NS_Hit.uasset', 'Marvel/Content/Marvel/VFX/Materials/MI_Hit.uasset']
-    const p = 'C:/G/~mods/Mesh_9999999_P.pak', b = 'C:/G/~mods/Gone_9999999_P.pak'
-    const restore = devSeed([{ path: p, kind: 'risky', reason: 'x', offOnly: true, stamp: 's' }, { path: b, kind: 'broken', reason: 'x', stamp: 'u' }],
-      { [noticeKey(p)]: { stamp: 's', kind: 'risky', reason: reasonHash('x') }, [noticeKey(b)]: { stamp: 'u', kind: 'broken', reason: reasonHash('x') } })
-    console.assert(verdictOf(p) === undefined && rawVerdictOf(p)?.offOnly === true, 'dismissed: no badge, the verdict kept')
-    console.assert(!canUpdateVfx({ category: 'Mesh', files: ['Marvel/Content/Marvel/Characters/1026/MI_Body.uasset'] }, p), 'a dismissed off-only mesh mod is never offered Update')
-    console.assert(verdictOf(b) === undefined && rawVerdictOf(b)?.kind === 'broken' && !canUpdateVfx({ category: 'VFX', files: vfx }, b), 'nor a dismissed Broken one')
-    restore()
-  }
-}
 
 /** The USMAP in use: the one set in the VFX Updater, or the newest from rivals-depot when it has none yet. */
 async function findUsmap(): Promise<string | null> {
@@ -65,38 +34,63 @@ async function findUsmap(): Promise<string | null> {
   return r.localPath
 }
 
-/** Updates one VFX mod in place, with a toast for progress and one for the result. */
-export async function updateVfxModInPlace(mod: { path: string; utoc_path?: string | null }, alert: Alert, reload: () => unknown) {
+/** An update that left nothing to say but that it is done. */
+export const cleanUpdate = (r: VfxReport) => r.status === 'fixed' && Boolean(r.placed) && !r.warnings.length && !isPartialRepair(r)
+
+type Mod = { path: string; utoc_path?: string | null }
+/** Several new mods updated in one run: the lock is held from the first to the last, and the Library reads them once. */
+export type Batch = { token: string; paths: string[]; held: boolean; read: boolean; placed: boolean; judged: boolean; own: string[] }
+export const newBatch = (mods: Mod[]): Batch => ({ token: newRunToken(), held: false, read: false, placed: false, judged: false, own: [],
+  paths: mods.filter(m => !rawVerdictOf(m.path)?.reason?.startsWith(ENCRYPTED)).map(m => m.utoc_path || utocOf(m.path)) })
+/** Ends the run, also one that stopped part-way: what it did put in place shows, and is judged again. */
+export async function endBatch(b: Batch, reload: () => unknown) {
+  try {
+    if (b.read) await readAheadDone()
+    if (b.placed) { markOwn(b.own); await emit('mods_dir_changed').catch(() => {}); await reload() }
+  } finally {
+    if (b.held) await releaseRun(b.token)
+    if (b.judged) await verdictsChanged() // after the lock: a mod whose classes are still to be read waits while it is held
+  }
+}
+
+/** Updates one VFX mod in place, with a toast for progress and one for the result. `auto` (nobody clicked): 'later' in place of asking, a clean result is the caller's to say, and so is endBatch. */
+export async function updateVfxModInPlace(mod: Mod, alert: Alert, reload: () => unknown, auto?: Batch, installedAs?: string | null): Promise<VfxReport | 'later' | undefined> {
   const name = nameOf(mod.path)
-  const open = { label: 'Open Mod Updater', onClick: () => { void openVfxWindow() } }
+  const open = { label: 'Open Mod Updater', onClick: () => openUpdater() }
   const busy = (what?: string | null) => alert.warning(`${name} was not updated`, `${what ?? 'Another mod'} is updating. Try again when it is done.`, { action: open })
   const waitForScan = () => {
     if (!scanPending()) return false
+    if (auto) return true
     alert.warning(`${name} was not updated`, 'Finish scanning mods before updating.', { action: open })
     return true
   }
-  if (waitForScan()) return
-  if (reserved) { busy(); return }
-  // repakxtra: the door first, before any dialog: a screen shake or FOV slider mod is left as it is (xtra_never_touch.rs)
+  const later = auto ? 'later' as const : undefined
+  if (waitForScan()) return later
+  if (reserved) { if (!auto) busy(); return later }
+  // repakxtra: the door first, before any dialog: a never-touch mod is left as it is (xtra_never_touch.rs)
   const answer = await invoke<{ path: string; state: string }[]>('xtra_vfx_never_touch', { modPaths: [mod.path] }).catch(() => [])
   const state = answer.find(a => a.path === mod.path)?.state ?? 'unknown' // one that cannot be told is no "no"
+  if (state === 'never' && auto) return
   if (state === 'never') { alert.info(`${name} was not updated`, NEVER_TOUCH); return }
   if (state !== 'ordinary') { alert.warning(`${name} was not updated`, NEVER_UNSURE, { action: { label: 'Try again', onClick: () => { void updateVfxModInPlace(mod, alert, reload) } } }); return }
-  if (reserved) { busy(); return }
+  if (reserved) { if (!auto) busy(); return later }
   reserved = true // asked again after the door's await, and set before the next one: a second click finds it taken
-  const token = newRunToken()
+  const token = auto?.token ?? newRunToken()
   let id: number | null = null
   const modPath = mod.utoc_path || utocOf(mod.path)
   const decryptOnly = rawVerdictOf(mod.path)?.reason?.startsWith(ENCRYPTED)
   const again = { label: 'Try again', onClick: () => { void updateVfxModInPlace(mod, alert, reload) } }
-  let changed = false
+  let changed = false, mine: string[] = []
   try {
-    const other = await runLock()
-    if (other) { busy(other.name); return } // it holds files of its own: not asked about them
+    const other = auto?.held ? null : await runLock()
+    if (other) { if (!auto) busy(other.name); return later } // it holds files of its own: not asked about them
     // asked before anything runs: the game open or the mod loaded asks and waits (opDialogs.tsx), anything else says why
     const ask = (run: boolean) => invoke('xtra_vfx_ready', { ...(decryptOnly && !readKeepEncrypted() ? { rebuild: [], decrypt: [modPath] } : { rebuild: [modPath], decrypt: [] }), run })
-    const ready = await runOp('update this mod', () => ask(false), { modes: false })
-      .catch(e => { alert.warning(`${name} was not updated`, opText(e), { action: again }); return null })
+    const ready = await (auto ? ask(false).then(() => true) : runOp('update this mod', () => ask(false), { modes: false }))
+      .catch(e => {
+        if (auto && /^(locked|loaded)$/.test(opKind(e) ?? '')) return 'later' as const // the game is open
+        alert.warning(`${name} was not updated`, opText(e), { action: again }); return null })
+    if (ready === 'later') return later
     if (!ready) return
     const paks = await invoke<string | null>('get_game_path').then(d => (d ? d.replace(/[\\/][^\\/]*$/, '') : null)).catch(() => null)
     const usmap = await findUsmap()
@@ -105,71 +99,84 @@ export async function updateVfxModInPlace(mod: { path: string; utoc_path?: strin
         { action: paks ? open : { label: 'Open Settings', onClick: () => openSettings('general') } })
       return
     }
-    if (waitForScan()) return
+    if (waitForScan()) return later
     if (!(await claimRun(token, name))) {
+      if (auto) return later
       const holder = await runLock()
       if (holder) busy(holder.name)
       else if (!waitForScan()) alert.warning(`${name} was not updated`, 'Try again when the scan finishes.', { action: open })
       return
     }
-    if (waitForScan()) return
-    const held = await ask(true).then(() => null, opText) // its files too, now that no scan reads mods
+    if (auto) auto.held = true
+    if (waitForScan()) return later
+    const refused: unknown = await ask(true).then(() => null, e => e ?? 'refused') // its files too, now that no scan reads mods
+    const held = refused ? opText(refused) : null
+    // held by the game: its end starts this again. By any other program: said, since nothing would tell when it lets go
+    if (auto && /^(locked|loaded)$/.test(opKind(refused) ?? '') && await invoke<boolean>('check_game_running').catch(() => false)) return later
     if (held) { alert.warning(`${name} was not updated`, held, { action: again }); return }
-    if (waitForScan()) return
-    setUpdating(mod.path)
+    if (waitForScan()) return later
+    mine = startUpdates([mod.path])
     id = alert.showAlert({ color: 'default', title: `Updating ${name}`, description: `${STEPS[0]}…`, isLoading: true, duration: 0, progressValue: 0 })
     const originals = readOriginals(), naming = readNaming()
+    if (auto && !auto.read && auto.paths.length > 1 && readRepairPolicy() === 'bestEffort') auto.read = await readAhead(auto.paths, { gamePaksPath: paks, usmapPath: usmap, filter: readFilter() })
     const r = await fixVfxMod({
       modPath, mainPath: mod.path, usmapPath: usmap, gamePaksPath: paks, filter: readFilter(), policy: readRepairPolicy(),
       keepName: naming === 'broken', turnOffOriginal: originals !== 'keep', trashOriginal: originals === 'trash',
       safeOff: readSafety() !== 'on' && ['broken', 'vfx', 'risky'].includes(rawVerdictOf(mod.path)?.kind ?? ''), keepEncrypted: readKeepEncrypted(),
-      decryptOnly,
-      onStep: s => { if (id !== null) alert.updateToast(id, { description: `Step ${s.step} of ${STEPS.length}: ${s.title}`, progressValue: ((s.step - 0.5) / STEPS.length) * 100 }) },
+      decryptOnly, ownFilesOnly: Boolean(auto), automatic: Boolean(auto), installedAs,
+      onStep: s => { if (id !== null) alert.updateToast(id, { description: `${s.title}…`, progressValue: ((s.step - 0.5) / STEPS.length) * 100 }) },
     })
     if (r.status === 'fixed' && r.placed) {
       // a new name (_UPDATED) moves the loadouts that held the original; with the name kept they already hold the update
       renameModKey(modKey(r.placed.source), modKey(r.placed.fixed))
       renameSource(nameKey(r.placed.source), nameKey(r.placed.fixed), nameKey(r.placed.original)) // its Nexus source on the update and the kept original
-      await emit('mods_dir_changed').catch(() => {})
-      await reload()
+      const own = [r.placed.source, r.placed.fixed, r.placed.original]
+      if (auto) auto.own.push(...own)
+      else { markOwn(own); await emit('mods_dir_changed').catch(() => {}); await reload() }
     }
-    if (r.decrypted) await emit('mods_dir_changed').catch(() => {})
+    if (auto) auto.placed ||= Boolean(r.placed || r.decrypted)
+    else if (r.decrypted) await emit('mods_dir_changed').catch(() => {})
     // its Needs update flag goes, or reads Waiting for mappings (xtra_broken.rs, its Outcome kept by the pipeline)
     changed = r.status !== 'cancelled'
     if (id !== null) alert.dismissAlert(id)
     id = null
     if (r.status === 'refused') alert.showAlert({ color: 'warning', duration: 0, title: `${name} was not updated`, description: r.error, ...(r.never ? {} : { action: again }) })
-    else resultToast(r, name, alert, mod.path)
+    else if (!auto || !(cleanUpdate(r) || (r.status === 'nothing' && !r.turnedOff && !r.offError))) resultToast(r, name, alert, mod.path)
+    return r
   } finally {
-    setUpdating(null)
+    mine.forEach(p => endUpdate(p, changed))
     if (id !== null) alert.dismissAlert(id)
-    await releaseRun(token)
+    if (auto) auto.judged ||= changed
+    else await releaseRun(token)
     reserved = false
-    if (changed) await verdictsChanged() // after the lock: a mod whose classes are still to be read waits while it is held
+    if (!auto) {
+      updateFree()
+      if (changed) await verdictsChanged() // after the lock, as in endBatch
+    }
   }
 }
 
-/** The result, as a new toast: Show report keeps every warning and asset one click away (the VFX Updater shows it). */
-function resultToast(r: VfxReport, name: string, alert: Alert, path: string) {
-  const show = { label: 'Show report', onClick: () => { sendReport(r); void openVfxWindow() } }
+/** The result, as a new toast. Show report keeps every warning and asset one click away (the VFX Updater shows it), and a clean update has nothing to report. */
+export function resultToast(r: VfxReport, name: string, alert: Alert, path: string) {
+  const show = { label: 'Show report', onClick: () => { sendReport(r); openUpdater() } }
   if (r.decrypted) {
     alert.showAlert({ color: 'success', duration: 6000, title: `Decrypted: ${name}`, description: "The game's Season 11 check can read it now. The encrypted copy is kept for 7 days in", link: RECENTLY_DELETED })
   } else if (r.status === 'fixed' && r.placed) {
-    const warned = r.warnings.length, left = r.counts.left
-    const where = left ? 'The original is off and kept for a full update later.' : r.placed.trashed ? 'The original is in Recently deleted.' : r.placed.turnedOff ? 'The original is off.' : ''
+    const warned = r.warnings.length, partial = isPartialRepair(r)
+    const where = r.counts.left ? 'The original is off and kept for a full update later.' : r.placed.trashed ? 'The original is in' : r.placed.turnedOff ? 'The original is off.' : ''
+    const clean = !warned && !partial
     alert.showAlert({
-      color: warned || left || r.counts.ownGame ? 'warning' : 'success', duration: warned || left || r.counts.ownGame ? 0 : 6000, title: `${repairOutcome(r)}: ${name}`, action: show, link: !left && r.placed.trashed ? RECENTLY_DELETED : undefined,
+      color: clean ? 'success' : 'warning', duration: clean ? 6000 : 0, title: clean ? `Updated ${name}` : `${repairOutcome(r)}: ${name}`, action: clean ? undefined : show, link: r.placed.trashed && !r.counts.left ? RECENTLY_DELETED : undefined,
       description: [
-        r.counts.updated ? `Rebuilt ${plural(r.counts.updated, 'asset')}.` : '',
-        left ? `Left out ${plural(left, 'Niagara file')} made for an older game build, so those effects show their usual colors.` : '',
-        r.counts.ownGame ? `${plural(r.counts.ownGame, 'Niagara file')} could not be carried and ${r.counts.ownGame === 1 ? 'shows' : 'show'} the game's own colors.` : '',
+        !clean && r.counts.updated ? `Rebuilt ${plural(r.counts.updated, 'asset')}.` : '',
+        omittedText(r.counts),
         r.gray ? `${plural(r.gray, 'material')} may show gray in the game.` : '',
-        where, warned ? `${plural(warned, 'warning')} in the report.` : '',
+        warned ? `${plural(warned, 'warning')} in the report.` : '', where,   // last: its link ends the sentence
       ].filter(Boolean).join(' '),
     })
   } else if (r.status === 'mappings') {
     alert.showAlert({ color: 'default', duration: 0, title: `${name} is waiting for game mappings`, description: 'Mappings usually arrive within 24 hours of a game update. The mod was not changed.',
-      action: { label: 'Open Mod Updater', onClick: () => { void fixInVfxWindow([path], false) } } })
+      action: { label: 'Open Mod Updater', onClick: () => { fixInUpdater([path], false) } } })
   } else if (r.status === 'nothing' && r.offError) {
     alert.showAlert({ color: 'warning', duration: 0, title: `${name} could not be turned off`, description: `${plainToastError(r.error ?? '')} Safety could not turn it off (${r.offError.replace(/[.!]?\s*$/, '')}), so it is still on.` })
   } else if (r.status === 'nothing') {
@@ -177,7 +184,8 @@ function resultToast(r: VfxReport, name: string, alert: Alert, path: string) {
       description: `${plainToastError(r.error ?? '')}${r.turnedOff ? ' It is off now, so it cannot crash the game.' : ''}` })
   } else {
     // a problem is yellow, never red
-    alert.showAlert({ color: 'warning', duration: 0, title: `${name} was not updated`, description: `${plainToastError(r.error ?? 'Something went wrong.')} It stays as it was.`, action: show })
+    const why = failText(r)
+    alert.showAlert({ color: 'warning', duration: 0, title: `${name} was not updated`, description: `${why.text}${why.help ? ' Look for a newer version from its author.' : ''}`, action: { ...show, label: 'Show' } })
   }
 }
 

@@ -41,7 +41,7 @@ pub fn stamp(path: &Path) -> Option<FileStamp> {
 }
 
 const CHANGED: &str = "The installed mod changed. Check the Library and try again.";
-const SHARED: &str = "Another copy could share this mod's files. Check the Library before replacing it.";
+pub(crate) const SHARED: &str = "This mod has two copies with the same name. Delete one copy first, then replace the other.";
 
 #[derive(Clone, Debug)]
 pub struct Guard {
@@ -83,7 +83,7 @@ impl Guard {
             Ok(())
         };
         verify()?;
-        crate::xtra_bundle::replace_verified(moves, &owned, &verify)
+        crate::xtra_bundle::replace_verified(moves, &owned, &verify).map(|_| ())
     }
 }
 

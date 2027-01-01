@@ -2,7 +2,7 @@
 import * as THREE from 'three/webgpu'
 import {
   float, vec2, vec3, vec4, texture, uv, dot, max, pow, saturate, mix, smoothstep, step, normalize, reflect, abs, atan, clamp,
-  floor, fract, time, cameraPosition, positionWorld, positionLocal, normalLocal, normalWorld, normalView, positionView, tangentWorld, luminance, normalMap, uniform, attribute,
+  floor, fract, time, cameraPosition, positionWorld, positionLocal, normalLocal, normalWorld, normalView, positionView, tangentWorld, luminance, normalMap, uniform, attribute, userData,
 } from 'three/tsl'
 import { maskClip, num, vec, col, galaxyLayer, normalTex, CHARACTER, NO_RIM, type Mat, type Tex, type Node, type Kit } from './toon'
 
@@ -84,7 +84,7 @@ export const isEyeShadow = (m: Mat) => /fakeeyeshadow/i.test(m.Parent ?? '')
 export const isEyeGlint = (m: Mat) => /eyes?highlight|simpleglass.*eye/i.test(m.Parent ?? '')
 
 /** the crystal master: lit like a plain surface, with cube-map and rim glints scaled by the brightness mask; no refraction, as the master has none */
-export function crystalMaterial(m: Mat, t: { diffuse: Tex; normal: Tex; cube: Tex; base: Tex; dia: Tex; rimLine: Tex }, fx: Record<string, Tex>, masked: boolean, clock?: Node) {
+export function crystalMaterial(m: Mat, t: { diffuse: Tex; normal: Tex; cube: Tex; base: Tex; dia: Tex; rimLine: Tex }, fx: Record<string, Tex>, masked: boolean, clock?: Node, drift?: Set<number>) {
   const mat = new THREE.MeshStandardNodeMaterial()
   if (t.normal) mat.normalNode = normalMap(normalTex(t.normal), uniform(new THREE.Vector2(1, -1)))
   const V = normalize(cameraPosition.sub(positionWorld)), N = normalWorld
@@ -113,7 +113,7 @@ export function crystalMaterial(m: Mat, t: { diffuse: Tex; normal: Tex; cube: Te
   const e = num(m, ['EmissionWeight'], 0.4), hi = num(m, ['Cyr_Base_High'], e), lo = num(m, ['Cyr_Base_Low'], e)
   const bright = pow(max(mask.g, 1e-8), num(m, ['Cyr_DarkNum'], 0.5)).mul(hi).add(lo)
   let glow: Node = albedo.add(extra.mul(bright))
-  if (fx.GalaxyTex1) glow = glow.add(galaxyLayer(m, fx, clock))
+  if (fx.GalaxyTex1) glow = glow.add(galaxyLayer(m, fx, clock, drift))
   mat.emissiveNode = glow
   if (masked) { mat.opacityNode = d.a; mat.alphaTest = maskClip(m) }
   mat.mrtNode = CHARACTER
@@ -254,18 +254,21 @@ export function furShells(kit: Kit, mesh: InstanceType<typeof THREE.Mesh>, m: Ma
   pattern.needsUpdate = true
   const len = num(m, ['FurLength'], 3) * 0.01, tile = vec(m, ['UV_Scale'], [11, 11])
   const skinned = (mesh as { isSkinnedMesh?: boolean }).isSkinnedMesh
+  // one material for every layer, its height and cut-off read from the layer: a material each had three build the same shader twelve times
+  const mat = make()
+  mat.positionNode = positionLocal.add(normalLocal.mul((ldtg ? texture(ldtg, uv()).r : float(1)).mul(userData('furHeight', 'float'))))
+  mat.opacityNode = texture(pattern, uv().mul(vec2(tile[0], tile[1]))).r
+  mat.alphaTestNode = userData('furCut', 'float')
+  mat.userData.fire = true // casts no shadow
+  kit.owned.push(mat)
   for (let i = 1; i <= FUR_LAYERS; i++) {
-    const t = i / FUR_LAYERS, mat = make()
-    mat.positionNode = positionLocal.add(normalLocal.mul((ldtg ? texture(ldtg, uv()).r : float(1)).mul(len * t)))
-    mat.opacityNode = texture(pattern, uv().mul(vec2(tile[0], tile[1]))).r
-    mat.alphaTest = t * 0.9
-    mat.userData.fire = true // casts no shadow
+    const t = i / FUR_LAYERS
     const shell = skinned ? new THREE.SkinnedMesh(mesh.geometry, mat) : new THREE.Mesh(mesh.geometry, mat)
     if (skinned) shell.bind(mesh.skeleton, mesh.bindMatrix)
     shell.position.copy(mesh.position); shell.quaternion.copy(mesh.quaternion); shell.scale.copy(mesh.scale)
     shell.frustumCulled = false
+    Object.assign(shell.userData, { furHeight: len * t, furCut: t * 0.9, layerOf: mesh })
     mesh.parent.add(shell)
-    kit.owned.push(mat)
   }
 }
 

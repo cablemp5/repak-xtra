@@ -8,6 +8,9 @@ mirror.setAttribute('aria-hidden', 'true')
 mirror.style.cssText = 'position:fixed;top:0;left:0;visibility:hidden;overflow:hidden;pointer-events:none'
 const marker = document.createElement('span')
 marker.textContent = String.fromCharCode(0x200b) // zero width: the caret's spot, one line tall
+// the text node and the marker stay in place: only their text and style change, so typing never wakes what watches the page for new parts
+const copy = document.createTextNode('')
+mirror.append(copy, marker)
 document.body.append(caret, mirror)
 
 type Field = HTMLInputElement | HTMLTextAreaElement
@@ -53,16 +56,16 @@ function place() {
   // the whole text is mirrored, so a centered line sits where the field's does; a marker mid-text would add a line break
   const text = el.type === 'password' ? String.fromCharCode(0x2022).repeat(el.value.length) : el.value
   const start = el.selectionStart
-  mirror.textContent = text
+  copy.data = text
+  marker.style.display = start < text.length ? 'none' : ''
   let left: number, top: number, line: number
   if (start < text.length) {
     const range = document.createRange()
-    range.setStart(mirror.firstChild!, start)
+    range.setStart(copy, start)
     const at = range.getClientRects()[0] ?? range.getBoundingClientRect()
     const m = mirror.getBoundingClientRect()
     left = at.left - m.left; top = at.top - m.top; line = at.height
   } else {
-    mirror.append(marker)
     left = marker.offsetLeft; top = marker.offsetTop; line = marker.offsetHeight
   }
 

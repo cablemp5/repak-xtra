@@ -130,6 +130,19 @@ pub(crate) fn galacta_on(mods: &Path) -> bool {
     find_enabled_loader(mods, GALACTA_STEM).is_some()
 }
 
+/// Whether the game loads a Project Galacta, which checks the other mods: in ~mods or right in Paks. One that cannot be read now counts while its name says so, a renamed one is told by what is in it.
+pub(crate) fn galacta_checks_mods(mods: &Path) -> bool {
+    let beside = mods.parent().into_iter().flat_map(|p| walkdir::WalkDir::new(p).max_depth(1));
+    walkdir::WalkDir::new(mods).into_iter().chain(beside).flatten().any(|e| {
+        let n = e.file_name().to_string_lossy().to_lowercase();
+        let named = n.contains("projectgalacta");
+        // a loader's .utoc is far under 1 MB, and the game's own are not read
+        let utoc = || Some(e.path().with_extension("utoc")).filter(|u| fs::metadata(u).is_ok_and(|m| m.is_file() && (named || m.len() < 1 << 20)));
+        e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("pak")) && !n.contains("projectsigeon") && !e.file_type().is_dir()
+            && utoc().is_some_and(|u| crate::xtra_lock::may_be_loader(&u) && (named || crate::xtra_lock::holds_loader(e.path())))
+    })
+}
+
 /// The bundled loader or bypass, or an older bypass release.
 fn is_ours(b: &[u8]) -> bool {
     b == LOADER_BYTES || b == BYPASS_BYTES || is_old_bypass(b)
@@ -317,9 +330,9 @@ fn find_enabled_loader(mods: &Path, stem: &str) -> Option<PathBuf> {
         let name = stem.trim_start_matches('!').split('_').next()?.to_ascii_lowercase();
         fs::read_dir(paks).ok()?.flatten().find(|entry| {
             let path = entry.path();
-            path.is_file()
-                && path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("pak"))
+            path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("pak"))
                 && path.file_stem().is_some_and(|s| s.to_string_lossy().to_ascii_lowercase().contains(&name))
+                && path.is_file()
         }).map(|_| paks.to_path_buf())
     })
 }
@@ -438,8 +451,8 @@ async fn latest_release(app: Option<&AppHandle>) -> Result<Release, String> {
     // Cached per tag: checking again or installing after a check downloads nothing new
     let cache = setup_dir().join(format!("galacta-{}.zip", tag.replace(|c: char| !c.is_ascii_alphanumeric() && c != '.', "_")));
     // a cached file that is not a whole zip (the app closed mid-write), or not the release's file, is downloaded again
-    let zip = match fs::read(&cache).ok().filter(|b| zip_files(b).is_ok() && digest_matches(digest, b)) {
-        Some(b) => b,
+    let files = match fs::read(&cache).ok().and_then(|b| cached_files(digest, &b)) {
+        Some(files) => files,
         None => {
             let mut resp = client.get(&url).header("User-Agent", "repakxtra").send().await
                 .and_then(|r| r.error_for_status()).map_err(|e| format!("Download failed: {e}"))?;
@@ -455,17 +468,22 @@ async fn latest_release(app: Option<&AppHandle>) -> Result<Release, String> {
                     tell(app, "download", done, total);
                 }
             }
-            zip_files(&b)?;
+            let files = zip_files(&b)?;
             if !digest_matches(digest, &b) {
                 return Err(format!("The Project Galacta {tag} download does not match the checksum GitHub lists for it, so nothing was installed. Try again."));
             }
             let _ = fs::create_dir_all(setup_dir());
             let _ = fs::write(&cache, &b);
-            b
+            files
         }
     };
     Ok((tag, json["published_at"].as_str().unwrap_or("").to_string(), json["body"].as_str().unwrap_or("").to_string(),
-        json["html_url"].as_str().unwrap_or("").to_string(), zip))
+        json["html_url"].as_str().unwrap_or("").to_string(), files))
+}
+
+/// A cached release zip's files, or None when it is not the release's file or not a whole zip. The digest goes first: it unpacks nothing.
+fn cached_files(digest: Option<&str>, zip: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
+    if digest_matches(digest, zip) { zip_files(zip).ok() } else { None }
 }
 
 /// Its folder and main file, on or under any off name. None when only the .utoc is left: the game mounts a mod by its main file.
@@ -475,10 +493,10 @@ fn galacta_local(mods: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((dir, main))
 }
 
-/// (tag, published, notes, page, zip)
-type Release = (String, String, String, String, Vec<u8>);
+/// (tag, published, notes, page, the files `zip_files` took from its zip)
+type Release = (String, String, String, String, Vec<(String, Vec<u8>)>);
 
-fn galacta_status(mods: &Path, release: Option<Release>) -> Result<GalactaStatus, String> {
+fn galacta_status(mods: &Path, release: Option<&Release>) -> Result<GalactaStatus, String> {
     let (dir, file) = galacta_local(mods).unzip();
     let mut s = GalactaStatus {
         installed: dir.as_ref().map(|d| d.display().to_string()),
@@ -487,10 +505,9 @@ fn galacta_status(mods: &Path, release: Option<Release>) -> Result<GalactaStatus
         latest: None, published: None, notes: None, url: None, up_to_date: None,
         other_loader: find_enabled_loader(mods, OTHER_LOADER).map(|_| "Another mod loader".to_string()),
     };
-    if let Some((tag, published, notes, url, zip)) = release {
-        let files = zip_files(&zip)?;
-        s.up_to_date = dir.as_ref().map(|d| matches(d, &files));
-        (s.latest, s.published, s.notes, s.url) = (Some(tag), Some(published), Some(notes), Some(url));
+    if let Some((tag, published, notes, url, files)) = release {
+        s.up_to_date = dir.as_ref().map(|d| matches(d, files));
+        (s.latest, s.published, s.notes, s.url) = (Some(tag.clone()), Some(published.clone()), Some(notes.clone()), Some(url.clone()));
     }
     Ok(s)
 }
@@ -500,7 +517,7 @@ fn galacta_status(mods: &Path, release: Option<Release>) -> Result<GalactaStatus
 pub async fn setup_galacta_status(online: bool, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<GalactaStatus, String> {
     let mods = state.lock().unwrap().game_path.clone();
     let release = if online { Some(latest_release(None).await?) } else { None };
-    galacta_status(&mods, release)
+    galacta_status(&mods, release.as_ref())
 }
 
 /// Installs the latest release into `folder` (a ~mods subfolder; empty = ~mods itself, or where it already is).
@@ -516,7 +533,6 @@ pub async fn setup_galacta_install(app: AppHandle, folder: Option<String>, state
         return Err("Set the game mods path in Settings first".into());
     }
     let release = latest_release(Some(&app)).await?;
-    let files = zip_files(&release.4)?;
     tell(Some(&app), "install", 0, 0);
     if crate::xtra_lock::game_open() { // the download took a while
         return Err("Marvel Rivals is running. Close it first.".into());
@@ -527,12 +543,43 @@ pub async fn setup_galacta_install(app: AppHandle, folder: Option<String>, state
         Some(f) => return Err(format!("\"{f}\" is not a folder inside the mods folder")),
         None => find_galacta(&mods).unwrap_or_else(|| mods.clone()),
     };
-    install_galacta(&mods, &target, &files, &setup_dir().join("backup"))?;
-    galacta_status(&mods, Some(release)) // not asked for again: a dropped connection would call a finished install failed
+    install_galacta(&mods, &target, &release.4, &setup_dir().join("backup"))?;
+    galacta_status(&mods, Some(&release)) // not asked for again: a dropped connection would call a finished install failed
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn project_galacta_is_told_by_its_name_and_what_it_holds() {
+        let menu = "Marvel/Content/Marvel/UI/WBP_Galacta.uasset";
+        let (mods, paks) = ("~mods/Sub/Deeper", ".");
+        for (at, name, utoc, on) in [
+            (mods, "!ProjectGalacta_9999999_P.pak", Some(menu), true),
+            (mods, "ProjectGalacta_9999999_P.pak", Some(menu), true),
+            (paks, "PROJECTGALACTA (1).pak", Some(menu), true),
+            (mods, "ProjectGalacta_9999999_P.pak", Some("unreadable"), true),
+            (mods, "ProjectGalacta_9999999_P.bak_repak", Some(menu), false),
+            (mods, "ProjectGalacta_9999999_P.pak", None, false),
+            (paks, "ProjectGalactaCompatibilityPatch.pak", None, false),
+            (paks, "ProjectGalactaCompatibilityPatch.pak", Some("Marvel/Content/Marvel/Other.uasset"), false),
+            (mods, "Some other mod_P.pak", Some("Marvel/Content/Marvel/Other.uasset"), false),
+            (mods, "zzMine_9999999_P.pak", Some(menu), true),
+            (paks, "zzMine_9999999_P.pak", Some(menu), true),
+            (mods, "zzMine_9999999_P.bak_repak", Some(menu), false),
+            (mods, "zzMine_9999999_P.pak", Some("unreadable"), false),
+            (mods, "!ProjectSigeon_9999999_P.pak", Some(menu), false),
+        ] {
+            let t = tempfile::tempdir().unwrap();
+            let (game, dir) = (t.path().join("Paks"), t.path().join("Paks").join(at));
+            std::fs::create_dir_all(game.join("~mods")).unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(name), "pak").unwrap();
+            if let Some(files) = utoc { std::fs::write(dir.join(name).with_extension("utoc"), files).unwrap(); }
+            println!("R {name} {utoc:?} in {at}: {}", super::galacta_checks_mods(&game.join("~mods")));
+            assert!(super::galacta_checks_mods(&game.join("~mods")) == on, "{name} {utoc:?} in {at}");
+        }
+    }
+
     #[test]
     fn a_galacta_download_must_match_githubs_checksum() {
         let zip = b"release bytes";
@@ -679,6 +726,18 @@ mod tests {
     }
 
     #[test]
+    fn a_cached_release_is_used_only_when_whole_and_the_releases_own() {
+        let zip = release_zip(b"v2");
+        let sum = |b: &[u8]| format!("sha256:{}", sha256(b));
+        assert_eq!(cached_files(Some(&sum(&zip)), &zip), Some(zip_files(&zip).unwrap()));
+        assert_eq!(cached_files(None, &zip), Some(zip_files(&zip).unwrap()), "no digest listed");
+        assert_eq!(cached_files(Some(&sum(b"another")), &zip), None);
+        let cut = &zip[..zip.len() / 2];
+        assert_eq!(cached_files(Some(&sum(cut)), cut), None, "damaged, even with a digest that fits");
+        assert_eq!(cached_files(None, cut), None);
+    }
+
+    #[test]
     fn loaders_cannot_be_installed_together() {
         let root = tempfile::tempdir().unwrap();
         let other = "!ProjectSigeon_9999999_P";
@@ -793,7 +852,7 @@ mod tests {
         assert_eq!(find_galacta(&mods), Some(mods.clone()), "moved to the folder asked for");
         assert!(!sub.join(format!("{GALACTA_STEM}.bak_repak")).exists(), "the old copy left its folder");
         assert!(matches(&mods, &files));
-        let s = galacta_status(&mods, Some(("v2".into(), String::new(), String::new(), String::new(), release_zip(b"v2")))).unwrap();
+        let s = galacta_status(&mods, Some(&("v2".into(), String::new(), String::new(), String::new(), files.clone()))).unwrap();
         assert_eq!((s.disabled, s.up_to_date, s.latest.as_deref()), (false, Some(true), Some("v2")));
         assert!(install_galacta(&mods, &std::env::temp_dir(), &files, &mods.join("backups")).is_err(), "never outside the mods folder");
         assert!(zip_files(b"not a zip").is_err());

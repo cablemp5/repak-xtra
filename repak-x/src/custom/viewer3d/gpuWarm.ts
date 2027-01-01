@@ -114,11 +114,19 @@ export const gpuDevice = () => sharedDevice ??= (async () => {
   if (!adapter) return undefined
   const device = await adapter.requestDevice({ requiredFeatures: [...adapter.features] }) // as three asks for its own
   record(device)
-  made.clear()
-  held.length = 0
+  forget()
   void device.lost.then(() => { sharedDevice = null })
   return device
 })().catch(() => { sharedDevice = null; return undefined })
+
+const forget = () => { made.clear(); held.length = 0 }
+let drops = 0
+/** Lets the pipelines kept ready go, and ends the warm-ups under way: the next draw or warm-up makes them again. */
+export const dropWarm = () => { drops++; forget() }
+
+/** Whether a warm-up may go on: nothing was let go since it began, and the device is still the one in use. */
+const wanted = (since: number, device: Device) => since === drops && raw === device
+const keep = (pipeline: object, since: number, device: Device) => { if (wanted(since, device)) held.push(pipeline) }
 
 /** The coming draw's pipelines are recorded as `draw`'s until savePipelines. */
 export const recordDraw = (draw: Draw) => { recording = draw }
@@ -128,13 +136,14 @@ const due = (only?: Draw) => [...recipes].reverse().filter(([json, r]) => !made.
 
 /** Makes recorded pipelines not made yet, newest first: all at once, or with `busy` CHUNK at a time until it says true. */
 export async function warmPipelines(only?: Draw, busy?: () => boolean) {
+  const since = drops
   await Promise.all([load(), gpuDevice()])
   const device = raw
-  if (!device) return
+  if (!device || !wanted(since, device)) return
   const modules = new Map<string, object>()
   const todo = due(only), step = busy ? CHUNK : todo.length
   for (let i = 0; i < todo.length; i += step) {
-    if (busy?.()) return
+    if (busy?.() || !wanted(since, device)) return
     device.pushErrorScope('validation')
     let chunk: Promise<void>[]
     try {
@@ -142,7 +151,7 @@ export async function warmPipelines(only?: Draw, busy?: () => boolean) {
         if (made.has(json)) return [] // another warm-up made it meanwhile
         made.add(json)
         const d = rebuild(device, json, modules)
-        return d ? [(r.kind === 'render' ? device.createRenderPipelineAsync(d) : device.createComputePipelineAsync(d)).then(p => { held.push(p) }, () => undefined)] : []
+        return d ? [(r.kind === 'render' ? device.createRenderPipelineAsync(d) : device.createComputePipelineAsync(d)).then(p => keep(p, since, device), () => undefined)] : []
       })
     } finally {
       void device.popErrorScope().catch(() => undefined)
@@ -174,10 +183,10 @@ if (import.meta.env.DEV) {
     createRenderPipelineAsync: async (d: Desc) => d, createComputePipeline: (d: Desc) => d, createComputePipelineAsync: async (d: Desc) => d,
     pushErrorScope: () => undefined, popErrorScope: async () => null,
   } as unknown as Device
-  const keep = { raw, recording, recipes: [...recipes], codes: [...codes] }
+  const before = { raw, recording, recipes: [...recipes], codes: [...codes], held: [...held], made: [...made] }
   record(fake)
   fake.createRenderPipeline({ label: 'other', vertex: { module: fake.createShaderModule({ code: '@vertex fn o() {}' }), entryPoint: 'o' } })
-  console.assert(recipes.size === keep.recipes.length, 'gpuWarm: a pipeline made outside a preview draw is not recorded')
+  console.assert(recipes.size === before.recipes.length, 'gpuWarm: a pipeline made outside a preview draw is not recorded')
   recordDraw('still')
   fake.createRenderPipeline({ label: 'still', vertex: { module: fake.createShaderModule({ code: '@vertex fn s() {}' }), entryPoint: 's' } })
   recordDraw('dance')
@@ -190,8 +199,18 @@ if (import.meta.env.DEV) {
   console.assert(JSON.stringify(again) === JSON.stringify({ layout, vertex, primitive: { topology: 'triangle-list' } }), 'gpuWarm: a recorded pipeline is made again with the same shader, layout, and state, without its label')
   codes.delete(JSON.parse(json).vertex.module.$code)
   console.assert(rebuild(raw!, json, new Map()) === null, 'gpuWarm: a recipe whose shader was not kept is skipped')
-  raw = keep.raw
-  recording = keep.recording
-  recipes.clear(); keep.recipes.forEach(([k, v]) => recipes.set(k, v))
-  codes.clear(); keep.codes.forEach(([k, v]) => codes.set(k, v))
+  const since = drops, device = raw!, had = held.length
+  keep({}, since, device)
+  console.assert(held.length === had + 1, 'gpuWarm: a finished pipeline is kept')
+  dropWarm()
+  keep({}, since, device)
+  console.assert(held.length === 0 && !wanted(since, device), 'gpuWarm: a pipeline that finishes after the game started is not kept')
+  record({ ...fake } as Device)
+  keep({}, drops, device)
+  console.assert(held.length === 0, 'gpuWarm: nor one of a device that is gone')
+  held.push(...before.held); before.made.forEach(m => made.add(m))
+  raw = before.raw
+  recording = before.recording
+  recipes.clear(); before.recipes.forEach(([k, v]) => recipes.set(k, v))
+  codes.clear(); before.codes.forEach(([k, v]) => codes.set(k, v))
 }

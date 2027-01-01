@@ -1,7 +1,7 @@
 // Asset Explorer — one browsable tree over every asset in every installed mod.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useDebounce } from 'use-debounce'
+import { useDebounce } from '../../hooks/useDebounce'
 import { emitTo, listen } from '@tauri-apps/api/event'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -74,7 +74,7 @@ export default function AssetExplorerPanel() {
 
     const [viewMode, setViewMode] = useState<ViewMode>('tree')
     const [rawQuery, setRawQuery] = useState('')
-    const [query] = useDebounce(rawQuery, 180)
+    const query = useDebounce(rawQuery, 180)
     const [kinds, setKinds] = useState<Set<AssetKindId>>(new Set())
     const [modFilter, setModFilter] = useState<Set<string>>(new Set())
     const [showDisabled, setShowDisabled] = useState(false)

@@ -297,8 +297,50 @@ def ask(server, line, timeout):
         _ASKING.pop()
 
 
+# ---------- the app's own reader (xtra_preview_read.rs), asked before Cue4Export ----------
+READER = os.environ.get("REPAKXTRA_READER", "")   # "<port>:<token>" while the app answers this run
+_PLAIN = set()   # mod folders mounted as they were shipped: a repacked one is always Cue4Export's
+
+
+def _ask_app(request):
+    port, token = READER.split(":")
+    with socket.create_connection(("127.0.0.1", int(port)), timeout=5) as s:
+        s.settimeout(120)
+        s.sendall((json.dumps({"token": token, **request}) + "\n").encode("utf-8"))
+        return s.makefile("r", encoding="utf-8").readline().strip()
+
+
+def read_by_app(exe, spec, split):
+    """The spec answered by the app, its files and its result as Cue4Export writes them. False: Cue4Export has to."""
+    global READER
+    if not READER or split is None or str(exe) != str(CUE) or any(p not in _PLAIN for p in split[1]):
+        return False
+    cfg = json.loads(split[0])
+    try:
+        answer = _ask_app({"spec": str(spec), "extra": split[1], "paks": cfg.get("paks"), "usmap": cfg.get("usmap")})
+    except (OSError, ValueError) as e:
+        answer = f"NO {e}"
+        try:   # Cue4Export answers from here on: the app must not still be writing the same files
+            _ask_app({"stop": True})
+        except (OSError, ValueError):
+            pass
+        READER = ""
+    if answer != "DONE":
+        print(f"# app reader: {Path(spec).stem}: {answer[3:] or 'no answer'}", file=sys.stderr, flush=True)
+    return answer == "DONE"
+
+
+_EXPORTER = threading.Lock()   # Cue4Export answers one request at a time, the app several
+
+
 def run_spec(exe, spec, config, timeout):
     split = split_config(config)
+    if not read_by_app(exe, spec, split):
+        with _EXPORTER:
+            run_exporter(exe, spec, config, timeout, split)
+
+
+def run_exporter(exe, spec, config, timeout, split):
     if split is None or str(exe) in _no_serve:
         return _kit_run_spec(exe, spec, config, timeout)
     text, extra = split
@@ -330,6 +372,11 @@ def run_spec(exe, spec, config, timeout):
 def close_exporters():
     """The kit's (each mod's own exporters end), and the shared one lets go of the mod's files, which are deleted next:
     MOUNT with no folders. One that does not answer, or a timeout while waiting on one, ends it."""
+    if READER:
+        try:
+            _ask_app({"close": True})
+        except (OSError, ValueError) as e:
+            print(f"# app reader: close: {e}", file=sys.stderr, flush=True)
     _kit_close_exporters()
     for key, s in list(_SHARED.items()):
         if _ASKING or s["server"][0].poll() is not None:   # a timeout while waiting on one: every shared exporter ends
@@ -382,42 +429,28 @@ def vanilla_vectors(work, mis):
     cfg = json.loads((work / "config.json").read_text(encoding="utf-8"))
     usmap = Path(cfg.get("usmap") or "")
     mappings = f"{usmap.name}|{usmap.stat().st_size}|{usmap.stat().st_mtime_ns}" if usmap.is_file() else ""
-    # per game version and mappings: other mappings may read the same instance differently
-    cache = vanilla_dir(work) / "vfx_vectors" / hashlib.sha1(mappings.encode()).hexdigest()[:12]
-    entry = lambda g: cache / (hashlib.sha1(g.encode()).hexdigest()[:20] + ".json")
-    todo = [g for g in mis if not entry(g).exists()]
+    # per game version and mappings (others may read an instance differently), a line each: hundreds of small files are slow
+    cache = vanilla_dir(work) / "vfx_vectors" / (hashlib.sha1(mappings.encode()).hexdigest()[:12] + ".jsonl")
+    known = {}
+    for line in cache.read_text(encoding="utf-8", errors="replace").splitlines() if cache.is_file() else ():
+        try:
+            path, vectors = json.loads(line)
+        except ValueError:   # a line cut off by an ended run: that instance is read again
+            continue
+        known[path] = vectors
+    todo = [g for g in mis if g not in known]
     if todo:
         cfg.pop("extra_paks", None)
         (work / "vanilla.json").write_text(json.dumps(cfg), encoding="utf-8")
-        out = export_vectors(work, todo, "vfx_vanilla", work / "vfx_vanilla", "vanilla.json")
-        cache.mkdir(parents=True, exist_ok=True)
-        for g in todo:
-            f = content_file(out, g, ".json")
-            found = f.exists()
-            vecs = [[p, n, i, rgb] for (p, n, i), rgb in mi_vectors_file(f).items()] if found else []
-            tmp = entry(g).with_suffix(".tmp")
-            tmp.write_text(json.dumps({"path": g, "found": found, "vectors": vecs}), encoding="utf-8")
-            os.replace(tmp, entry(g))
-    out = {}
-    for g in mis:
-        try:
-            data = json.loads(entry(g).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        out.update({(p, n, i): tuple(rgb) for p, n, i, rgb in data["vectors"]})
-    return out
-
-
-def mi_vectors_file(f):
-    """mi_vectors of one exported JSON file."""
-    out = {}
-    data = json.loads(f.read_text(encoding="utf-8"))
-    for obj in data if isinstance(data, list) else []:
-        for v in obj.get("Properties", {}).get("VectorParameterValues", []):
-            c, info = v.get("ParameterValue") or {}, v["ParameterInfo"]
-            if not NOT_COLOR.search(info["Name"]):
-                out[obj.get("Package"), info["Name"], info.get("Index", -1)] = (c.get("R", 0.0), c.get("G", 0.0), c.get("B", 0.0))
-    return out
+        found = {}
+        for (p, n, i), rgb in mi_vectors(export_vectors(work, todo, "vfx_vanilla", work / "vfx_vanilla", "vanilla.json")).items():
+            found.setdefault(p.lower(), []).append([p, n, i, rgb])
+        fresh = {g: found.get(g.lower(), []) for g in todo}
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        with cache.open("a", encoding="utf-8") as f:
+            f.write("\n" + "".join(json.dumps(kv) + "\n" for kv in fresh.items()))
+        known.update(fresh)
+    return {(p, n, i): tuple(rgb) for g in mis for p, n, i, rgb in known[g]}
 
 
 # Blender's optional kit carries NumPy. The bundled reader uses Pillow's existing filter.
@@ -729,7 +762,9 @@ def unpack_ahead(work, cfg, entries):
     slots pointing at a material only an encrypted mod ships) are written by package hash, and the repacked encrypted mod
     hashes its packages differently from the tool that made the original, so a mod left as shipped lost them: the
     HonnasPhoenix loadout rendered bald (its four hair slots read as no material, 2026-11-13)."""
-    warm_exporter(cfg)   # beside the unpack and the mounts, so the first export finds it mounted (1.6 s)
+    (_PLAIN.discard if any(e[1] and obfuscated(e[1]) for e in entries) else _PLAIN.add)(str(work / "paks"))
+    if not READER or str(work / "paks") not in _PLAIN:
+        warm_exporter(cfg)   # beside the unpack and the mounts, so the first export finds it mounted (1.6 s)
     TOGETHER[0] = len([e for e in entries if e[1]]) > 1 and any(e[1] and obfuscated(e[1]) for e in entries)
     if TOGETHER[0]:
         return unpack_together(work, cfg, entries)
@@ -809,8 +844,9 @@ def prepare_viewer(a, out_dir):
     wanted = lambda k: not (a.key and k not in a.key) and not (a.only and not re.search(a.only, k, re.I))
     mods = {k: v for k, v in installed(a.mods).items() if wanted(k)}
     jobs = [(a.set, list(mods))] if a.set else [(k, [k]) for k in mods]
-    if any(keys and not any(unreadable(mods[k][1]) for k in keys) for _, keys in jobs):
-        warm_exporter(cfg)   # every readable view, plain too: a first Rotate in 3D with no helper open waited 3.6 to 6 s on it
+    readable = [keys for _, keys in jobs if keys and not any(unreadable(mods[k][1]) for k in keys)]
+    if any(not READER or any(obfuscated(mods[k][1]) for k in keys) for keys in readable):
+        warm_exporter(cfg)   # plain views too, unless the app reads them: a first Rotate in 3D with no helper open waited 3.6 to 6 s on it
     for key, keys in jobs:
         if not any(obfuscated(mods[k][1]) for k in keys) or any(unreadable(mods[k][1]) for k in keys):
             continue   # nothing to unpack, or nothing that can be read

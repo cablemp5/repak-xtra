@@ -102,6 +102,11 @@ fn retag(s: &mut crate::AppState, saved: &Saved, here: &[PathBuf], save: impl Fn
     done.map(|_| count).map_err(|e| e.to_string())
 }
 
+/// The mods in `root` now: none when the folder is not there, an error when it cannot be read.
+fn mods_here(root: &Path) -> Result<Vec<PathBuf>, String> {
+    Ok(crate::xtra_snapshot::try_files(root)?.into_iter().map(|f| root.join(f.0)).filter(|p| crate::xtra_bundle::is_main(p)).collect())
+}
+
 /// Setup > Backups > Restore, after its files: puts back the tags, and gives the page the rest to put back. None: the backup has only files.
 #[tauri::command]
 pub async fn snapshot_restore_app(id: String, game_path: PathBuf, state: State<'_, Arc<Mutex<crate::AppState>>>) -> Result<Option<Back>, String> {
@@ -111,8 +116,7 @@ pub async fn snapshot_restore_app(id: String, game_path: PathBuf, state: State<'
     crate::xtra_snapshot::check_install(&mods, &game_path)?;
     let root = mods.clone();
     let (saved, here) = crate::xtra_snapshot::blocking(move || {
-        let here = crate::xtra_snapshot::files(&root).into_iter().map(|f| root.join(f.0)).filter(|p| crate::xtra_bundle::is_main(p)).collect::<Vec<_>>();
-        Ok((read(&snap)?, here))
+        Ok((read(&snap)?, mods_here(&root)?))
     }).await?;
     let Some((page, saved)) = saved else { return Ok(None) };
     let mut s = state.lock().unwrap();
@@ -161,6 +165,13 @@ mod tests {
         assert_eq!(changed, ["hideSuffix", "windowOpacity"]);
         assert_eq!((next.accent_color.as_str(), next.window_opacity, next.hide_suffix, next.show_hero_icons), ("green", 80, false, false));
         assert!(refill(&next, &saved.settings).unwrap().1.is_empty(), "a second restore changes nothing");
+    }
+
+    #[test]
+    fn a_missing_mods_folder_has_no_mods_and_an_unreadable_one_is_an_error() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(mods_here(&t.path().join("~mods")), Ok(vec![]));
+        assert!(mods_here(Path::new("bad\0name")).is_err());
     }
 
     #[test]

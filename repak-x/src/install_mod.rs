@@ -221,10 +221,7 @@ fn find_mods_from_archive(path: &str) -> Vec<InstallableMod> {
             // This is a standalone .pak file
             else {
                 write_install_debug("  -> Standalone PAK path (repak)");
-                let files = uasset_toolkit::list_pak_files(
-                    file_path.to_str().unwrap_or_default(),
-                    Some(AES_KEY_HEX),
-                )
+                let files = crate::xtra_details_direct::pak_names(&file_path)
                 .unwrap_or_default();
                 let len = files.len();
                 let modtype = get_current_pak_characteristics(files.clone());
@@ -455,7 +452,7 @@ fn map_to_mods_internal(paths: &[PathBuf]) -> Vec<InstallableMod> {
         .iter()
         .map(|path| {
             let is_dir = path.clone().is_dir();
-            let extension = path.extension().unwrap_or_default();
+            let extension = path.extension().unwrap_or_default().to_ascii_lowercase(); // repakxtra: Mod.ZIP too
             let is_archive = extension == "zip" || extension == "rar" || extension == "7z";
             write_install_debug(&format!(
                 "Processing: {} is_dir={} is_archive={} ext={:?}",
@@ -492,17 +489,11 @@ fn map_to_mods_internal(paths: &[PathBuf]) -> Vec<InstallableMod> {
                     modtype = get_current_pak_characteristics(files.clone());
                     has_uassets = contains_uasset_files(&files);
 
-                    pak = uasset_toolkit::list_pak_files(
-                        path.to_str().unwrap_or_default(),
-                        Some(AES_KEY_HEX),
-                    )
+                    pak = crate::xtra_details_direct::pak_names(&path)
                     .ok()
                     .filter(|f| !f.is_empty());
                 } else {
-                    match uasset_toolkit::list_pak_files(
-                        path.to_str().unwrap_or_default(),
-                        Some(AES_KEY_HEX),
-                    ) {
+                    match crate::xtra_details_direct::pak_names(&path) {
                         Ok(files) => {
                             len = files.len();
                             modtype = get_current_pak_characteristics(files.clone());
@@ -610,6 +601,18 @@ mod tests {
     }
 
     #[test]
+    fn an_archive_with_an_uppercase_extension_installs_its_mods() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("Mod.ZIP");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        z.start_file("Marvel/Characters/1026/SK_a.uasset", zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut z, b"x").unwrap();
+        z.finish().unwrap();
+        let mods = map_paths_to_mods(&[path]);
+        assert_eq!(mods.iter().map(|m| (m.mod_name.as_str(), m.is_dir)).collect::<Vec<_>>(), [("Mod", true)]);
+    }
+
+    #[test]
     fn a_paks_folder_in_the_archive_tells_two_versions_apart() {
         let root = std::path::Path::new("C:/t/un");
         assert_eq!(variant_of(root, &root.join("Skin_9999999_P.pak")), None);
@@ -624,13 +627,27 @@ mod bench {
     #[test]
     #[ignore]
     fn install_bench() {
-        let Some(path) = std::env::var_os("REPAKXTRA_BENCH_MOD").map(std::path::PathBuf::from) else { return };
-        let clock = std::time::Instant::now();
-        let mut mods = super::map_paths_to_mods(&[path]);
-        println!("[install timing] read {} mods: {:.2} s", mods.len(), clock.elapsed().as_secs_f32());
-        let (out, clock) = (tempfile::tempdir().unwrap(), std::time::Instant::now());
-        let done = super::install_mod_logic::install_mods_in_viewport(&mut mods, out.path(), &std::sync::atomic::AtomicI32::new(0), &std::sync::atomic::AtomicBool::new(false));
-        let bytes: u64 = walkdir::WalkDir::new(out.path()).into_iter().flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum();
-        println!("[install timing] install {} results, {} MB written: {:.2} s", done.len(), bytes / 1_048_576, clock.elapsed().as_secs_f32());
+        let Ok(list) = std::env::var("REPAKXTRA_BENCH_MOD") else { return };
+        let rounds: usize = std::env::var("REPAKXTRA_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+        for path in list.split('|') {
+            // UAssetTool first, then our own writer, in turns
+            let mut took = [Vec::new(), Vec::new()];
+            let mut made = [String::new(), String::new()];
+            for turn in 0..rounds * 2 {
+                std::env::set_var(crate::xtra_native_route::SWITCH, (turn % 2).to_string());
+                let clock = std::time::Instant::now();
+                let mut mods = super::map_paths_to_mods(&[path.into()]);
+                let out = tempfile::tempdir().unwrap();
+                let done = super::install_mod_logic::install_mods_in_viewport(&mut mods, out.path(), &std::sync::atomic::AtomicI32::new(0), &std::sync::atomic::AtomicBool::new(false));
+                took[turn % 2].push(clock.elapsed().as_secs_f64() * 1e3);
+                let files: Vec<_> = walkdir::WalkDir::new(out.path()).into_iter().flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).collect();
+                made[turn % 2] = format!("{} results, {} files, {} bytes", done.len(), files.len(), files.iter().map(|m| m.len()).sum::<u64>());
+            }
+            println!("[install timing] {path}");
+            for ((side, mut t), made) in ["tool", "native"].iter().zip(took).zip(made) {
+                t.sort_by(f64::total_cmp);
+                println!("  {side}: {:.1} ms ({:.1} to {:.1}), {made}", t[t.len() / 2], t[0], t[t.len() - 1]);
+            }
+        }
     }
 }

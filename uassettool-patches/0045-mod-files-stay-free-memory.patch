@@ -1,0 +1,92 @@
+--- a/src/UAssetTool/IoStore/IoStoreDeobfuscator.cs
++++ b/src/UAssetTool/IoStore/IoStoreDeobfuscator.cs
+@@ -263,7 +263,7 @@ public static class IoStoreDeobfuscator
+             throw new InvalidOperationException("Oodle is unavailable, so the AES key cannot be verified; refusing to write an unverified result.");
+ 
+         byte[] data = new byte[probe.CompressedSize];
+-        using (var fs = new FileStream(ucasPath, FileMode.Open, FileAccess.Read, FileShare.Read))
++        using (var fs = new FileStream(ucasPath, FileMode.Open, FileAccess.Read, IoStoreReader.ModShare))
+         {
+             fs.Position = (long)probe.Offset;
+             ReadExactly(fs, data, data.Length);
+--- a/src/UAssetTool/IoStore/IoStoreReader.cs
++++ b/src/UAssetTool/IoStore/IoStoreReader.cs
+@@ -23,6 +23,9 @@ public class IoStoreReader : IDisposable
+     private readonly object _casOpenLock = new();
+     private readonly byte[]? _aesKey;
+ 
++    // The app runs this library in its own process: without Delete, a mod being read could not be renamed, switched, or deleted.
++    internal const FileShare ModShare = FileShare.Read | FileShare.Delete;
++
+     public string ContainerName => _containerName;
+     public IoStoreToc Toc => _toc;
+     
+@@ -32,7 +35,7 @@ public class IoStoreReader : IDisposable
+     /// </summary>
+     public static bool IsCompressed(string utocPath)
+     {
+-        using var stream = new FileStream(utocPath, FileMode.Open, FileAccess.Read, FileShare.Read);
++        using var stream = new FileStream(utocPath, FileMode.Open, FileAccess.Read, IoStoreReader.ModShare);
+         using var reader = new BinaryReader(stream);
+ 
+         // Read header to get compression info
+@@ -95,7 +98,7 @@ public class IoStoreReader : IDisposable
+     /// </summary>
+     public static bool IsEncrypted(string utocPath)
+     {
+-        using var stream = new FileStream(utocPath, FileMode.Open, FileAccess.Read, FileShare.Read);
++        using var stream = new FileStream(utocPath, FileMode.Open, FileAccess.Read, IoStoreReader.ModShare);
+         using var reader = new BinaryReader(stream);
+ 
+         // Read header to get container flags
+@@ -441,7 +444,7 @@ public class IoStoreReader : IDisposable
+         {
+             if (_casStream == null)
+             {
+-                _casStream = new FileStream(_ucasPath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1, useAsync: false);
++                _casStream = new FileStream(_ucasPath, FileMode.Open, FileAccess.Read, IoStoreReader.ModShare, bufferSize: 1, useAsync: false);
+                 _casHandle = _casStream.SafeFileHandle; // volatile-like: assigned last so fast path is safe
+             }
+         }
+@@ -577,7 +580,7 @@ public class IoStoreToc
+ 
+     internal static IoStoreToc Read(string utocPath, byte[]? aesKey, HashSet<ulong>? packageIds)
+     {
+-        using var stream = new FileStream(utocPath, FileMode.Open, FileAccess.Read, FileShare.Read);
++        using var stream = new FileStream(utocPath, FileMode.Open, FileAccess.Read, IoStoreReader.ModShare);
+         using var reader = new BinaryReader(stream);
+ 
+         var toc = new IoStoreToc();
+--- a/src/UAssetTool/IoStore/PakReader.cs
++++ b/src/UAssetTool/IoStore/PakReader.cs
+@@ -49,16 +49,25 @@ public class PakReader : IDisposable
+ 
+     public PakReader(string pakPath, string? aesKeyHex = null, bool useStandardAes = false, bool recoverPaths = true)
+     {
+-        var fs = new FileStream(pakPath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1, useAsync: false);
++        var fs = new FileStream(pakPath, FileMode.Open, FileAccess.Read, IoStoreReader.ModShare, bufferSize: 1, useAsync: false);
+         _stream = fs;
+         _fileHandle = fs.SafeFileHandle;
+         _ownsStream = true;
+         _useStandardAes = useStandardAes;
+         _recoverPaths = recoverPaths;
+-        string keyHex = aesKeyHex ?? DEFAULT_AES_KEY_HEX;
+-        _aesKey = ParseAesKey(keyHex);
+-        _standardAesKey = ParseAesKeyStandard(keyHex);
+-        ReadPak();
++        // a constructor that throws hands nobody a reader to dispose, and the file stayed open until the next collection
++        try
++        {
++            string keyHex = aesKeyHex ?? DEFAULT_AES_KEY_HEX;
++            _aesKey = ParseAesKey(keyHex);
++            _standardAesKey = ParseAesKeyStandard(keyHex);
++            ReadPak();
++        }
++        catch
++        {
++            fs.Dispose();
++            throw;
++        }
+     }
+ 
+     public PakReader(Stream stream, string? aesKeyHex = null, bool ownsStream = false, bool useStandardAes = false)

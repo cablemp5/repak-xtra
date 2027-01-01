@@ -44,6 +44,12 @@ fn require_idle_update(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Repair of any open copy may be using its own download here, so only one from an earlier day goes, and none this app `checked`.
+fn repair_needs(entry: &std::fs::DirEntry, name: &str, checked: bool) -> bool {
+    let age = || entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    name.starts_with("repair-") && (checked || age().is_none_or(|a| a < std::time::Duration::from_hours(24)))
+}
+
 #[allow(clippy::case_sensitive_file_extension_comparisons)] // the names are lowercased first
 pub fn clear_downloads(dir: &Path) -> Result<(), String> {
     require_idle_update(dir)?;
@@ -58,7 +64,7 @@ pub fn clear_downloads(dir: &Path) -> Result<(), String> {
     for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if pending.as_ref() == Some(&name) { continue }
+        if pending.as_ref() == Some(&name) || repair_needs(&entry, &name, crate::xtra_repair::has_checked()) { continue }
         if (name.ends_with(".zip") || name.ends_with("-setup.exe") || name.ends_with(".part")) && entry.file_type().map_err(|e| e.to_string())?.is_file() {
             std::fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
         }
@@ -1216,11 +1222,18 @@ mod tests {
         std::fs::write(dir.join("pending.json"), br#"{"file":"prior-setup.exe"}"#).unwrap();
         std::fs::write(dir.join("prior-setup.exe"), b"prior").unwrap();
         std::fs::write(dir.join("unused.zip"), b"unused").unwrap();
-        std::fs::write(dir.join("repair-a.zip.1-0.part"), b"half a repair download").unwrap();
+        let repair = ["repair-a.zip.1-0.part", "repair-a.zip"].map(|f| dir.join(f));
+        for f in &repair { std::fs::write(f, b"a repair download").unwrap(); }
+        clear_downloads(dir).unwrap();
+        assert!(!dir.join("unused.zip").exists() && repair.iter().all(|f| f.exists()), "Repair may be using them");
+        for f in &repair { std::fs::File::options().write(true).open(f).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap(); }
+        for e in std::fs::read_dir(dir).unwrap().flatten().filter(|e| repair.contains(&e.path())) {
+            let name = e.file_name().to_string_lossy().into_owned();
+            assert!(repair_needs(&e, &name, true) && !repair_needs(&e, &name, false), "a checked download stays however long the app is open");
+        }
         clear_downloads(dir).unwrap();
         assert_eq!(std::fs::read(dir.join("prior-setup.exe")).unwrap(), b"prior");
-        assert!(!dir.join("unused.zip").exists());
-        assert!(!dir.join("repair-a.zip.1-0.part").exists(), "a download a crash left half done");
+        assert!(!repair.iter().any(|f| f.exists()), "left by an earlier day");
     }
 
     #[test]

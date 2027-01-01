@@ -48,6 +48,24 @@ function thaw() {
 
 export const isIdle = () => document.hidden || !document.hasFocus()
 
+/** Whether live 3D and KO views rest: only while the game runs and another window has focus, since they draw with the game's graphics card */
+export function restStore(idle: () => boolean) {
+  const told = new Set<() => void>()
+  let game = false, resting = false
+  const check = () => {
+    if (resting === (game && idle())) return
+    resting = !resting
+    told.forEach(f => f())
+  }
+  return {
+    check,
+    resting: () => resting,
+    game: (running: boolean) => { game = running; check() },
+    subscribe: (f: () => void) => { told.add(f); return () => { told.delete(f) } },
+  }
+}
+export const rest = restStore(isIdle)
+
 /** shortcut: a loadout's own GIF or WebP cover has no still and keeps playing; add one if a grid shows the drop */
 export const coverStills = new Map<string, string>()
 const held = new Map<HTMLImageElement, string>() // a cover showing its still, and the animated URL it goes back to
@@ -69,6 +87,7 @@ export function releaseCovers() {
 const DECOR = /^(rainbow-scroll|heartbeat|dropzone-|aurora-text-flow|wi-)/
 
 function update() {
+  rest.check()
   if (isIdle()) {
     document.querySelectorAll('video').forEach(v => { if (v.loop && !v.paused && !v.closest('.dance-host')) { v.pause(); videos.add(v) } })
     document.querySelectorAll('img').forEach(img => void freeze(img))
@@ -209,4 +228,10 @@ if (import.meta.env.DEV) {
   const png = (chunk: string) => { const a = b(`_PNG____${chunk}`); a[0] = 0x89; return a }
   console.assert(animatedBytes(b('GIF89a')) && animatedBytes(b('RIFF____WEBPVP8X', 0x02)) && !animatedBytes(b('RIFF____WEBPVP8X', 0x10))
     && !animatedBytes(b('RIFF____WEBPVP8 ')) && animatedBytes(png('acTL')) && !animatedBytes(png('IHDR')), 'animated picture sniffing')
+  let away = true, told = 0
+  const r = restStore(() => away), stop = r.subscribe(() => { told++ })
+  const at = (running: boolean, idle: boolean) => { away = idle; r.game(running); return r.resting() }
+  console.assert(!at(false, true) && at(true, true) && !at(true, false) && at(true, true) && !at(false, true) && told === 4, 'live views rest only while the game runs and the window is not in use')
+  stop(); at(true, true)
+  console.assert(told === 4, 'a closed view is not told')
 }

@@ -15,8 +15,9 @@ import { noticeKey, reasonHash } from './updateDismiss'
 import { modStem } from './loadoutIdentity'
 import { onKey } from './setupReport'
 import type { Summary } from './CrashLog'
-import BisectPanel from './BisectPanel'
-import { OPEN_BISECT } from './crashBisect'
+import { useFirstEvent } from './later'
+import { BisectPanel } from './laterScreens'
+import { OPEN_BISECT, readBisect } from './crashBisect'
 
 type Mod = { path: string; enabled?: boolean; modified_date?: number }
 type Details = { character_id?: string | null; character_name?: string | null; files?: string[] }
@@ -91,8 +92,8 @@ export function changedMods(events: { t: number; kind: string; ok: string[] }[],
 /** a dismissed notice is the user's choice about a badge, not a reason to drop crash evidence, so the verdict is read whole */
 export const flaggedMods = (on: Mod[]) => on.flatMap(m => {
   const v = rawVerdictOf(m.path)
-  // an encrypted mod's Needs update is about the Mod Updater reading it, not about crashing the game
-  return v && keptVerdict(v) && !v.reason.startsWith(ENCRYPTED) && (v.kind === 'vfx' || v.kind === 'risky') ? [{ path: m.path, why: shortWhy(verdictLabel(v.kind), v.reason), full: v.reason }] : []
+  const flagged = v && !v.reason.startsWith(ENCRYPTED) && (v.kind === 'risky' || (v.kind === 'vfx' && (!v.usmapWait || v.crash)))
+  return flagged && keptVerdict(v) ? [{ path: m.path, why: shortWhy(verdictLabel(v.usmapWait && v.crash ? 'risky' : v.kind), v.reason), full: v.reason }] : []
 })
 
 /** The mod's file was written after the crash (seconds): a new copy, not the one the game had. */
@@ -131,6 +132,8 @@ const name = nameKey
 export default function CrashSuspects({ deps, mods, details, heroes }: {
   deps: KeepDeps; mods: Mod[]; details: Record<string, Details | undefined>; heroes: Hero[]
 }) {
+  const [testing] = useState(() => Boolean(readBisect()))
+  const asked = useFirstEvent(OPEN_BISECT, testing)
   const [crash, setCrash] = useState<{ payload: CrashPayload; previous: boolean } | null>(null)
   const [suspects, setSuspects] = useState<Suspect[] | null>(null)
   // atCrash: the mods on when it crashed are known (else the mods on now), place: where it crashed when not the game's code
@@ -174,7 +177,7 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
     })()
     return () => { live = false }
   }, [crash])   // once per opening: the list does not reshuffle while it is open
-  const bisect = <BisectPanel deps={deps} mods={mods} />
+  const bisect = testing || asked ? <BisectPanel asked={asked} deps={deps} mods={mods} /> : null
   if (!crash) return bisect
   const close = () => { if (!busy) setCrash(null) }
   const turnOff = async () => {
@@ -251,6 +254,16 @@ export default function CrashSuspects({ deps, mods, details, heroes }: {
 if (import.meta.env.DEV && devSeed) {
   // a dismissed notice is the user's choice about a badge, never crash evidence: crash suspects still name the mod
   const p = 'C:/G/~mods/Crashy_9999999_P.pak'
+  const wait = 'C:/G/~mods/Waiting_9999999_P.pak'
+  const proven = 'C:/G/~mods/Proven_9999999_P.pak'
+  const restoreWait = devSeed([
+    { path: wait, kind: 'vfx', reason: "An update found it needs the game's new mappings before it can be rebuilt whole.", usmapWait: 1 },
+    { path: p, kind: 'risky', reason: 'The mesh has bones the game no longer has.', usmapWait: 1 },
+    { path: proven, kind: 'vfx', reason: 'Its effects use a layout that can crash the game.', usmapWait: 1, crash: true },
+  ], {})
+  console.assert(flaggedMods([{ path: wait }, { path: p }] as Mod[]).map(m => m.path).join() === p, 'a mapping wait by itself is not crash evidence')
+  console.assert(flaggedMods([{ path: proven }] as Mod[])[0]?.why.startsWith('May crash.'), 'a confirmed VFX crash finding stays visible while mappings are pending')
+  restoreWait()
   const restore = devSeed([{ path: p, kind: 'risky', reason: 'A Blueprint mod installed before the last game update.', stamp: 's' }], { [noticeKey(p)]: { stamp: 's', kind: 'risky', reason: reasonHash('A Blueprint mod installed before the last game update.') } })
   console.assert(flaggedMods([{ path: p } as Mod]).length === 1, 'a dismissed mod still counts as a crash suspect')
   restore()

@@ -1,6 +1,8 @@
 //! repakxtra: a file that makes the native reader end the app is marked before each read, cleared after, and skipped at the next start until it changes
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -11,6 +13,7 @@ type Marks = HashMap<String, (String, String)>;
 /// Skipped mods, and suspects: mods that ended one run mid-read.
 static LISTS: Mutex<Option<(Marks, Marks)>> = Mutex::new(None);
 
+const MARKER: &str = "repakxtra-reading-mod.txt";
 const SKIPPED_FILE: &str = "repakxtra-unreadable-mods.json";
 const SUSPECTS_FILE: &str = "repakxtra-suspect-mods.json";
 
@@ -50,7 +53,7 @@ fn lists() -> MutexGuard<'static, Option<(Marks, Marks)>> {
     if s.is_none() {
         let read = |file: &str| -> Marks { std::fs::read(dir().join(file)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() };
         let (mut skipped, mut suspects) = (read(SKIPPED_FILE), read(SUSPECTS_FILE));
-        let marker = dir().join("repakxtra-reading-mod.txt");
+        let marker = dir().join(MARKER);
         if let Ok(text) = std::fs::read_to_string(&marker) {
             if let Some((fp, path)) = text.split_once('\n') {
                 take_in(&mut skipped, &mut suspects, path, fp);
@@ -67,24 +70,43 @@ fn lists() -> MutexGuard<'static, Option<(Marks, Marks)>> {
 }
 
 /// Clears the marker when the read ends, also when it returns early or panics, and clears a suspect that read through.
-pub struct Reading(#[allow(dead_code)] MutexGuard<'static, ()>, String, bool);
+pub struct Reading {
+    _guard: MutexGuard<'static, ()>,
+    key: String,
+    read: bool,
+    marker: PathBuf,
+    file: Option<File>,
+}
+
+fn mark(path: &Path, text: &str) -> io::Result<File> {
+    let mut file = File::create(path).or_else(|e| {
+        if e.kind() != io::ErrorKind::NotFound { return Err(e); }
+        std::fs::create_dir_all(path.parent().ok_or(e)?)?;
+        File::create(path)
+    })?;
+    file.write_all(text.as_bytes())?;
+    Ok(file)
+}
 
 impl Reading {
     /// ends the turn without reading, so a suspect stays a suspect
     pub fn skip(mut self) {
-        self.2 = false;
+        self.read = false;
     }
 }
 
 impl Drop for Reading {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(dir().join("repakxtra-reading-mod.txt"));
-        if !self.2 {
+        // An empty marker cannot name a suspect. Keep the directory entry for the next read.
+        if !self.file.take().is_some_and(|file| file.set_len(0).is_ok()) {
+            let _ = std::fs::remove_file(&self.marker);
+        }
+        if !self.read {
             return;
         }
         let mut s = lists();
         let suspects = &mut s.as_mut().unwrap().1;
-        if suspects.remove(&self.1).is_some() {
+        if suspects.remove(&self.key).is_some() {
             save(SUSPECTS_FILE, suspects);
         }
     }
@@ -92,30 +114,31 @@ impl Drop for Reading {
 
 /// keeps the result alive for the whole read; Err when this mod ended two earlier runs and its files have not changed since
 pub fn reading(path: &Path, fingerprint: &str) -> Result<Reading, String> {
+    let key = key(path);
     {
         let mut s = lists();
         let skipped = &mut s.as_mut().unwrap().0;
-        match skipped.get(&key(path)) {
+        match skipped.get(&key) {
             Some((_, fp)) if fp == fingerprint => {
                 return Err(format!("Could not be read: {} closed repakxtra twice while it was read, so it is skipped until it changes", path.display()));
             }
             Some(_) => {
                 // changed since (a fixed copy): read it again
-                skipped.remove(&key(path));
+                skipped.remove(&key);
                 save(SKIPPED_FILE, skipped);
             }
             None => {}
         }
     }
     let guard = READING.lock().unwrap_or_else(|e| e.into_inner());
-    let _ = std::fs::create_dir_all(dir());
-    let _ = std::fs::write(dir().join("repakxtra-reading-mod.txt"), format!("{fingerprint}\n{}", path.display()));
+    let marker = dir().join(MARKER);
+    let file = mark(&marker, &format!("{fingerprint}\n{}", path.display())).ok();
     // dev builds only: REPAKXTRA_CRASH_READING=<part of a path> ends the app mid-read the way a bad file did, to try this
     #[cfg(debug_assertions)]
     if std::env::var("REPAKXTRA_CRASH_READING").is_ok_and(|p| !p.is_empty() && path.to_string_lossy().contains(&p)) {
         std::process::abort();
     }
-    Ok(Reading(guard, key(path), true))
+    Ok(Reading { _guard: guard, key, read: true, marker, file })
 }
 
 /// The skipped mods that are still there, as their current paths (an on or off copy of the one that ended the run).
@@ -134,6 +157,20 @@ pub fn unreadable_mods() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::{take_in, Marks};
+
+    #[test]
+    fn only_a_read_in_progress_names_a_suspect() {
+        let temp = tempfile::tempdir().unwrap();
+        let marker = temp.path().join("nested").join(super::MARKER);
+        for text in ["first fingerprint\nC:/mods/long name.pak", "two\nB.pak"] {
+            let guard = super::READING.lock().unwrap_or_else(|e| e.into_inner());
+            let file = super::mark(&marker, text).unwrap();
+            let reading = super::Reading { _guard: guard, key: String::new(), read: true, marker: marker.clone(), file: Some(file) };
+            assert_eq!(std::fs::read_to_string(&marker).unwrap(), text);
+            reading.skip();
+            assert!(std::fs::read(&marker).unwrap().is_empty());
+        }
+    }
 
     #[test]
     fn on_and_off_copies_are_one_mod() {

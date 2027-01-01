@@ -15,6 +15,8 @@ export const collect = (store: Store): Entries => {
   for (let i = 0; i < store.length; i++) { const k = store.key(i); if (k?.startsWith(PREFIX)) keys.push(k) }
   return Object.fromEntries(keys.sort().map(k => [k, store.getItem(k) ?? '']))
 }
+/** `{at, data}` as the file holds it, around entries that are already text. */
+const envelope = (at: number, entries: string) => `{"at":${at},"data":${entries}}`
 const same = (a: Entries, b: Entries) => JSON.stringify(a) === JSON.stringify(Object.fromEntries(Object.entries(b).sort()))
 
 /** The file as {at, data}; the first version wrote the bare entries, which count as saved at 1. */
@@ -85,7 +87,7 @@ async function start() {
     last = text
     const at = Date.now()
     localStorage.setItem(AT, String(at))
-    invoke('xtra_storage_snapshot_write', { text: JSON.stringify({ at, data: JSON.parse(text) }) })
+    invoke('xtra_storage_snapshot_write', { text: envelope(at, text) })
       .catch(e => { last = ''; touched(null); console.warn('[devStorage] Could not save the shared copy:', e) })
   }
   touched(null) // seed a new shared copy once, then sleep until an edit
@@ -106,6 +108,8 @@ if (import.meta.env.DEV) {
   console.assert(plan(a, 0, { at: 5, data: a }) === 'idle', 'same entries: nothing to do')
   console.assert(plan({}, 9, { at: 5, data: a }) === 'readonly', 'an emptied newer copy never wipes the file')
   console.assert(parseSnap('{"repakxtra.view":"list"}')?.at === 1 && parseSnap('{"at":7,"data":{}}')?.at === 7, 'parseSnap')
+  { const odd = { 'repakxtra.a': '{"x":"\u2028 \\ \ud83d\ude00 \ud83d"}', 'repakxtra.b': '' }
+    console.assert(envelope(1760000000000, JSON.stringify(odd)) === JSON.stringify({ at: 1760000000000, data: odd }) && envelope(0, '{}') === '{"at":0,"data":{}}', 'envelope: byte for byte the usual text') }
   const m = new Map<string, string>([['repakxtra.view', 'list'], ['repakxtra.old', 'x'], ['other', 'keep']])
   const fake: Store = {
     get length() { return m.size }, key: i => [...m.keys()][i] ?? null,

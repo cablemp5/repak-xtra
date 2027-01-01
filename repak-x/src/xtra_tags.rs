@@ -105,6 +105,22 @@ pub fn of(s: &crate::AppState, path: &Path) -> Vec<String> {
     if unmigrated(s, &legacy) { s.mod_tags[&legacy].clone() } else { Vec::new() }
 }
 
+/// Drops the tags of a mod that was just deleted, unless another copy of it here or in another install still has them.
+pub(crate) fn deleted(s: &mut crate::AppState, path: &Path, save: impl FnOnce(&crate::AppState) -> std::io::Result<()>) -> std::io::Result<()> {
+    let own = key(s, path);
+    // with no tags kept under either name there is nothing to drop, and the settings need no write
+    if !s.mod_tags_by_key.contains_key(&own) && !s.mod_tags.contains_key(&crate::get_mod_key(path)) {
+        return Ok(());
+    }
+    let vacant = path.parent().and_then(|d| d.read_dir().ok()).is_some_and(|mut entries| entries.all(|e|
+        e.is_ok_and(|e| !crate::xtra_bundle::is_main(&e.path()) || key(s, &e.path()) != own)));
+    if !path.starts_with(&s.game_path) || !vacant || crate::xtra_fingerprints::is_away(s, &own) {
+        return Ok(());
+    }
+    set(s, path, vec![]);
+    save(s)
+}
+
 /// Sets a mod's tags (none removes the entry) and mirrors its name into the old map.
 pub fn set(s: &mut crate::AppState, path: &Path, tags: Vec<String>) {
     let k = key(s, path);
@@ -158,7 +174,15 @@ pub fn placed(s: &mut crate::AppState, old: &Path, new: &Path, replaced: bool) -
         set(s, old, incoming);
         set(s, new, Vec::new());
     }
-    renamed(s, old, new, false) || replaced
+    let changed = renamed(s, old, new, false);
+    crate::xtra_fingerprints::renamed(s, old, new) || changed || replaced
+}
+
+/// Saves what followed a move that is done already: a failure is said, and the next save tries again.
+pub(crate) fn save(s: &crate::AppState) {
+    if let Err(e) = crate::save_state(s) {
+        crate::ui_log::warn("Mods", format!("The mod has its new name, but its tags could not be saved yet: {e}"));
+    }
 }
 
 /// an in-app rename, move, update or priority change: the tags follow the mod to its new key, and the old map mirrors both names
@@ -194,7 +218,7 @@ pub fn renamed(s: &mut crate::AppState, old: &Path, new: &Path, copy: bool) -> b
 pub fn after_move(state: &std::sync::Mutex<crate::AppState>, root: &Path, change: impl FnOnce(&mut crate::AppState) -> bool) {
     let mut s = state.lock().unwrap();
     if s.game_path == root && change(&mut s) {
-        let _ = crate::save_state(&s);
+        save(&s);
     }
 }
 
@@ -268,6 +292,27 @@ mod tests {
     }
     fn p(rel: &str) -> PathBuf {
         PathBuf::from("C:/G/~mods").join(rel)
+    }
+
+    #[test]
+    fn a_deleted_mod_takes_its_tags_and_only_then_are_the_settings_saved() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = crate::AppState { game_path: d.path().to_path_buf(), ..Default::default() };
+        let (plain, tagged, old) = (d.path().join("Plain_P.pak"), d.path().join("Tagged_P.pak"), d.path().join("Old_P.pak"));
+        set(&mut s, &tagged, vec!["t".into()]);
+        s.mod_tags.insert("Old".into(), vec!["o".into()]); // from before tags were kept by folder
+        let mut drop_tags = |path: &Path, s: &mut crate::AppState| {
+            let saves = std::cell::Cell::new(0);
+            deleted(s, path, |_| { saves.set(saves.get() + 1); Ok(()) }).unwrap();
+            (saves.get(), of(s, path))
+        };
+        assert_eq!(drop_tags(&plain, &mut s), (0, vec![]), "nothing to drop, nothing to save");
+        std::fs::write(tagged.with_extension("bak_repak"), "").unwrap();
+        assert_eq!(drop_tags(&tagged, &mut s), (0, vec!["t".to_string()]), "its off copy is still there");
+        std::fs::remove_file(tagged.with_extension("bak_repak")).unwrap();
+        assert_eq!(drop_tags(&tagged, &mut s), (1, vec![]));
+        assert_eq!(drop_tags(&old, &mut s), (1, vec![]), "the old name's too");
+        assert_eq!(s.mod_tags["Old"], ["o"], "which another mod of that name can still take");
     }
     fn tags(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()

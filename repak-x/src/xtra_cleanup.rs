@@ -128,14 +128,15 @@ fn start_sections(local: &Path) -> Vec<Section> {
 }
 
 /// deletes only listed section ids, so nothing outside the list is touched; a file in use is skipped, not an error
-fn clear_at(root: &Path, ids: &[String]) -> Result<u64, String> {
+pub(crate) fn clear_at(root: &Path, ids: &[String]) -> Result<u64, String> {
     let picked: Vec<_> = ids.iter().map(|id| SECTIONS.iter().find(|s| s.0 == id).ok_or(format!("Unknown section {id}"))).collect::<Result<_, _>>()?;
     let mut freed = 0;
-    for (_, parts) in picked {
-        // of Recently deleted, not what a change that was cut short still needs
-        for p in parts.iter().flat_map(|part| if *part == "trash" { crate::xtra_trash::clearable(&root.join(part)) } else { part_paths(root, part) }) {
+    for part in picked.iter().flat_map(|s| s.1) {
+        // of Recently deleted, not what another change is busy with, or needs after it was cut short
+        let (paths, _mine) = if *part == "trash" { crate::xtra_trash::clearable(&root.join(part)) } else { (part_paths(root, part), Vec::new()) };
+        for p in paths {
             let before = size(&p);
-            let _ = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
+            if *part == "snapshots" { crate::xtra_snapshot::clear(&p) } else { let _ = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) }; }
             freed += before.saturating_sub(size(&p));
         }
     }

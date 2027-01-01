@@ -55,9 +55,35 @@ fn no_key(msg: &str) -> String {
     at.map_or_else(|| msg.to_string(), |i| no_key(&format!("{}(key){}", &msg[..i], &msg[i + crate::install_mod::AES_KEY_HEX.len()..])))
 }
 
+/// Oodle as the app loads it, for the checks of a copy written here.
+fn unpack(data: &[u8], size: usize) -> Option<Vec<u8>> {
+    let mut out = vec![0; size];
+    (crate::xtra_iostore_read::oodle(data, &mut out)? == size).then_some(out)
+}
+
+/// `out` written and checked by the app's own code. False when UAssetTool is to do it, an error when it may not.
+fn by_itself(toc: &Path, make: impl FnOnce() -> Result<usize, String>) -> Result<bool, String> {
+    if !crate::xtra_native_route::enabled() {
+        return Ok(false);
+    }
+    Ok(crate::xtra_native_route::or_tool(&toc.file_name().unwrap_or_default().to_string_lossy(), make())?.is_some())
+}
+
 /// Writes `toc` decrypted to `out` (a .utoc in the staging folder `work`) and checks it. Nothing outside `work` changes.
 fn decrypt_to(toc: &Path, out: &Path, work: &Path) -> Result<(), String> {
-    if crate::xtra_container::old_engine(toc)? {
+    let own = || {
+        // with no compressed block nothing would show a wrong key
+        if crate::xtra_container::old_engine(toc)? {
+            return Err("it has several parts or no compressed block".into());
+        }
+        crate::xtra_container::decrypt_copy(toc, out, crate::install_mod::AES_KEY_HEX)?;
+        crate::xtra_container::read_back(toc, out, crate::install_mod::AES_KEY_HEX, &unpack)
+    };
+    // a half written copy never stays where the tool is to write
+    let own = || own().inspect_err(|_| for f in [out.to_path_buf(), companion(out, "ucas")] { let _ = std::fs::remove_file(f); });
+    if by_itself(toc, own)? {
+        // read_back compared every table, name, and block with the mod's
+    } else if crate::xtra_container::old_engine(toc)? {
         tool("decrypt_iostore", toc, out)?; // it reads every chunk back itself
     } else {
         // the tool copies the .pak beside its source, so the source sits in a work folder and never a complete set lands in ~mods
@@ -128,10 +154,18 @@ pub fn xtra_mod_encrypted(mod_path: String) -> Result<bool, String> {
     encrypted_or_held(&companion(Path::new(&mod_path), "utoc"))
 }
 
+/// `decrypt_with`, only while the mod is still what an install put in (None: whatever is there).
+fn decrypt_installed(mod_path: &Path, installed_as: Option<&str>, guard: &dyn Fn(&[PathBuf], &[PathBuf]) -> Result<crate::xtra_never_touch::Pass, String>) -> Result<PathBuf, String> {
+    decrypt_with(mod_path, &|touched, dest| {
+        crate::xtra_vfx_names::still_installed(mod_path, installed_as)?;
+        guard(touched, dest)
+    })
+}
+
 /// pipeline.ts: decrypts the mod at `mod_path` in place (a decrypt-only update). Returns its .utoc.
 #[tauri::command]
-pub async fn xtra_decrypt_mod(mod_path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || decrypt_with(Path::new(&mod_path), &crate::xtra_never_touch::guarded).map(|p| p.to_string_lossy().into_owned())).await.map_err(|e| e.to_string())?
+pub async fn xtra_decrypt_mod(mod_path: String, installed_as: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || decrypt_installed(Path::new(&mod_path), installed_as.as_deref(), &crate::xtra_never_touch::guarded).map(|p| p.to_string_lossy().into_owned())).await.map_err(|e| e.to_string())?
 }
 
 /// the packed update in the run's folder is encrypted again before it replaces the plain copy in the mods folder
@@ -145,8 +179,15 @@ pub async fn xtra_encrypt_staged(utoc: String, staged_snapshot: String) -> Resul
         crate::xtra_lock::output(&toc).map_err(crate::xtra_ops::refusal)?;
         let dir = tempfile::Builder::new().prefix("encrypt-").tempdir_in(toc.parent().ok_or("No folder")?).map_err(|e| e.to_string())?;
         let out = dir.path().join(toc.file_name().ok_or("No file name")?);
-        tool("encrypt_iostore", &toc, &out)?;
-        crate::xtra_lock::output(&toc).map_err(crate::xtra_ops::refusal)?; // the tool took a while
+        let own = || {
+            crate::xtra_container::encrypt_copy(&toc, &out, crate::install_mod::AES_KEY_HEX)?;
+            crate::xtra_container::same_chunks(&toc, &out, crate::install_mod::AES_KEY_HEX, &unpack)
+        };
+        let own = || own().inspect_err(|_| for f in [out.clone(), companion(&out, "ucas")] { let _ = std::fs::remove_file(f); });
+        if !by_itself(&toc, own)? {
+            tool("encrypt_iostore", &toc, &out)?;
+        }
+        crate::xtra_lock::output(&toc).map_err(crate::xtra_ops::refusal)?; // that took a while
         confirm_snapshot(&toc, &staged_snapshot)?;
         // Preserve the verified PAK and give the two new files their destination paths before the moves.
         let encrypted = crate::xtra_uat_cli::files_of(&out).filter(|f| f.len() == 2).ok_or("Incomplete encrypted update")?;
@@ -174,11 +215,12 @@ mod tests {
         let mut raw_done = false;
         for toc in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "utoc")) {
             let name = toc.file_name().unwrap().to_string_lossy().into_owned();
-            if !encrypted(&toc) {
-                println!("{name}: not encrypted");
-                continue;
-            }
             let d = tempfile::tempdir().unwrap();
+            let toc = if encrypted(&toc) { toc } else {
+                let made = d.path().join(&name);
+                tool("encrypt_iostore", &toc, &made).unwrap();
+                made
+            };
             let (old_dir, new_dir) = (d.path().join("old"), d.path().join("new"));
             [&old_dir, &new_dir].iter().for_each(|p| std::fs::create_dir(p).unwrap());
             let (old, new) = (old_dir.join(&name), new_dir.join(&name));
@@ -201,6 +243,29 @@ mod tests {
             let (x, y) = (chunks(&old), chunks(&new));
             assert!(!x.is_empty() && x == y, "{name}: {} and {} chunks", x.len(), y.len());
             println!("{name}: {} chunks, {} bytes unpacked, the same from both", x.len(), x.values().map(Vec::len).sum::<usize>());
+            let key = crate::install_mod::AES_KEY_HEX;
+            let bytes = |p: &Path| (std::fs::read(p).unwrap(), std::fs::read(companion(p, "ucas")).unwrap());
+            if kind == Ok(false) {
+                let theirs = old_dir.join("deobfuscated.utoc");
+                tool("deobfuscate_iostore", &toc, &theirs).unwrap();
+                assert!(bytes(&theirs) == bytes(&new), "{name}: the same files from the tool and from here");
+            }
+            // and encrypted again, by both
+            let (theirs, ours) = (old_dir.join("e-tool.utoc"), new_dir.join("e-own.utoc"));
+            let t = std::time::Instant::now();
+            tool("encrypt_iostore", &new, &theirs).unwrap();
+            let tool_s = t.elapsed().as_secs_f32();
+            let t = std::time::Instant::now();
+            crate::xtra_container::encrypt_copy(&new, &ours, key).unwrap();
+            crate::xtra_container::same_chunks(&new, &ours, key, &unpack).unwrap();
+            let own_s = t.elapsed().as_secs_f32();
+            assert_eq!(crate::xtra_container::same_chunks(&theirs, &ours, key, &unpack), Ok(y.len()), "{name}");
+            let (a, b) = (bytes(&theirs).0, bytes(&ours).0);
+            // version, header size, chunk count, block entry, block size, parts, container id, key id, flags
+            for r in [0..28, 32..48, 52..56, 56..64, 64..81] {
+                println!("{name}: header {r:?} the same {}", a[r.clone()] == b[r.clone()]);
+            }
+            println!("{name}: encrypted, tool {tool_s:.2} s, here {own_s:.2} s, .ucas {} and {}", bytes(&theirs).1.len(), bytes(&ours).1.len());
             // the kind with no compressed block: the old engine takes it, and its chunks are still the same
             if !raw_done && y.len() > 20 {
                 raw_done = true;
@@ -250,7 +315,7 @@ mod tests {
 
     #[test]
     fn decrypt_asks_the_mod_updaters_door_before_it_changes_anything() {
-        // a screen shake or FOV slider mod beside the encrypted .utoc means nothing is decrypted or swapped
+        // a never-touch mod beside the encrypted .utoc means nothing is decrypted or swapped
         use crate::xtra_lock::test::*;
         let f = Fake::new(&["A_P.ucas"]);
         std::fs::write(f.p("A_P.pak"), "../../../Marvel/Content/FOV/BP_Fov.uasset").unwrap();
@@ -265,6 +330,9 @@ mod tests {
         let guard = |t: &[PathBuf], d: &[PathBuf]| { asked.set(asked.get() + 1); crate::xtra_never_touch::guarded_with(t, d, &read) };
         assert_eq!(decrypt_with(&toc, &guard).err(), Some(crate::xtra_never_touch::refusal()));
         assert_eq!(asked.get(), 1, "asked before decrypting");
+        // an update of its own never decrypts a copy that took the installed one's place
+        let replaced = decrypt_installed(&toc, Some("another copy"), &guard).unwrap_err();
+        assert!(replaced.contains("took its place") && asked.get() == 1, "{replaced}");
         assert_eq!(f.tree(), before, "nothing changed");
     }
 

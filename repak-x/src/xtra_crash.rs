@@ -74,11 +74,11 @@ pub(crate) fn end_session(start: u64, end: u64) {
 }
 
 /// the on-set of the session a crash happened in: started before it and not ended long before (an unseen end counts OPEN_SESSION_SECS); None outside every session
-fn on_at(all: Vec<Session>, time: u64) -> Option<Vec<String>> {
-    all.into_iter()
+fn on_at(all: &[Session], time: u64) -> Option<Vec<String>> {
+    all.iter()
         .filter(|s| s.start <= time && time <= s.end.map_or(s.start + OPEN_SESSION_SECS, |e| e + CRASH_WRITE_SECS))
         .max_by_key(|s| s.start)
-        .map(|s| s.on)
+        .map(|s| s.on.clone())
 }
 
 /// Every saved game session's start and end (xtra_activity.rs: what changed before a crash).
@@ -89,7 +89,14 @@ pub(crate) fn session_times() -> Vec<(u64, Option<u64>)> {
 /// the mods on in the session a crash happened in, as keys; None when it matches no saved session
 #[tauri::command]
 pub fn xtra_mods_on_at(time: u64) -> Option<Vec<String>> {
-    on_at(read_sessions(), time)
+    on_at(&read_sessions(), time)
+}
+
+/// `xtra_mods_on_at` for each of `times`, from one read of the saved sessions.
+#[tauri::command(async)]
+pub fn xtra_mods_on_at_each(times: Vec<u64>) -> Vec<Option<Vec<String>>> {
+    let all = read_sessions();
+    times.into_iter().map(|t| on_at(&all, t)).collect()
 }
 
 #[derive(Serialize)]
@@ -494,7 +501,7 @@ pub(crate) fn mod_files(path: &std::path::Path) -> Vec<String> {
     if utoc.exists() {
         return crate::utoc_utils::read_utoc(&utoc).into_iter().map(|e| e.file_path).collect();
     }
-    uasset_toolkit::list_pak_files(path.to_str().unwrap_or_default(), Some(crate::install_mod::AES_KEY_HEX)).unwrap_or_default()
+    crate::xtra_details_direct::pak_names(path).unwrap_or_default()
 }
 
 /// The mods (of `mod_paths`) that contain the asset a crash names.
@@ -559,7 +566,7 @@ fn listed(path: &std::path::Path) -> Option<std::sync::Arc<Vec<String>>> {
     let utoc = utoc.exists().then_some(utoc);
     crate::xtra_conflicts::files_cached(path, utoc.as_deref(), || match &utoc {
         Some(u) => crate::utoc_utils::try_read_utoc(u).map(|e| e.into_iter().map(|e| e.file_path).collect()).map_err(|e| e.to_string()),
-        None => uasset_toolkit::list_pak_files(path.to_str().unwrap_or_default(), Some(crate::install_mod::AES_KEY_HEX)).map_err(|e| e.to_string()),
+        None => crate::xtra_details_direct::pak_names(path),
     })
     .ok()
 }
@@ -582,6 +589,28 @@ fn tiers(asset_path: &str, hero_id: Option<&str>, mod_paths: &[String], read: im
 #[tauri::command]
 pub async fn xtra_crash_tiers(asset_path: String, hero_id: Option<String>, mod_paths: Vec<String>) -> Result<Vec<Tiered>, String> {
     tauri::async_runtime::spawn_blocking(move || tiers(&asset_path, hero_id.as_deref(), &mod_paths, listed)).await.map_err(|e| e.to_string())
+}
+
+/// For each asset, the mods that hold it, in the given order: each mod's list is read once for all of them.
+fn holders(assets: &[String], mod_paths: &[String], read: impl Fn(&std::path::Path) -> Option<std::sync::Arc<Vec<String>>>) -> Vec<Vec<String>> {
+    let want: Vec<String> = assets.iter().map(|a| asset_key(a)).collect();
+    let mut out = vec![Vec::new(); want.len()];
+    for p in mod_paths {
+        let Some(files) = read(std::path::Path::new(p)) else { continue };
+        let mut held = vec![false; want.len()];
+        for f in files.iter() {
+            let key = asset_key(f);
+            for (h, w) in held.iter_mut().zip(&want) { *h |= !w.is_empty() && *w == key }
+        }
+        for (mods, _) in out.iter_mut().zip(held).filter(|(_, h)| *h) { mods.push(p.clone()) }
+    }
+    out
+}
+
+/// `xtra_crash_tiers`' asset matches for several crashed assets at once.
+#[tauri::command]
+pub async fn xtra_crash_holders(asset_paths: Vec<String>, mod_paths: Vec<String>) -> Result<Vec<Vec<String>>, String> {
+    tauri::async_runtime::spawn_blocking(move || holders(&asset_paths, &mod_paths, listed)).await.map_err(|e| e.to_string())
 }
 
 // ---- the live crash toast: which crash folder is news (main_tauri.rs check_for_previous_crash, every 5 s) ----
@@ -622,12 +651,32 @@ mod tests {
     fn a_crash_takes_the_mods_of_its_own_session_only() {
         let s = |start, end: Option<u64>, on: &str| Session { start, end, on: vec![on.into()] };
         let all = || vec![s(100, Some(200), "a"), s(1000, None, "b")];
-        assert_eq!(on_at(all(), 150), Some(vec!["a".into()]));
-        assert_eq!(on_at(all(), 200 + CRASH_WRITE_SECS), Some(vec!["a".into()]), "its folder written just after the game went");
-        assert_eq!(on_at(all(), 500), None, "between sessions: the app did not see that one");
-        assert_eq!(on_at(all(), 50), None, "before any");
-        assert_eq!(on_at(all(), 1500), Some(vec!["b".into()]), "a session still open");
-        assert_eq!(on_at(all(), 1000 + OPEN_SESSION_SECS + 1), None, "an open session ends some time");
+        assert_eq!(on_at(&all(), 150), Some(vec!["a".into()]));
+        assert_eq!(on_at(&all(), 200 + CRASH_WRITE_SECS), Some(vec!["a".into()]), "its folder written just after the game went");
+        assert_eq!(on_at(&all(), 500), None, "between sessions: the app did not see that one");
+        assert_eq!(on_at(&all(), 50), None, "before any");
+        assert_eq!(on_at(&all(), 1500), Some(vec!["b".into()]), "a session still open");
+        assert_eq!(on_at(&all(), 1000 + OPEN_SESSION_SECS + 1), None, "an open session ends some time");
+    }
+
+    #[test]
+    fn one_pass_over_the_mods_finds_what_a_pass_per_asset_does() {
+        let lists: std::collections::HashMap<&str, Vec<String>> = [
+            ("b.pak", v(&["Marvel/Content/Marvel/A/X.uasset", "Marvel/Content/Marvel/A/Y.uasset"])),
+            ("a.pak", v(&["/Game/Marvel/A/x.X", "Marvel/Content/Marvel/A/Z.uexp"])),
+            ("c.pak", v(&[""])),
+        ].into();
+        let reads = std::cell::Cell::new(0);
+        let read = |p: &std::path::Path| { reads.set(reads.get() + 1); lists.get(p.to_str().unwrap()).cloned().map(std::sync::Arc::new) };
+        let assets = v(&["/Game/Marvel/A/X.X", "/Game/Marvel/A/Y", "", "/Game/Marvel/A/None", "/Game/Marvel/A/X.X"]);
+        let mods = v(&["b.pak", "gone.pak", "a.pak", "c.pak"]);
+        let got = holders(&assets, &mods, read);
+        assert_eq!(reads.replace(0), mods.len(), "each mod's list once");
+        assert_eq!(got[0], ["b.pak", "a.pak"], "the given order");
+        for (asset, held) in assets.iter().zip(&got) {
+            let one: Vec<String> = tiers(asset, None, &mods, read).into_iter().filter(|t| t.tier == Tier::Asset).map(|t| t.path).collect();
+            assert_eq!(*held, one, "{asset}");
+        }
     }
 
     #[test]

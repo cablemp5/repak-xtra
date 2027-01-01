@@ -1,5 +1,5 @@
 import { LoadedLock, isLoaded, useLock } from '../custom/galactaLock' // repakxtra
-import React, { useState, useRef, useEffect, memo } from 'react'
+import React, { useState, useRef, useEffect, useMemo, memo } from 'react'
 import { ModName } from '../custom/modName'
 import { useModMembership } from '../custom/loadoutStore'
 import { motion } from 'framer-motion'
@@ -12,15 +12,14 @@ import { toTagArray } from '../utils/tags'
 import { formatFileSize } from '../utils/format'
 import { useClashPointed, useIsConflicting } from '../custom/conflicts' // repakxtra
 import { ConflictBadge } from '../custom/ConflictBadge' // repakxtra
-import { useVerdict } from '../custom/brokenMods' // repakxtra
-import { VerdictBadge } from '../custom/VerdictBadge' // repakxtra
+import { useUpdating, useVerdict } from '../custom/brokenMods' // repakxtra
+import { UpdatingBadge, VerdictBadge } from '../custom/VerdictBadge' // repakxtra
 import { UnreadableBadge, useUnreadable } from '../custom/unreadable' // repakxtra
 import { RiskBadge, useRisk } from '../custom/safetyScan' // repakxtra
 import { isBuiltin } from '../custom/builtinRows' // repakxtra
 import { BuiltinIcon, builtinReadiness, useBuiltins } from '../custom/BuiltinMods' // repakxtra
 import { NexusTag } from '../custom/nexusSource' // repakxtra
 import { LoadoutTag } from '../custom/LoadoutTag' // repakxtra
-import { useVfxUpdating } from '../custom/vfx/quick' // repakxtra
 import { Lock } from 'lucide-react' // repakxtra: the encrypted mark
 import { detectHeroesWithData } from '../utils/heroes'
 import { useHoverTextReveal } from '../hooks/useHoverTextReveal'
@@ -35,6 +34,7 @@ import { useListReflow } from '../custom/listReflow' // repakxtra: slide rows in
 import { useModDrag } from '../custom/modDrag' // repakxtra: drag mods onto a folder in the folder tree
 import './ModDetailsPanel.css'
 import { modBase, rowName } from '../custom/loadoutIdentity' // repakxtra
+import { NameBubble, nameProblem } from '../custom/typedName'
 import { SectionHead, allPicked, touchSection, useShowItem, type Sections } from '../custom/librarySections' // repakxtra
 
 type CharacterDataEntry = {
@@ -169,7 +169,7 @@ const ModItem = memo(function ModItem({
     const verdict = useVerdict(mod.path) // repakxtra: Broken or May crash badge (custom/brokenMods.ts)
     const unreadable = useUnreadable(mod.path) // repakxtra: skipped, it closed the app (custom/unreadable.tsx)
     const risk = useRisk(mod.path) // repakxtra: Ban risk badge
-    const vfxUpdating = useVfxUpdating(mod.path) // repakxtra: a right-click VFX update is working on it (custom/vfx/quick.ts)
+    const vfxUpdating = useUpdating(mod.path) // repakxtra: an update is working on it, or an automatic one is about to
     const builtin = isBuiltin(mod.path) // repakxtra: a built-in mod's row (custom/builtinRows.ts): no file actions
     const builtinState = useBuiltins()
     const builtinInfo = builtin ? builtinState.list.find(b => b.id === mod.builtin) : undefined
@@ -204,7 +204,7 @@ const ModItem = memo(function ModItem({
 
     const handleRenameSubmit = () => {
         const trimmed = renameValue.trim()
-        if (trimmed && trimmed !== cleanName && onRename) {
+        if (trimmed && trimmed !== cleanName && !nameProblem(trimmed) && onRename) {
             onRename(mod.path, trimmed)
         }
         setIsRenaming(false)
@@ -220,7 +220,7 @@ const ModItem = memo(function ModItem({
         e.stopPropagation()
         if (e.key === 'Enter') {
             e.preventDefault()
-            handleRenameSubmit()
+            if (!nameProblem(renameValue)) handleRenameSubmit()
         } else if (e.key === 'Escape') {
             e.preventDefault()
             handleRenameCancel()
@@ -324,7 +324,9 @@ const ModItem = memo(function ModItem({
                             onChange={(e) => setRenameValue(e.target.value)}
                             onKeyDown={handleRenameKeyDown}
                             onBlur={handleRenameSubmit}
+                            aria-invalid={Boolean(nameProblem(renameValue))}
                         />
+                        <NameBubble field={renameInputRef} typed={renameValue} />
                         {shouldShowSuffix && <span className="mod-rename-suffix">{suffix}</span>}
                     </div>
                 ) : (
@@ -404,7 +406,7 @@ const ModItem = memo(function ModItem({
                     {sizeTag}
                     {/* repakxtra: on, and clashing with another enabled mod (same priority, same files), right of the file size */}
                     {conflicting && <ConflictBadge path={mod.path} />}
-                    {verdict && <VerdictBadge path={mod.path} verdict={verdict} />}
+                    {vfxUpdating ? <UpdatingBadge /> : verdict && <VerdictBadge path={mod.path} verdict={verdict} />}
                     {unreadable && <UnreadableBadge path={mod.path} name={mod.custom_name} />}{/* repakxtra */}
                     {risk && <RiskBadge path={mod.path} risk={risk} name={mod.custom_name} />}
                     {builtinStatus && <span className="bi-status" title={builtinStatus}><span>{builtinStatus}</span></span>}
@@ -490,22 +492,31 @@ export default function ModsList({
     // Stem key: a toggle renames the file but must not remount the card. An enabled
     // and a disabled copy of one mod share a stem though, and duplicate keys leave
     // ghost cards behind that no refresh removes - the later copy keys on its path.
-    const seenStems = new Set<string>()
-    const keyOf = (path: string, section = '') => {
-        const stem = section + modBase(path) // repakxtra
-        if (seenStems.has(stem)) return section + path
-        seenStems.add(stem)
-        return stem
-    }
-    // repakxtra: keys are set over the whole list so a slice never changes them, and a row being edited stays mounted
+    // repakxtra: keys are set over the whole list so a slice never changes them, once per list and not per scroll
     const items = sections?.items
-    const keys = items ? items.map(it => (it.head ? `head:${it.section}` : keyOf(it.mod.path, `${it.section}:`))) : mods.map(m => keyOf(m.path))
+    const { keys, paths, places, open } = useMemo(() => {
+        const seenStems = new Set<string>()
+        const keyOf = (path: string, section = '') => {
+            const stem = section + modBase(path) // repakxtra
+            if (seenStems.has(stem)) return section + path
+            seenStems.add(stem)
+            return stem
+        }
+        const places = new Map<string, number>()
+        if (!items) mods.forEach((m, i) => { if (!places.has(m.path)) places.set(m.path, i) })
+        return {
+            keys: items ? items.map(it => (it.head ? `head:${it.section}` : keyOf(it.mod.path, `${it.section}:`))) : mods.map(m => keyOf(m.path)),
+            paths: items ? items.map(it => `${it.section}\n${it.mod?.path ?? ''}`) : mods.map(m => m.path),
+            places,
+            open: items ? items.filter(it => it.head?.open).map(it => it.section).join() : null,
+        }
+    }, [mods, items])
     const wrapRef = useRef<HTMLDivElement>(null)
     const [editing, setEditing] = useState<string | null>(null)
-    const indexOf = (path?: string | null) => (sections ? sections.itemAt(path) : path ? mods.findIndex(m => m.path === path) : -1)
+    const indexOf = (path?: string | null) => (sections ? sections.itemAt(path) : places.get(path ?? '') ?? -1)
+    // repakxtra: a row being edited stays mounted
     const win = useRowWindow(wrapRef, items ? items.length : mods.length, indexOf(selectedMod?.path), selectedMod?.path ?? '', [indexOf(renamingModPath), indexOf(document.activeElement?.tagName === 'INPUT' ? editing : null)], sections?.heads)
-    useListReflow(wrapRef, items ? items.map(it => `${it.section}\n${it.mod?.path ?? ''}`) : mods.map(mod => mod.path), enableAnimations, reflowKey,
-        items ? items.filter(it => it.head?.open).map(it => it.section).join() : null) // repakxtra
+    useListReflow(wrapRef, paths, enableAnimations, reflowKey, open) // repakxtra
     useShowItem(win.show) // repakxtra
     const row = (mod: ModRecord, key: string, section?: string) => {
         const details = modDetails?.[mod.path]

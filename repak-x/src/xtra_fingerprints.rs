@@ -286,6 +286,24 @@ pub fn tags_moved(s: &mut crate::AppState, moves: &HashMap<String, (String, bool
     }
 }
 
+/// the app renamed or moved a mod: its record goes along, so the next list says where it was even when the app closes right after
+pub fn renamed(s: &mut crate::AppState, old: &Path, new: &Path) -> bool {
+    let root = s.game_path.clone();
+    let rel = |p: &Path| p.strip_prefix(&root).unwrap_or(p).to_string_lossy().replace('\\', "/");
+    let (from, to) = (crate::xtra_dupes::key(&root, old), crate::xtra_dupes::key(&root, new));
+    let Some(prints) = s.mod_fingerprints.get_mut(&root_key(&root)).filter(|_| from != to) else { return false };
+    // the record can be another copy's: one name on and off
+    let Some(mut p) = prints.get(&from).filter(|p| p.missing_since.is_none() && p.path.eq_ignore_ascii_case(&rel(old))).cloned() else { return false };
+    prints.remove(&from);
+    // renamed twice since a scan: its pictures are still under the name that scan saw
+    let first = p.from.take().filter(|_| p.tags_to.contains(&from));
+    p.from = first.or_else(|| Some((rel(old), now()))).filter(|f| f.0 != rel(new)); // back under its own name
+    p.path = rel(new);
+    p.tags_to = [to.clone()].into();
+    prints.insert(to, p);
+    true
+}
+
 /// Records without their hashes, which `fill` adds at any time.
 pub fn unhashed(m: &Prints) -> Prints {
     m.iter().map(|(k, p)| (k.clone(), Print { hash: None, ..p.clone() })).collect()

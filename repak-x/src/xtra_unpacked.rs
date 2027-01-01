@@ -1,13 +1,19 @@
-//! repakxtra: a dropped archive is unpacked once and its folder kept for Install, saving a 2 s unpack
+//! repakxtra: a dropped archive is unpacked once and its folder kept for Install or Quick Organize, saving a 2 s unpack
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// (the archive's stamp when it was unpacked, its folder)
-static KEPT: Mutex<Vec<(String, PathBuf)>> = Mutex::new(Vec::new());
+struct Kept {
+    /// the drop it belongs to, so no other one takes or deletes it. Empty: the install window's
+    drop: String,
+    /// the archive's stamp when it was unpacked
+    stamp: String,
+    dir: PathBuf,
+}
+static KEPT: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
 
 /// the archive's path and SHA-256, so a change that keeps size and times still unpacks it again
-fn stamp(archive: &Path) -> Option<String> {
+pub(crate) fn stamp(archive: &Path) -> Option<String> {
     Some(format!("{}|{}", archive.display(), crate::xtra_update::sha256_file(archive).ok()?))
 }
 
@@ -34,7 +40,8 @@ pub fn unpack(archive: &Path) -> Result<PathBuf, String> {
 /// keep false (nothing in it to install) deletes the folder
 pub struct Unpacked {
     pub dir: PathBuf,
-    stamp: Option<String>,
+    drop: String,
+    pub stamp: Option<String>,
     pub keep: std::cell::Cell<bool>,
 }
 
@@ -46,8 +53,8 @@ impl Drop for Unpacked {
         };
         let older = {
             let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-            let older = kept.iter().position(|(k, _)| *k == s).map(|i| kept.swap_remove(i).1); // the same archive dropped again
-            kept.push((s, self.dir.clone()));
+            let older = kept.iter().position(|k| k.drop == self.drop && k.stamp == s).map(|i| kept.swap_remove(i).dir); // the same archive dropped again
+            kept.push(Kept { drop: std::mem::take(&mut self.drop), stamp: s, dir: self.dir.clone() });
             older
         };
         if let Some(d) = older {
@@ -56,34 +63,55 @@ impl Drop for Unpacked {
     }
 }
 
-pub fn unpack_for_drop(archive: &Path) -> Result<Unpacked, String> {
+pub fn unpack_for_drop(archive: &Path, drop: &str) -> Result<Unpacked, String> {
     // hash before the unpack: an archive replaced in between fails the match, never old content under a new stamp
     let stamp = stamp(archive);
-    Ok(Unpacked { dir: unpack(archive)?, stamp, keep: std::cell::Cell::new(true) })
+    Ok(Unpacked { dir: unpack(archive)?, drop: drop.into(), stamp, keep: std::cell::Cell::new(true) })
+}
+
+/// The stamp of an archive this drop has a folder of, None when there is none: then nothing is hashed.
+fn kept_stamp(archive: &Path, drop: &str) -> Option<String> {
+    let path = format!("{}|", archive.display());
+    let any = KEPT.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|k| k.drop == drop && k.stamp.starts_with(&path));
+    any.then(|| stamp(archive)).flatten()
+}
+
+/// Where this archive, as it is now, was unpacked for the install window, while Install has not taken it.
+pub(crate) fn kept_dir(archive: &Path) -> Option<PathBuf> {
+    dir_of(archive, "")
+}
+
+/// Where this archive, as it is now, was unpacked by `drop`. It stays that drop's until `forget_drop`.
+pub(crate) fn dir_of(archive: &Path, drop: &str) -> Option<PathBuf> {
+    let now = kept_stamp(archive, drop)?;
+    KEPT.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|k| k.drop == drop && k.stamp == now && k.dir.is_dir()).map(|k| k.dir.clone())
 }
 
 pub fn take_or_unpack(archive: &Path) -> Result<PathBuf, String> {
-    let path = format!("{}|", archive.display());
-    let any = KEPT.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(k, _)| k.starts_with(&path));
-    let kept = any.then(|| stamp(archive)).flatten().and_then(|s| { // nothing kept for this path: no hash
+    let kept = kept_stamp(archive, "").and_then(|s| {
         let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-        let i = kept.iter().position(|(k, d)| *k == s && d.is_dir())?;
-        Some(kept.swap_remove(i).1)
+        let i = kept.iter().position(|k| k.drop.is_empty() && k.stamp == s && k.dir.is_dir())?;
+        Some(kept.swap_remove(i).dir)
     });
     kept.map_or_else(|| unpack(archive), Ok)
 }
 
+/// The install window's. A Quick Organize running beside it keeps its own.
 pub fn forget() {
-    let gone: Vec<_> = std::mem::take(&mut *KEPT.lock().unwrap_or_else(|e| e.into_inner()));
-    for (_, d) in gone {
-        let _ = std::fs::remove_dir_all(d);
+    forget_drop("");
+}
+
+fn forget_drop(drop: &str) {
+    let gone: Vec<_> = KEPT.lock().unwrap_or_else(|e| e.into_inner()).extract_if(.., |k| k.drop == drop).collect();
+    for k in gone {
+        let _ = std::fs::remove_dir_all(k.dir);
     }
 }
 
 /// Off the window's thread: an unpacked archive can be thousands of files.
 #[tauri::command(async)]
-pub fn forget_unpacked_archives() {
-    forget();
+pub fn forget_unpacked_archives(drop_id: Option<String>) {
+    forget_drop(&drop_id.unwrap_or_default());
 }
 
 #[cfg(test)]
@@ -99,18 +127,21 @@ mod tests {
         z.write_all(b"pak").unwrap();
         z.finish().unwrap();
 
-        let u = super::unpack_for_drop(&zip_path).unwrap();
+        let u = super::unpack_for_drop(&zip_path, "").unwrap();
         let kept = u.dir.clone();
         assert!(kept.join("a/x.pak").is_file());
+        assert_eq!(super::kept_dir(&zip_path), None, "nor told of before that");
         drop(u); // kept only once the drop has read it
+        assert_eq!(super::kept_dir(&zip_path).as_ref(), Some(&kept));
         assert_eq!(super::take_or_unpack(&zip_path).unwrap(), kept, "Install reuses the drop's folder");
         let again = super::take_or_unpack(&zip_path).unwrap();
         assert_ne!(again, kept, "taken once: a second install unpacks fresh");
+        assert_eq!(super::kept_dir(&zip_path), None);
 
-        let u = super::unpack_for_drop(&zip_path).unwrap();
+        let u = super::unpack_for_drop(&zip_path, "").unwrap();
         let dropped = u.dir.clone();
         drop(u);
-        let skipped = super::unpack_for_drop(&zip_path).unwrap();
+        let skipped = super::unpack_for_drop(&zip_path, "").unwrap();
         skipped.keep.set(false); // nothing in it to install: deleted, and the kept one stays
         let gone = skipped.dir.clone();
         drop(skipped);
@@ -119,12 +150,19 @@ mod tests {
         let at = std::fs::metadata(&zip_path).unwrap().modified().unwrap();
         *bytes.last_mut().unwrap() ^= 1;
         std::fs::write(&zip_path, bytes).unwrap();
+        assert_eq!(super::kept_dir(&zip_path), None, "another archive under its name is not what was unpacked");
         std::fs::File::options().write(true).open(&zip_path).unwrap().set_modified(at).unwrap();
         // the same size and change time with other bytes never reuses the old folder
         let after = super::take_or_unpack(&zip_path);
         assert!(after.map_or(true, |d| d != dropped));
+        assert_eq!(super::dir_of(&zip_path, "other"), None, "never another drop's");
+        let quick = super::unpack_for_drop(&zip_path, "quick");
+        let quick_dir = quick.as_ref().ok().map(|u| u.dir.clone());
+        drop(quick);
         super::forget();
         assert!(!dropped.exists(), "forget deletes what is still kept");
+        assert!(quick_dir.is_none_or(|d| d.is_dir()), "but no other drop's");
+        super::forget_drop("quick");
         for d in [kept, again] {
             let _ = std::fs::remove_dir_all(d);
         }

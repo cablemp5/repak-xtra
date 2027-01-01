@@ -14,7 +14,7 @@ export function PriorityControl({ path, priority = 0, disabled, onChange }: {
   const special = isSpecial(path)
   return (
     <span className="prio" role="group" aria-label={`${special ? 'Special (!), ' : ''}${priority ? `priority ${priority}` : 'Unranked'}`} title={TIP}>
-      <NumberInput value={priority} min={0} max={Math.max(7, priority)} placeholder="–" disabled={disabled} onChange={v => onChange(v)} />
+      <NumberInput value={priority} min={0} max={Math.max(7, priority)} placeholder="–" disabled={disabled} onChange={v => onChange(Math.min(v, 7))} />
       <button type="button" className={`prio-special${special ? ' is-on' : ''}`} aria-pressed={special} aria-label="Special (!)" disabled={disabled}
         title={special ? `Special (!) is on. ${BANG}` : `Special (!) is off. ${BANG}`}
         onClick={e => { e.stopPropagation(); onChange(priority, !special) }}>!</button>

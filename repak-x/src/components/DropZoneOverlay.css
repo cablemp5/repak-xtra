@@ -269,25 +269,6 @@
     color: var(--text-primary);
 }
 
-/* Scrollbar */
-.folder-tree-container::-webkit-scrollbar {
-    width: 6px;
-}
-
-.folder-tree-container::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-.folder-tree-container::-webkit-scrollbar-thumb {
-    background: var(--text-secondary);
-    opacity: 0.3;
-    border-radius: 3px;
-}
-
-.folder-tree-container::-webkit-scrollbar-thumb:hover {
-    opacity: 0.5;
-}
-
 /* Responsive */
 @media (max-width: 768px) {
     .dropzone-container {

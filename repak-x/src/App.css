@@ -104,43 +104,6 @@ body {
   margin-left: auto;
 }
 
-/* VFX Button */
-.btn-vfx {
-  display: flex;
-  align-items: center;
-  gap: 0;
-  padding: 8px 16px;
-  background: linear-gradient(135deg,
-      color-mix(in srgb, var(--accent-primary), transparent 78%),
-      color-mix(in srgb, var(--accent-secondary), transparent 64%));
-  border: 1px solid color-mix(in srgb, var(--accent-primary), transparent 45%);
-  border-radius: 6px;
-  color: var(--text-primary);
-  font-size: var(--fs-body);
-  font-family: 'JetBrains Mono', monospace;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: none;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-primary), transparent 78%) inset,
-    0 6px 18px color-mix(in srgb, var(--accent-primary), transparent 82%);
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-vfx:hover {
-  background: linear-gradient(135deg,
-      color-mix(in srgb, var(--accent-primary), transparent 64%),
-      color-mix(in srgb, var(--accent-secondary), transparent 48%));
-  border-color: color-mix(in srgb, var(--accent-primary), transparent 24%);
-  box-shadow: 0 0 18px color-mix(in srgb, var(--accent-primary), transparent 70%),
-    0 8px 20px color-mix(in srgb, var(--accent-primary), transparent 78%);
-}
-
-.btn-vfx svg {
-  font-size: 1.2rem;
-  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--accent-primary), transparent 48%));
-}
-
 /* Launch Button Content Wrapper */
 .launch-button-content {
   display: flex;
@@ -1141,29 +1104,6 @@ input[type="text"]:focus {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-}
-
-/* Scrollbar */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-::-webkit-scrollbar-track {
-  background: var(--bg-darker);
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--bg-lighter);
-  border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--text-secondary);
-}
-
-::-webkit-scrollbar-corner {
-  background: transparent;
 }
 
 /* Mod Type Badge */

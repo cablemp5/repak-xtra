@@ -1,5 +1,5 @@
 // repakxtra: the Library list mounts only rows near the viewport once it is long; the rest is two spacers standing in for the rows above and below
-import { type RefObject, useLayoutEffect, useRef, useState } from 'react'
+import { type RefObject, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import { focusPending } from './libraryFocus'
 
 /** Below this many mods every row is mounted, as before (small libraries pay nothing). */
@@ -27,10 +27,14 @@ export function rowWindow(count: number, m: Metrics, scrollTop: number, pins: nu
 
 /** headings are lines of their own, `row` and `head` include the gap */
 export type SectionMetrics = { row: number; head: number; gap: number; offset: number; viewport: number }
-/** Pure: the top of each line of a sectioned list (one past the last: the full height). */
+const topsOf = new WeakMap<boolean[], { row: number; head: number; top: number[] }>()
+/** Pure: the top of each line of a sectioned list (one past the last: the full height). Kept per list, since every scroll asks. */
 export function sectionTops(heads: boolean[], m: Pick<SectionMetrics, 'row' | 'head'>) {
+  const had = topsOf.get(heads)
+  if (had && had.row === m.row && had.head === m.head) return had.top
   const top = [0]
   for (const head of heads) top.push(top[top.length - 1] + (head ? m.head : m.row))
+  topsOf.set(heads, { row: m.row, head: m.head, top })
   return top
 }
 /** The last entry of a rising list that is at most `v`, among its first `n`. */
@@ -97,12 +101,16 @@ const same = (a: Metrics | null, b: Metrics | null) =>
 const sameSections = (a: SectionMetrics | null, b: SectionMetrics | null) =>
   a === b || Boolean(a && b && Math.abs(a.row - b.row) < 0.5 && Math.abs(a.head - b.head) < 0.5 && a.gap === b.gap && a.offset === b.offset && a.viewport === b.viewport)
 
+/** Pure: whether two slices mount the same rows (one list, one layout: the spacers follow). */
+export const sameRows = (a: { start: number; end: number }, b: { start: number; end: number }) => a.start === b.start && a.end === b.end
+
 /** the mounted slice for the list: the viewed mod is scrolled into it when it changes, never when a filter moves it */
 export function useRowWindow(wrap: RefObject<HTMLElement | null>, count: number, viewed: number, viewedId: string, pins: number[], heads: boolean[] | null = null) {
   const on = count >= WINDOW_FROM
   const [sections, setSections] = useState<SectionMetrics | null>(null)
   const [metrics, setMetrics] = useState<Metrics | null>(null)
-  const [scrollTop, setScrollTop] = useState(0)
+  const [, render] = useReducer((n: number) => n + 1, 0)
+  const scrollTop = useRef(0)
   const lastViewed = useRef('')
   const scroller = () => wrap.current?.firstElementChild as HTMLElement | null | undefined
 
@@ -115,6 +123,19 @@ export function useRowWindow(wrap: RefObject<HTMLElement | null>, count: number,
   const reading = useRef(read)
   reading.current = read
 
+  const slice = (top: number) => !on ? { start: 0, end: count, top: 0, bottom: 0 }
+    : heads && sections ? sectionWindow(heads, sections, top, pins)
+    : heads || !metrics ? { start: 0, end: Math.min(count, Math.max(FIRST, ...pins.map(i => i + 1))), top: 0, bottom: 0 }
+    : rowWindow(count, metrics, top, pins)
+  const win = slice(scrollTop.current)
+  const shown = useRef({ slice, win })
+  shown.current = { slice, win }
+  /** Renders only when the scroll changes which rows are mounted. */
+  const scrolled = (el: HTMLElement) => {
+    scrollTop.current = el.scrollTop
+    if (!sameRows(shown.current.win, shown.current.slice(el.scrollTop))) render()
+  }
+
   // After every render: the layout may have changed (a resize, the UI scale, the details panel)
   useLayoutEffect(() => {
     focusPending() // a row that was to take focus may be mounted now
@@ -125,9 +146,9 @@ export function useRowWindow(wrap: RefObject<HTMLElement | null>, count: number,
   useLayoutEffect(() => {
     const el = scroller()
     if (!on || !el) return
-    setScrollTop(el.scrollTop)
+    scrolled(el)
     let queued = 0
-    const onScroll = () => { if (!queued) queued = requestAnimationFrame(() => { queued = 0; setScrollTop(el.scrollTop) }) }
+    const onScroll = () => { if (!queued) queued = requestAnimationFrame(() => { queued = 0; scrolled(el) }) }
     const ro = new ResizeObserver(() => reading.current(el))
     el.addEventListener('scroll', onScroll, { passive: true })
     ro.observe(el)
@@ -142,7 +163,7 @@ export function useRowWindow(wrap: RefObject<HTMLElement | null>, count: number,
     if (!m && !s) return // hidden (Home is showing) or not laid out yet: the next render tries again
     lastViewed.current = viewedId
     const to = s ? sectionScrollToShow(heads!, viewed, s, el.scrollTop) : scrollToShow(viewed, m!, el.scrollTop)
-    if (to !== null) { el.scrollTop = to; setScrollTop(el.scrollTop) }
+    if (to !== null) { el.scrollTop = to; scrolled(el) }
   })
 
   /** Brings a line of a sectioned list into view, by its nearest edge: nothing scrolls when it is on screen already. */
@@ -151,12 +172,8 @@ export function useRowWindow(wrap: RefObject<HTMLElement | null>, count: number,
     const m = el && heads ? measureSections(el, sections) : null
     const to = m && i >= 0 ? sectionScrollToShow(heads!, i, m, el!.scrollTop) : null
     if (to !== null) el!.scrollTop = to
-    if (el) setScrollTop(el.scrollTop) // also when nothing scrolled: a list that just got other lines has another scrollTop than the last event's
+    if (el) scrolled(el) // also when nothing scrolled: a list that just got other lines has another scrollTop than the last event's
   }
-  const win = !on ? { start: 0, end: count, top: 0, bottom: 0 }
-    : heads && sections ? sectionWindow(heads, sections, scrollTop, pins)
-    : heads || !metrics ? { start: 0, end: Math.min(count, Math.max(FIRST, ...pins.map(i => i + 1))), top: 0, bottom: 0 }
-    : rowWindow(count, metrics, scrollTop, pins)
   return { ...win, show }
 }
 
@@ -167,6 +184,13 @@ if (import.meta.env.DEV) {
   console.assert(w.bottom === (2000 - 16) * 40, 'rowWindow: the bottom spacer stands in for every row below')
   const mid = rowWindow(2000, list, 4006)
   console.assert(mid.start === 94 && mid.end === 116 && mid.top === 94 * 40, 'rowWindow: in the middle, overscan both ways')
+  { // 1000 scroll frames of 4 px over 100 rows
+    let was = rowWindow(2000, list, 0), renders = 0
+    for (let y = 4; y <= 4000; y += 4) { const now = rowWindow(2000, list, y); if (!sameRows(was, now)) { renders++; was = now } }
+    console.assert(renders <= 201, `a slow scroll renders once per row that comes or goes, not once per frame (${renders})`)
+    const heads = [true, false]
+    console.assert(sectionTops(heads, { row: 40, head: 48 }) === sectionTops(heads, { row: 40, head: 48 }) && sectionTops(heads, { row: 41, head: 48 })[2] === 89, 'sectionTops: worked out once per list and layout')
+  }
   const gapped: Metrics = { pitch: 128, gap: 8, offset: 12, viewport: 512 }
   const g = rowWindow(500, gapped, 1292)
   console.assert(g.top === g.start * 128 - 8, 'rowWindow: with a gap, the spacer is one gap short')

@@ -19,7 +19,7 @@
   border-radius: 8px; background: var(--field-bg); color: var(--text-secondary); transition: border-color 150ms ease; }
 .ko-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: var(--fs-body); }
 .ko-search input::placeholder { color: var(--text-secondary); }
-.ko-hero-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; margin: 0 -8px; padding: 0 8px; }   /* the scrollbar sits at the rail's edge, 8px off the rows */   /* the scrollbar is the app's own (theme.css), not scrollbar-width: that brings the arrows back */
+.ko-hero-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; margin: 0 -8px; padding: 0 8px; }   /* the scrollbar sits at the rail's edge, 8px off the rows */   /* the scrollbar is the app's own (theme.css), not scrollbar-width: that brings the system bar back */
 .ko-hero { display: flex; align-items: center; gap: 10px; height: 40px; min-height: 40px; flex: none; padding: 0 8px; border: 0; border-radius: 6px; background: transparent;
   color: var(--text-secondary); font: inherit; font-size: var(--fs-group); text-align: left; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
 .ko-hero:hover { background: var(--quiet-hover); color: var(--text-primary); }

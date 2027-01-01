@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
+import { lazy } from 'react'
 
 function load(name, bindings) {
   const source = readFileSync(new URL('../src/custom/' + name + '.ts', import.meta.url), 'utf8')
@@ -71,9 +72,56 @@ test('startup waits for setup with a saved path and skips the Library with no pa
   }
 })
 
+test('an install that reads the listing on its way to the screen lists the folder once', async () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
+  const start = app.indexOf('const showMods = async')
+  const source = app.slice(start, app.indexOf('} catch (error)', start)) + '} finally {} }'
+  const check = app.match(/const reload = (!list \|\| newestListing[^\n]*) \? loadMods\(\) : null/)[1]
+  const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const noop = () => {}
+  const list = [{ path: 'C:/mods/new.pak', enabled: true }], listed = Promise.resolve(list)
+  const shownList = { current: null }, newestListing = { current: listed }, loadModsSeq = { current: 0 }
+  const bindings = {
+    loadModsSeq, loadsRunning: { current: 0 }, shownList, console: { log: noop }, setIsModsLoading: noop, setModLoadingProgress: noop, setStatus: noop,
+    invoke: () => new Promise(noop), // the other installs' names, still being read
+  }
+  const show = Function(...Object.keys(bindings), js + '\nreturn showMods')(...Object.values(bindings))
+  const again = () => Function('list', 'listed', 'newestListing', 'shownList', 'return ' + check)(list, listed, newestListing, shownList)
+  void show(listed)
+  await listed
+  assert.equal(again(), false)
+  shownList.current = newestListing.current = null // a row changed meanwhile
+  assert.equal(again(), true)
+  newestListing.current = listed
+  void show(listed)
+  loadModsSeq.current++ // a newer load began
+  await listed
+  assert.equal(shownList.current, null)
+})
+
+test('a part loaded ahead shows without a loading step, and still loads on its first opening when it was not', async () => {
+  const later = readFileSync(new URL('../src/custom/later.tsx', import.meta.url), 'utf8')
+  const start = later.indexOf('export function held')
+  const source = later.slice(start, later.indexOf('\n}', start) + 2).replace('export ', '')
+  const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const held = Function('lazy', js + '\nreturn held')(lazy)
+  const Panel = () => null
+  const make = () => held(async () => ({ default: Panel }))
+  const read = p => p._init(p._payload) // what React calls to draw it: throws the promise it waits for
+  const ahead = make()
+  await ahead.get()
+  assert.equal(read(ahead.Part), Panel)
+  const { Part } = make()
+  let waits
+  try { read(Part) } catch (e) { waits = e }
+  assert.ok(waits, 'a part nobody loaded waits for its code')
+  await waits
+  assert.equal(read(Part), Panel)
+})
+
 test('only the exact, unsuperseded switch consumes a rename, once', () => {
   const names = load('loadoutIdentity', {})
-  const { setRowHooks, changeRows, settleRow, acceptRename, withPending } = load('optimisticRows', names)
+  const { setRowHooks, changeRows, settleRow, acceptRename, withPending } = load('optimisticRows', { ...names, ...load('ownChanges', names) })
   const from = 'M/A/Same.bak_repak', path = 'M/A/Same.pak'
   const before = [from, 'M/B/Same.bak_repak'].map(path => ({ path, enabled: false, custom_name: 'Same' }))
   let rows = before
@@ -104,7 +152,7 @@ test('only the exact, unsuperseded switch consumes a rename, once', () => {
 
 test('the backend path wins for a legacy double ending, even across an older listing', () => {
   const names = load('loadoutIdentity', {})
-  const { setRowHooks, changeRows, settleRow, markListing, withPending } = load('optimisticRows', names)
+  const { setRowHooks, changeRows, settleRow, markListing, withPending } = load('optimisticRows', { ...names, ...load('ownChanges', names) })
   const from = 'M/X.pak.bak_repak', predicted = names.flippedPath(from), actual = 'M/X.pak.pak'
   const before = [{ path: from, enabled: false }], older = {}
   let rows = before
@@ -166,4 +214,77 @@ test('fast process checks still catch short sessions, delayed crash reports, res
   for (let i = 0; i < 40; i++) await tick()
   assert.deepEqual(crashes.slice(-5), [1, 2, 3, 4, 5].map(n => last + n * 5000))
   stop()
+})
+
+test('the checks make way for a new mod\'s update once they flagged it, and go on after it', async () => {
+  const noop = () => {}, later = async () => {}, names = load('loadoutIdentity', {})
+  const store = { getItem: () => null, setItem: noop, removeItem: noop, length: 0, key: noop }
+  const path = 'C:/m/~mods/New_9999999_P.pak', old = 'C:/m/~mods/Old_9999999_P.pak'
+  const calls = [], ended = [], heard = {}, live = { read: () => ({}), subscribe: noop, endStale: noop }
+  let start
+  const mods = load('brokenMods', {
+    useEffect: f => f(), useSyncExternalStore: noop, localStorage: store, console: { warn: (...m) => assert.fail(m.join(' ')) },
+    invoke: async (cmd, a) => {
+      calls.push(cmd)
+      if (cmd === 'xtra_broken_mods') return { verdicts: a.modPaths.includes(path) ? [{ path, kind: 'vfx', reason: 'x' }] : [], judged: a.modPaths }
+      return { xtra_made_mods: [], xtra_scan_stopped: false, previews_available: true, vfx_check_usmap_update: {} }[cmd] ?? 0
+    },
+    emit: later, emitTo: later, listen: async (n, f) => { heard[n] = f; return noop }, window: { addEventListener: noop, removeEventListener: noop },
+    isModLoader: () => false, releaseScan: later, scanEnded: (...e) => ended.push(e), scanHeld: () => false, scanPlan: noop, scanStage: noop, scanStarted: noop, unlessHeld: p => p,
+    modBase: names.modBase, modStem: names.modStem, ownCode: async () => ({ scans: true, fallback: true }), settled: later, ownStart: () => () => true, startCheck: (own, wait, ready, go) => { start = go; return noop },
+    dismissedIn: () => false, dismissals: live, noticeKey: p => p.toLowerCase(), reasonHash: noop,
+  })
+  const run = async list => { mods.useBrokenWatch(list.map(path => ({ path })), later); start(); await until(() => ended.length) }
+  const until = async done => { for (let i = 0; i < 500 && !done(); i++) await new Promise(r => setImmediate(r)); assert.ok(done(), String(calls)) }
+  await run([old])
+  assert.deepEqual([ended.pop(), calls.includes('run_texcheck')], [[true, true], true], 'no new mod: the whole run')
+  calls.length = 0
+  mods.addNewMod({ path }, [], null)
+  await run([old, path])
+  assert.deepEqual(ended.pop(), [true, false], 'it ends early, so the update can start')
+  assert.ok(!calls.includes('vfx_check_usmap_update') && !calls.includes('run_texcheck') && calls.at(-1) === 'xtra_scan_release', String(calls))
+  assert.ok([...mods.newMods.values()][0].early && mods.isUpdating(path) && !mods.scannedYet({ path }), 'told, and still to be scanned')
+  calls.length = 0
+  mods.scanOn()
+  await until(() => ended.length)
+  assert.deepEqual([ended.pop(), calls.includes('run_texcheck'), mods.scannedYet({ path })], [[true, true], true, true], 'the rest runs after it, and only once does it make way')
+})
+
+// both modules as the app joins them, one new mod installed: how often the checks start by themselves
+async function installed({ game = false, locked = false, flagged = false }) {
+  const noop = () => {}, later = async () => {}, names = load('loadoutIdentity', {})
+  const path = 'C:/m/~mods/New_9999999_P.pak', list = [{ path, modified_date: 1 }], heard = {}, done = []
+  const state = { game, locked, checks: 0, updates: 0 }
+  const window = { addEventListener: (n, f) => { if (n === 'scan') done.push(f) }, removeEventListener: noop }
+  const invoke = async (cmd, a) => {
+    await new Promise(r => setImmediate(r))
+    if (cmd === 'xtra_scan_stopped') return a?.start ? state.locked : state.game
+    if (cmd === 'xtra_broken_mods') { if (state.game) throw 'read once the game is closed'; return { verdicts: flagged ? [{ path, kind: 'vfx', reason: 'x' }] : [], judged: [path] } }
+    return { xtra_made_mods: [], xtra_vfx_put_in: 'x', check_game_running: state.game }[cmd] ?? 0
+  }
+  let start
+  const mods = load('brokenMods', {
+    useEffect: f => f(), useSyncExternalStore: noop, localStorage: { getItem: () => null }, console: { warn: noop }, invoke, window,
+    emit: later, emitTo: later, listen: async (n, f) => { heard[n] = f; return noop }, isModLoader: () => false, releaseScan: later, scanHeld: () => false, scanPlan: noop, scanStage: noop,
+    scanStarted: () => { state.checks++ }, scanEnded: () => done.forEach(f => f()), unlessHeld: p => p, modBase: names.modBase, modStem: names.modStem, ownCode: async () => ({ scans: true, fallback: true }),
+    settled: later, ownStart: () => () => true, startCheck: (own, wait, ready, go) => { start = go; return noop }, dismissedIn: () => false, dismissals: { read: () => ({}), subscribe: noop, endStale: noop }, noticeKey: p => p.toLowerCase(), reasonHash: noop,
+  })
+  const auto = load('vfx/autoUpdate', {
+    ...mods, useRef: v => ({ current: v }), useEffect: f => { f() }, invoke, namesMore: noop, SCAN_DONE: 'scan', UPDATE_FREE: 'free', RECENTLY_DELETED: {}, prefOn: () => true, useUiPref: () => true, onRunChange: () => noop, window, console,
+    fileKey: p => names.modStem(p.replace(/\\/g, '/')).toLowerCase(), runLock: async () => state.locked ? {} : null,
+    // an update that could not start
+    vfxQuick: async () => ({ newBatch: () => ({ held: false }), endBatch: later, nameOf: p => p, cleanUpdate: () => false, updateVfxModInPlace: async () => { state.updates++; return 'later' } }),
+  })
+  auto.useAutoUpdate(list, {}, noop, game)
+  mods.useBrokenWatch(list, later)
+  auto.queueNewMods([path], list)
+  start()
+  for (let i = 0; i < 400; i++) await new Promise(r => setImmediate(r))
+  return state
+}
+test('a new mod that waits never starts the checks over and over', async () => {
+  assert.equal((await installed({ game: true })).checks, 1, 'the game is open')
+  assert.equal((await installed({ locked: true })).checks, 1, 'another update runs')
+  const { checks, updates } = await installed({ flagged: true })
+  assert.deepEqual([checks, updates > 0], [2, true], 'a run that made way goes on once')
 })
