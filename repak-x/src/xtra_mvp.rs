@@ -160,15 +160,21 @@ impl Curve {
         (0..self.count).map(|k| self.first + if self.wide { 32 } else { 28 } * k)
     }
 
-    /// The first key of what the still was to cover: a jump past `from`, or the one that led up to it. `least` is the smallest that counts.
+    fn steps(&self, raw: &[u8], key: usize) -> bool { raw[key + if self.wide { 28 } else { 24 }] == 1 }
+
+    /// The first key of what the still was to cover: a jump past `from`. `least` is the smallest that counts.
     fn cut(&self, raw: &[u8], times: &[i32], from: i32, least: f64) -> Option<usize> {
         let keys: Vec<usize> = self.keys().collect();
-        let steps = |at: usize| raw[at + if self.wide { 28 } else { 24 }] == 1;
+        if !times.is_sorted() { return None; }
+        let steps = |at: usize| self.steps(raw, at);
         let moved = |k: usize| (self.value(raw, keys[k]) - self.value(raw, keys[k - 1])).abs();
         let took = |k: usize| if steps(keys[k - 1]) { 1 } else { (times[k] - times[k - 1]).max(1) };
         let speed = |k: usize| moved(k) / f64::from(took(k));
+        // what was under way may end: a scene held in the middle of a fade to black would stay black
+        let rest = self.value(raw, *keys.get(times.partition_point(|t| *t <= from - LEAD).saturating_sub(1))?);
+        let ends = |k: usize| (self.value(raw, keys[k]) - rest).abs() <= least;
         // a move already under way goes on: a jump comes at once, out of rest, or much faster than the last few keys
-        cut(times, from, |k| moved(k) > least && (took(k) <= SECOND / 10 || times[k - 1] >= from)
+        (1..times.len()).find(|&k| times[k] > from && !ends(k) && moved(k) > least && (took(k) <= SECOND / 10 || times[k - 1] >= from)
             && (steps(keys[k - 1]) || (k > 1 && moved(k - 1) <= least) || speed(k) > 4.0 * (k.saturating_sub(4).max(1)..k).map(speed).fold(0.0, f64::max)))
     }
 
@@ -249,30 +255,59 @@ fn recolor(head: &Header, raw: &[u8]) -> Option<Vec<u8>> {
     changed.then_some(out)
 }
 
-/// The first change past `from`, or the first of the ones that led up to it. `jumps` tells whether a key changes the picture.
-fn cut(times: &[i32], from: i32, jumps: impl Fn(usize) -> bool) -> Option<usize> {
-    let mut first = (1..times.len()).find(|&k| times[k] > from && jumps(k))?;
-    while let Some(k) = (1..first).rev().find(|&k| jumps(k)).filter(|&k| times[k] > (times[first] - LEAD).max(from - 2 * LEAD)) { first = k; }
-    Some(first)
-}
-
 fn times(raw: &[u8], at: usize, count: usize) -> Vec<i32> {
     raw[at..at + 4 * count].chunks_exact(4).map(|t| i32::from_le_bytes(t.try_into().unwrap())).collect()
 }
 
-/// Where an on or off track's key times and values are: a count and the times, up to two flags, the same count and a byte a key.
+/// The properties saved at `at`, each by its place in its class and whether it is zero and so has no value, and where the first value is.
+fn saved(raw: &[u8], mut at: usize) -> Option<(Vec<(usize, bool)>, usize)> {
+    let mut runs = Vec::new();
+    while runs.last().is_none_or(|run| run & 0x100 == 0) {
+        runs.push(u16::from_le_bytes(raw.get(at..at + 2)?.try_into().ok()?));
+        at += 2;
+    }
+    let masked = runs.iter().filter(|run| *run & 0x80 != 0).map(|run| usize::from(run >> 9)).sum();
+    let mask = raw.get(at..at + crate::xtra_layout_write::mask_len(masked))?;
+    let (mut all, mut place, mut bit) = (Vec::new(), 0, 0);
+    for run in runs {
+        place += usize::from(run & 0x7f);
+        for _ in 0..run >> 9 {
+            let zero = run & 0x80 != 0 && { bit += 1; mask[(bit - 1) / 8] >> ((bit - 1) % 8) & 1 == 1 };
+            all.push((place, zero));
+            place += 1;
+        }
+    }
+    Some((all, at + mask.len()))
+}
+
+/// An on or off section's key times, and where their values are, a byte each. None unless every part of its channel is where the section says.
 fn switch(raw: &[u8], span: &Range<usize>) -> Option<(Vec<i32>, Range<usize>)> {
-    span.clone().find_map(|at| {
-        let count = num(raw, at).filter(|c| (1..=100_000).contains(c))?;
-        let after = at + 4 + 4 * count;
-        if after + 4 + count > span.end { return None; }
-        let times = times(raw, at + 4, count);
-        if !times.is_sorted() { return None; }
-        (after..=after + 2).find_map(|n| {
-            let values = n + 4..n + 4 + count;
-            (num(raw, n) == Some(count) && values.end <= span.end && raw[values.clone()].iter().all(|v| *v < 2)).then(|| (times.clone(), values))
-        })
-    })
+    /// Where a section's class lists its channel, and the channel its key times, its two flags, and its values.
+    const CHANNEL: usize = 1;
+    const TIMES: usize = 0;
+    const FLAGS: Range<usize> = 1..3;
+    const VALUES: usize = 3;
+    let raw = raw.get(..span.end)?;
+    let (section, at) = saved(raw, span.start)?;
+    if section.iter().find(|p| !p.1)?.0 != CHANNEL { return None; }
+    let (channel, mut at) = saved(raw, at)?;
+    let (mut keys, mut values) = (None, None);
+    for (place, zero) in channel {
+        if FLAGS.contains(&place) {
+            if !zero {
+                if *raw.get(at)? > 1 { return None; }
+                at += 1;
+            }
+            continue;
+        }
+        let count = num(raw, at).filter(|c| !zero && (1..=100_000).contains(c))?;
+        let from = at + 4;
+        at = from + count * if place == TIMES { 4 } else { 1 };
+        raw.get(from..at)?;
+        match place { TIMES => keys = Some(times(raw, from, count)), VALUES => values = Some(from..at), _ => return None }
+    }
+    let (keys, values) = (keys?, values?);
+    (keys.len() == values.len() && keys.is_sorted() && raw[values.clone()].iter().all(|v| *v < 2)).then_some((keys, values))
 }
 
 /// The number of the screen effect whose strength a property path sets. The first two are on in every scene.
@@ -293,9 +328,13 @@ fn still_at(head: &Header, raw: &[u8]) -> Option<i32> {
         let track = &raw[head.exports.get(section.outer - 1)?.at.clone()];
         if !pairs.iter().any(|p| track.windows(16).any(|w| w == p)) { return None; }
         let (at, curve) = Curve::all(raw, &section.at).into_iter().next()?;
-        let on: Vec<bool> = curve.keys().map(|k| curve.value(raw, k) > 0.02).collect();
+        let mut times = times(raw, at + 10, curve.count);
+        if !times.is_sorted() { return None; }
+        // what an effect does past the end is never seen
+        times.truncate(times.partition_point(|t| *t < end));
+        let on: Vec<bool> = curve.keys().take(times.len()).map(|k| curve.value(raw, k) > 0.02).collect();
         let up = on.iter().rposition(|on| !on)? + 1;
-        times(raw, at + 10, curve.count).get(up).copied().filter(|t| *t >= end / 10 * 7)
+        times.get(up).copied().filter(|t| *t >= end / 10 * 7)
     }).max()
 }
 
@@ -326,7 +365,7 @@ fn hold(head: &Header, raw: &mut [u8], still: i32) -> bool {
         if ["Slomo", "Audio", "Ak"].iter().any(|skip| track.class.contains(skip)) { continue; }
         if ["MovieSceneBoolSection", "MovieSceneSpawnSection"].contains(&section.class.as_str()) {
             let Some((times, values)) = switch(raw, &section.at) else { continue };
-            let Some(first) = cut(&times, from, |k| raw[values.start + k] != raw[values.start + k - 1]) else { continue };
+            let Some(first) = (1..times.len()).find(|&k| times[k] > from && raw[values.start + k] != raw[values.start + k - 1]) else { continue };
             let value = raw[values.start + first - 1];
             raw[values.start + first..values.end].fill(value);
             changed = true;
@@ -335,9 +374,14 @@ fn hold(head: &Header, raw: &mut [u8], still: i32) -> bool {
         let curves: Vec<_> = Curve::all(raw, &section.at).into_iter().map(|(at, c)| (times(raw, at + 10, c.count), c)).collect();
         if track.class == "MovieScene3DTransformTrack" {
             // a place and a turn go together: units and degrees
-            let Some(when) = curves.iter().filter_map(|(t, c)| c.cut(raw, t, from, 10.0).map(|k| t[k])).min() else { continue };
+            let starts = |t: &[i32], c: &Curve, k: usize| if c.keys().nth(k - 1).is_some_and(|key| c.steps(raw, key)) { t[k] } else { t[k - 1] };
+            let Some(when) = curves.iter().filter_map(|(t, c)| c.cut(raw, t, from, 10.0).map(|k| starts(t, c, k))).min() else { continue };
+            if curves.iter().any(|(t, _)| !t.is_sorted()) { continue; }
             for (t, c) in &curves {
-                if let Some(first) = t.iter().skip(1).position(|t| *t >= when) { changed |= c.hold(raw, first + 1); }
+                // a channel on its way to a key goes on to it, so nothing before the jump changes
+                let next = t.partition_point(|t| *t < when);
+                let first = if next > 0 && c.keys().nth(next - 1).is_some_and(|key| c.steps(raw, key)) { next } else { next + 1 };
+                if first < t.len() { changed |= c.hold(raw, first); }
             }
         } else {
             for (t, c) in &curves {
@@ -512,27 +556,35 @@ pub(crate) fn make_here(paks: &Path, out_base: &Path) -> Result<String, String> 
     let scripts = crate::xtra_native_route::natives(paks, &key)?;
     let plain = hidden_child(&game, &key)?;
     let files = listed(&game)?;
-    let stills = stills(files.par_iter().filter(|(scene, _)| *scene).filter_map(|(_, path)| {
-        let bytes = game.package(path, &key).filter(|p| has_slot(p))?;
-        let (head, raw) = opened(&Package::read(&bytes).ok()?, &scripts);
-        Some((path.as_str(), still_at(&head, &raw)?))
-    }).collect());
-    let done: Vec<_> = files.par_iter().filter_map(|(scene, path)| {
-        let (scene, still) = (*scene, stills.get(&group(path)).copied().filter(|_| *scene));
-        let package = game.package(path, &key);
-        let (done, new) = match package.as_deref().and_then(|p| wanted(scene, p)) {
-            Some(false) if still.is_none() => return None,
-            Some(_) => edit_here(package.as_deref()?, &scripts, (!scene).then_some(&plain[..]), still),
-            None => (Done::Unread, None),
-        };
-        if matches!(done, Done::Unread) { log::warn!("[full-color-mvps] {path} left as the game ships it"); }
-        Some((scene, done, new.map(|b| (format!("{path}.uasset"), b))))
-    }).collect();
+    let done = edit_all(&files, |path| game.package(path, &key), &scripts, &plain);
     let count = |want: fn(bool, &Done) -> bool| done.iter().filter(|(scene, d, _)| want(*scene, d)).count();
     let summary = settle(count(|s, d| s && matches!(d, Done::Edited)), count(|s, d| !s && matches!(d, Done::Edited)), count(|_, d| matches!(d, Done::Unread)), count(|_, d| matches!(d, Done::Same)))?;
     let made: Vec<_> = done.into_iter().filter_map(|(.., new)| new).collect();
     crate::xtra_container_write::pack_as_game(&game, &key, &made, out_base)?;
     Ok(summary)
+}
+
+/// Every listed scene (true) and overlay (false) edited, with its new bytes by file name. One this leaves alone for good is not in it.
+fn edit_all(files: &[(bool, String)], read: impl Fn(&str) -> Option<Vec<u8>> + Sync, scripts: &Scripts, plain: &[u8]) -> Vec<(bool, Done, Option<(String, Vec<u8>)>)> {
+    let found: Vec<(&str, Option<i32>)> = files.par_iter().filter(|(scene, _)| *scene).filter_map(|(_, path)| {
+        let bytes = read(path).filter(|p| has_slot(p))?;
+        let still = Package::read(&bytes).ok().and_then(|p| { let (head, raw) = opened(&p, scripts); still_at(&head, &raw) });
+        Some((path.as_str(), still))
+    }).collect();
+    let slots: HashSet<String> = found.iter().map(|(path, _)| group(path)).collect();
+    let stills = stills(found.into_iter().filter_map(|(path, still)| Some((path, still?))).collect());
+    files.par_iter().filter_map(|(scene, path)| {
+        let (scene, of) = (*scene, group(path));
+        let still = stills.get(&of).copied().filter(|_| scene);
+        let package = read(path);
+        let (done, new) = match package.as_deref().and_then(|p| wanted(scene, p)) {
+            Some(false) if !scene || !slots.contains(&of) => return None,
+            Some(_) => edit_here(package.as_deref()?, scripts, (!scene).then_some(plain), still),
+            None => (Done::Unread, None),
+        };
+        if matches!(done, Done::Unread) { log::warn!("[full-color-mvps] {path} left as the game ships it"); }
+        Some((scene, done, new.map(|b| (format!("{path}.uasset"), b))))
+    }).collect()
 }
 
 /// Every MVP scene (true) and material (false) the game lists, as extract paths without extension.
@@ -829,6 +881,18 @@ mod tests {
         (header(&head, raw.len()).unwrap(), raw)
     }
 
+    /// A one second scene with a screen effect for each of these curves.
+    fn with_stills(curves: &[Vec<u8>]) -> (Header, Vec<u8>) {
+        let names = ["MovieScene", "Weight", "Settings.WeightedBlendables.Array[3].Weight", FLOAT.0, FLOAT.1];
+        let mut exports = vec![(-1, 0, [&words(&[24_000])[..], &[0, 3], &words(&[24_000]), &[0, 3]].concat())];
+        for c in curves {
+            exports.push((-4, 0, [pair(1), pair(2)].concat()));
+            exports.push((-5, exports.len() as u32, c.clone()));
+        }
+        let (head, raw) = package(&names, &(0..5).collect::<Vec<_>>(), &exports);
+        (header(&head, raw.len()).unwrap(), raw)
+    }
+
     /// The values of every curve and switch of a scene made by `ending`, past its still.
     fn shown(head: &Header, raw: &[u8]) -> Vec<Vec<f64>> {
         head.exports[4..].iter().step_by(2).flat_map(|e| match switch(raw, &e.at) {
@@ -839,14 +903,137 @@ mod tests {
 
     fn keyed(value: impl Fn(u32) -> f64) -> Vec<f64> { (0..31).map(value).collect() }
 
+    /// An on or off section as the game saves it: the properties it lists, then its channel's own, then the rest of it.
+    fn switch_of(keys: &[(u32, u8)]) -> Vec<u8> {
+        let count = words(&[keys.len() as u32]);
+        [&[1, 5][..], &[0, 2, 1, 5], &count, &keys.iter().flat_map(|k| words(&[k.0])).collect::<Vec<_>>(), &[1], &count, &keys.iter().map(|k| k.1).collect::<Vec<_>>(), &words(&[2, 0, 1, 2]), &[0, 1]].concat()
+    }
+
     fn switched(on: impl Fn(u32) -> bool) -> Vec<u8> {
-        [words(&[31]), (0..31).flat_map(|k| words(&[k * 800])).collect(), vec![1], words(&[31]), (0..31).map(|k| u8::from(on(k))).collect()].concat()
+        switch_of(&(0..31).map(|k| (k * 800, u8::from(on(k)))).collect::<Vec<_>>())
+    }
+
+    /// A curve with these times and values, each key kept until the next when `steps`.
+    fn curve_of(wide: bool, keys: &[(u32, f64)], steps: bool) -> Vec<u8> {
+        let mut out = curve(wide, &keys.iter().map(|k| k.1).collect::<Vec<_>>(), 0.0);
+        let (first, size) = (18 + 4 * keys.len(), if wide { 32 } else { 28 });
+        for (k, key) in keys.iter().enumerate() {
+            out[10 + 4 * k..14 + 4 * k].copy_from_slice(&key.0.to_le_bytes());
+            out[first + size * k + size - 4] = u8::from(steps);
+        }
+        out
+    }
+
+    const FLOAT: (&str, &str) = ("MovieSceneFloatTrack", "MovieSceneFloatSection");
+    const PLACE: (&str, &str) = ("MovieScene3DTransformTrack", "MovieScene3DTransformSection");
+    const BOOL: (&str, &str) = ("MovieSceneBoolTrack", "MovieSceneBoolSection");
+
+    /// The data of one track's section once the scene is held. Its still comes up at 22400, so what it covered starts past 15200.
+    fn held(of: (&str, &str), data: &[u8]) -> Vec<u8> {
+        let (head, mut raw) = ending(true, &[(of.0, of.1, data.to_vec())]);
+        assert_eq!(still_at(&head, &raw), Some(22_400));
+        hold(&head, &mut raw, 22_400);
+        raw[head.exports[4].at.clone()].to_vec()
+    }
+
+    #[test]
+    fn a_switch_is_read_only_where_its_section_keeps_it() {
+        let real = switch_of(&[(1, 0), (128, 1)]);
+        let odd = [words(&[2, 0, 20_000]), words(&[2, 1, 128, 2]), vec![0, 1]].concat();
+        for bytes in [&odd, &real] { assert_eq!(&held(BOOL, bytes), bytes, "key times and early values stay"); }
+        // times that look like a switch of their own
+        let keys = [(2, 0), (3, 1), (20_000, 0), (20_001, 0)];
+        assert_eq!(held(BOOL, &switch_of(&keys)), switch_of(&[(2, 0), (3, 1), (20_000, 1), (20_001, 1)]));
+        let good = switch_of(&[(0, 0), (20_000, 1)]);
+        assert_ne!(held(BOOL, &good), good);
+        let values = 2 + 4 + 4 + 8 + 1 + 4;
+        for (at, to, why) in [(10, 255, "times out of order"), (values - 4, 1, "another number of values"), (values, 2, "a value that is neither"), (18, 7, "a flag that is neither"), (3, 4, "a property it does not know")] {
+            let mut bad = good.clone();
+            bad[at] = to;
+            if at == 10 { bad[at + 1] = 255; }
+            assert_eq!(held(BOOL, &bad), bad, "{why}");
+        }
+        assert_eq!(held(BOOL, &good[..values + 1]), good[..values + 1], "one cut short");
+    }
+
+    #[test]
+    fn a_camera_looks_the_same_up_to_its_jump() {
+        let turn = |last: f64| curve_of(true, &[(0, 0.0), (19_200, 0.0), (20_000, last), (24_000, last)], false);
+        let camera = |place: &[u8], last| [place, &turn(last)].concat();
+        let held = |place: &[u8]| held(PLACE, &camera(place, 90.0));
+        let values = |raw: &[u8]| Curve::all(raw, &(0..raw.len())).iter().map(|(_, c)| c.keys().map(|k| c.value(raw, k)).collect()).collect::<Vec<Vec<f64>>>();
+        let far = curve_of(true, &[(0, 0.0), (24_000, 500.0)], false);
+        let got = held(&far);
+        assert_eq!(got[..far.len()], far, "a move with no key at the jump goes on");
+        assert_eq!(values(&got)[1], [0.0; 4]);
+        let near = [(0, 0.0), (14_000, 100.0), (20_800, 130.0), (22_400, 140.0), (24_000, 150.0)];
+        assert_eq!(values(&held(&curve_of(true, &near, false)))[0], [0.0, 100.0, 130.0, 130.0, 130.0], "it stops at its first key past the jump");
+        assert_eq!(values(&held(&curve_of(true, &near, true)))[0], [0.0, 100.0, 100.0, 100.0, 100.0], "one that stands until its next key never goes there");
+    }
+
+    #[test]
+    fn what_changes_before_the_end_stays() {
+        assert_eq!(held(BOOL, &switch_of(&[(0, 0), (15_000, 1), (20_000, 0)])), switch_of(&[(0, 0), (15_000, 1), (20_000, 1)]));
+        let values = |keys: &[(u32, f64)]| { let raw = held(FLOAT, &curve_of(false, keys, true)); let c = Curve::read(&raw, 0, raw.len()).unwrap(); c.keys().map(|k| c.value(&raw, k)).collect::<Vec<_>>() };
+        assert_eq!(values(&[(0, 0.0), (13_000, 5.0), (20_000, 9.0)]), [0.0, 5.0, 5.0]);
+        assert_eq!(values(&[(0, 0.0), (15_000, 1.0), (15_800, 0.0), (20_000, 1.0)]), [0.0, 1.0, 0.0, 0.0], "a fade to black that was under way ends");
+    }
+
+    #[test]
+    fn a_still_comes_up_while_the_scene_plays() {
+        let still = |tracks: &[Vec<u8>]| {
+            let (head, raw) = with_stills(tracks);
+            still_at(&head, &raw)
+        };
+        let up = |at: u32| curve_of(false, &[(0, 0.0), (at, 1.0)], true);
+        assert_eq!(still(&[up(20_000)]), Some(20_000));
+        assert_eq!(still(&[up(20_000), up(30_000)]), Some(20_000), "one that turns on past the end");
+        assert_eq!(still(&[curve_of(false, &[(0, 0.0), (20_000, 1.0), (30_000, 0.0)], true)]), Some(20_000), "what it does past the end is never seen");
+        assert_eq!(still(&[curve_of(false, &[(21_000, 0.0), (20_000, 1.0)], true)]), None, "times out of order");
+    }
+
+    /// Every byte the edit may change, by where this builder put it: the values and slopes of keys, and a curve's value without any.
+    #[test]
+    fn nothing_but_values_and_slopes_changes() {
+        let jump: Vec<(u32, f64)> = (0..31).map(|k| (k * 800, if k < 25 { 1.0 } else { 900.0 })).collect();
+        let slots = |wide: bool, n: usize, from: usize| -> Vec<Range<usize>> { (0..n).map(|k| { let at = from + 18 + 4 * n + (if wide { 32 } else { 28 }) * k; at..at + if wide { 16 } else { 12 } }).collect() };
+        let (narrow, wide, on) = (curve_of(false, &jump, false), curve_of(true, &jump, true), switched(|k| k < 25));
+        let pad = vec![9, 2, 0, 0, 0, 7];
+        let tracks = [
+            (FLOAT.0, FLOAT.1, [&pad[..], &narrow, &pad].concat()),
+            (PLACE.0, PLACE.1, [&wide[..], &curve_of(true, &[(0, 1.0), (24_000, 2.0)], false), &pad].concat()),
+            (BOOL.0, BOOL.1, on.clone()),
+        ];
+        let values = on.len() - 18 - 31;
+        let allowed = [slots(false, 31, pad.len()), slots(true, 31, 0), vec![values..values + 31]];
+        let (head, raw) = ending(true, &tracks);
+        let new = edited(&head, &raw, still_at(&head, &raw)).unwrap();
+        let own: HashSet<usize> = head.exports[4..].iter().step_by(2).zip(&allowed).flat_map(|(e, a)| a.iter().flat_map(|r| r.clone().map(|b| e.at.start + b)).collect::<Vec<_>>()).collect();
+        let weight = head.exports[2].at.clone();
+        let moved: Vec<usize> = (0..raw.len()).filter(|&b| raw[b] != new[b] && !weight.contains(&b)).collect();
+        assert!(moved.len() > 40);
+        assert!(moved.iter().all(|b| own.contains(b)), "a key's time or something else changed");
+        assert_eq!(new[head.exports[6].at.clone()][wide.len()..], tracks[1].2[wide.len()..], "a channel that does not jump");
+    }
+
+    #[test]
+    fn a_scene_that_cannot_be_read_counts_as_left() {
+        use crate::xtra_asset_answers::tests::Made;
+        let scene = |slot: bool| { let mut m = Made::new("/Game/LS_1_MVP"); if slot { m.name("Settings.WeightedBlendables.Array[3].Weight"); } m.add("LS", "LevelSequence", None, vec![1, 2, 3]); m.write() };
+        let scripts = natives(&["LevelSequence"]);
+        let left = |bytes: &[(&str, Vec<u8>)]| {
+            let files: Vec<_> = bytes.iter().map(|(p, _)| (true, p.to_string())).collect();
+            edit_all(&files, |p| bytes.iter().find(|b| b.0 == p).map(|b| b.1.clone()), &scripts, &PLAIN).iter().filter(|(_, d, _)| matches!(d, Done::Unread)).count()
+        };
+        let broken = |slot| { let mut b = scene(slot); let n = b.len(); b[n - 4..].fill(0); b };
+        assert!(package_names(&broken(true)).is_some());
+        assert_eq!(left(&[("a/LS_1_MVP", scene(true)), ("a/LS_1_MVP_Light", scene(false))]), 0);
+        assert_eq!(left(&[("a/LS_1_MVP", broken(true)), ("a/LS_1_MVP_Light", broken(false)), ("a/LS_2_MVP", scene(false))]), 2);
+        assert_eq!(left(&[("a/LS_1_MVP", scene(true)), ("a/LS_1_MVP_Light", vec![1; 80])]), 1, "counted once");
     }
 
     #[test]
     fn a_scene_stays_as_it_was_before_the_still_that_covered_its_end() {
-        const FLOAT: (&str, &str) = ("MovieSceneFloatTrack", "MovieSceneFloatSection");
-        const PLACE: (&str, &str) = ("MovieScene3DTransformTrack", "MovieScene3DTransformSection");
         let float = |value: &dyn Fn(u32) -> f64| (FLOAT.0, FLOAT.1, curve(false, &keyed(value), 0.0));
         let flash = |k: u32| match k { 0..24 => 1.0, 24 => 1.5, _ => 50.0 };
         // a channel whose first key comes after the jump of another
@@ -872,7 +1059,7 @@ mod tests {
         let want = [
             ("a flash", keyed(|_| 1.0)),
             ("a hero that goes away", keyed(|_| 1.0)),
-            ("a short flash the scene was in when it is held", keyed(|_| 1.0)),
+            ("a short flash the scene was in when it is held", keyed(|k| if (17..20).contains(&k) { 9.0 } else { 1.0 })),
             ("a steady move", keyed(f64::from)),
             ("the speed of the scene", keyed(flash)),
             ("a change well before the end", keyed(|k| if k < 10 { 1.0 } else { 9.0 })),
@@ -1062,5 +1249,103 @@ mod tests {
         for (edge, n) in &edges { println!("  dependency {edge}: {n}"); }
         wrong.iter().take(20).for_each(|w| println!("  WRONG {w}"));
         assert!(wrong.is_empty(), "{} packages the game would read another way", wrong.len());
+    }
+
+    /// A curve's bytes that an edit may change, from the whole range its section gives it: each key's value and slopes, and the value without any.
+    fn slots_of(data: &[u8], at: &Range<usize>) -> Option<(Vec<i32>, Vec<Range<usize>>)> {
+        let n = num(data, at.start + 6)?;
+        let size = num(data, at.start + 10 + 4 * n)?;
+        let (width, first) = (size - 24, at.start + 18 + 4 * n);
+        let default = first + size * n;
+        if at.end != default + width + 16 { return None; }
+        Some((times(data, at.start + 10, n), (0..n).map(|k| first + size * k..first + size * k + width + 8).chain([default..default + width]).collect()))
+    }
+
+    /// Every scene of the game against the mappings' own places, and with REPAKXTRA_BUILT (.utoc, split by ;) every byte the edit changed.
+    #[test]
+    #[ignore = "needs the game and its mappings: REPAKXTRA_PAKS, REPAKXTRA_USMAP"]
+    fn every_change_is_at_a_place_the_mappings_give() {
+        use crate::xtra_asset_read::{trace, Declared, Pkg};
+        let var = |n: &str| std::env::var(n).expect(n);
+        let (paks, key) = (var("REPAKXTRA_PAKS"), aes_key());
+        let paks = Path::new(&paks);
+        let game = Index::stock(paks, &key).unwrap();
+        let scripts = crate::xtra_native_route::natives(paks, &key).unwrap();
+        let scenes: Vec<(String, Vec<u8>)> = listed(&game).unwrap().into_par_iter().filter(|f| f.0).map(|f| { let b = game.package(&f.1, &key).unwrap(); (f.1, b) }).collect();
+        let first: Vec<Pkg> = scenes.iter().map(|(_, b)| Pkg::read(b).unwrap()).collect();
+        let layouts = crate::xtra_builtins::native::Game::open(paks, &var("REPAKXTRA_USMAP")).unwrap().layouts(&first).unwrap();
+        let all: Vec<_> = scenes.par_iter().map(|(path, b)| { let (head, raw) = opened(&Package::read(b).unwrap(), &scripts); (path, head, raw, has_slot(b)) }).collect();
+        let stills = stills(all.iter().filter(|a| a.3).filter_map(|(p, h, r, _)| Some((p.as_str(), still_at(h, r)?))).collect());
+        let built: Vec<HashMap<String, Vec<u8>>> = std::env::var("REPAKXTRA_BUILT").unwrap_or_default().split(';').filter(|b| !b.is_empty()).map(|b| {
+            crate::xtra_container_write::read(Path::new(b)).unwrap().into_iter().filter_map(|c| Some((c.path?.trim_end_matches(".uasset").to_ascii_lowercase(), c.data))).collect()
+        }).collect();
+        let found: Vec<(String, String)> = all.par_iter().zip(&first).flat_map_iter(|((path, head, raw, _), pkg)| {
+            let mut out: Vec<String> = Vec::new();
+            let mut more = Declared::default();
+            more.add(pkg, &layouts.schema);
+            let still = stills.get(&group(path)).copied();
+            let (mut curves, mut switches) = (Vec::new(), Vec::new());
+            for (i, e) in head.exports.iter().enumerate().filter(|(_, e)| e.class.ends_with("Section")) {
+                let data = &raw[e.at.clone()];
+                let (_, read, blocks) = trace(pkg, i, &layouts.schema, &more);
+                let on_off = ["MovieSceneBoolSection", "MovieSceneSpawnSection"].contains(&e.class.as_str());
+                if read.is_err() { out.push(format!("{} the mappings do not read", e.class)); continue; }
+                let mut real: Vec<Range<usize>> = blocks.iter().flat_map(|b| &b.items).filter(|i| !i.zero && Curve::read(data, i.at.start, i.at.end).is_some_and(|c| c.end == i.at.end)).map(|i| i.at.clone()).collect();
+                real.sort_by_key(|r| r.start);
+                real.dedup();
+                if Curve::all(data, &(0..data.len())).iter().map(|(at, c)| *at..c.end).ne(real.iter().cloned()) { out.push(format!("WRONG curves of {}", e.class)); }
+                curves.extend(real.into_iter().map(|r| (i, r)));
+                if !on_off { continue; }
+                let channel = blocks.iter().find_map(|b| { let of = |n: &str| b.items.iter().find(|i| &*i.name == n && !i.zero); Some((of("Times")?, of("Values")?)) });
+                let real = channel.map(|(t, v)| (times(data, t.at.start + 4, num(data, t.at.start).unwrap()), v.at.start + 4..v.at.end));
+                let ours = switch(raw, &e.at).map(|(t, v)| (t, v.start - e.at.start..v.end - e.at.start));
+                out.push(match (&real, &ours) { (None, None) => "switch sections without keys", (Some(_), None) => "WRONG switch not read", _ if real == ours => "switch sections read where the mappings say", _ => "WRONG switch places" }.into());
+                if let Some((t, v)) = real { switches.push((i, t, v)); }
+            }
+            if let Some(still) = still { if hold(head, &mut raw.clone(), still) { out.push("scenes that change suddenly under the still, as the game ships them".into()); } }
+            for (b, made) in built.iter().enumerate() {
+                let Some(new) = made.get(&path.to_ascii_lowercase()) else {
+                    if still.is_some_and(|s| hold(head, &mut raw.clone(), s)) { out.push(format!("WRONG {b}: a scene to hold that is not in it")); }
+                    continue;
+                };
+                let (_, new) = opened(&Package::read(new).unwrap(), &scripts);
+                assert_eq!(new.len(), raw.len(), "{path}");
+                let colors = recolor(head, raw).unwrap_or_else(|| raw.clone());
+                let from = still.map_or(i32::MAX, |s| s - LEAD - SECOND / 10);
+                let mut own = vec![false; raw.len()];
+                let mut early = 0;
+                for (i, r) in &curves {
+                    let at = head.exports[*i].at.start;
+                    let (times, slots) = slots_of(&raw[head.exports[*i].at.clone()], r).unwrap();
+                    for (k, slot) in slots.iter().enumerate() {
+                        let slot = at + slot.start..at + slot.end;
+                        own[slot.clone()].fill(true);
+                        // the slope out of the last key that stays is the only thing that changes at a key before the cut
+                        let value = slot.start..slot.end - if k < times.len() { 8 } else { 0 };
+                        early += usize::from(new[value.clone()] != colors[value] && times.get(k).is_none_or(|t| *t <= from));
+                        early += usize::from(new[slot.clone()] != colors[slot] && times.get(k + 1).or(times.last()).is_none_or(|t| *t <= from));
+                    }
+                }
+                for (i, times, values) in &switches {
+                    let at = head.exports[*i].at.start + values.start;
+                    own[at..at + times.len()].fill(true);
+                    early += (0..times.len()).filter(|k| raw[at + k] != new[at + k] && times[*k] <= from + SECOND / 10).count();
+                    if still.is_some() && !head.exports[head.exports[*i].outer.max(1) - 1].class.contains("Slomo") && (1..times.len()).any(|k| times[k] > from + SECOND / 10 && new[at + k] != new[at + k - 1]) { out.push(format!("WRONG {b}: a switch still changes under the still")); }
+                }
+                out.push(format!("{b}: scenes compared"));
+                out.extend((0..raw.len()).filter(|&i| raw[i] != new[i]).map(|i| if own[i] { format!("{b}: bytes changed") } else { format!("WRONG {b}: a byte changed outside of a value or slope") }));
+                if early > 0 { out.push(format!("WRONG {b}: a change before the cut")); }
+                if let Some(still) = still { if hold(head, &mut new.clone(), still) { out.push(format!("LEFT {b}: scenes that still change suddenly under the still")); } }
+                for e in head.exports.iter().filter(|e| e.class.contains("Fade") && e.class.ends_with("Section") && raw[e.at.clone()] != new[e.at.clone()]) {
+                    for (_, c) in Curve::all(&new, &e.at) { out.push(format!("{b}: fades held at {:.2}", c.keys().last().map_or(0.0, |k| c.value(&new, k)))); }
+                }
+            }
+            out.into_iter().map(|what| (what, path.to_string())).collect::<Vec<_>>()
+        }).collect();
+        println!("{} scenes, {} end on a still", scenes.len(), stills.len());
+        let mut counts = std::collections::BTreeMap::<String, (usize, String)>::new();
+        for (what, path) in found { counts.entry(what).or_insert((0, path)).0 += 1; }
+        for (what, (n, path)) in &counts { println!("  {n} {what}, the first {path}"); }
+        assert!(!counts.keys().any(|what| what.starts_with("WRONG")));
     }
 }
