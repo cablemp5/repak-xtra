@@ -9877,6 +9877,7 @@ fn main() {
     if xtra_stretch::helper() { return; }
     let started = std::time::SystemTime::now(); // repakxtra: the start sweeps never touch a file this run wrote
     let context = tauri::generate_context!();
+    xtra_updater::hold_timed_start(&context.config().identifier); // repakxtra: before the check below, which a copy opened again would win
     // repakxtra: a second start only hands its arguments (a link) to the open copy, which the single-instance plugin does
     // inside build(), before any window. Nothing below may run first: it would empty the open copy's log, point the link
     // scheme at this exe, and sweep work folders the open copy is using.
@@ -10061,6 +10062,7 @@ fn main() {
         // Tauri and NVIDIA don't mix, due to Webkit compositing and DMABUF renderer issues so this env fixes that
         std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1");
     }
+    xtra_updater::prepared(&context.config().identifier); // repakxtra
     xtra_opacity::start(state.lock().unwrap().window_opacity); // repakxtra: before the main window is made
     tauri::Builder::default()
         .manage(state)

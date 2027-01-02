@@ -275,7 +275,9 @@ fn kept(name: &str) -> bool {
 pub fn move_out() -> Option<String> {
     let (old, new) = (old_dir(), dir());
     let app = crate::xtra_edition::APP_NAME;
-    let (left, problem) = match move_between(&old, &new) {
+    let moved = crate::xtra_updater::with_window("Moving your data", &format!("{app} is moving its data to its own folder. This happens once."), "Moving...",
+        || move_between(&old, &new));
+    let (left, problem) = match moved {
         Ok(None) => return None,
         Ok(Some(left)) => {
             let needed: Vec<&str> = left.iter().map(String::as_str).filter(|n| NEEDED.iter().any(|x| x.eq_ignore_ascii_case(n))).collect();

@@ -14,6 +14,8 @@ mod sys {
     extern "system" {
         pub fn OpenMutexW(access: u32, inherit: i32, name: *const u16) -> isize;
         pub fn CloseHandle(handle: isize) -> i32;
+        pub fn WaitForSingleObject(handle: isize, ms: u32) -> u32;
+        pub fn ReleaseMutex(handle: isize) -> i32;
     }
     #[link(name = "user32")]
     extern "system" {
@@ -36,6 +38,62 @@ pub fn copy_running(identifier: &str) -> bool {
         }
     }
     false
+}
+
+/// Closes the open copy as its X would. Never by force, it may be busy with a mod: after 10 minutes the start goes to it instead.
+#[cfg(windows)]
+pub(crate) fn close_open_copy(identifier: &str) {
+    if !copy_running(identifier) { return }
+    let app = crate::xtra_edition::APP_NAME;
+    crate::xtra_updater::with_window(&format!("Updating {app}"), &format!("{app} is still open. Close it to finish the update."), "Waiting for it to close...",
+        || ask_to_close(identifier, std::time::Duration::from_secs(600)));
+}
+
+#[cfg(windows)]
+fn ask_to_close(identifier: &str, most: std::time::Duration) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE};
+    unsafe extern "system" fn close(window: windows_sys::Win32::Foundation::HWND, owner: isize) -> i32 {
+        let mut pid = 0u32;
+        // SAFETY: EnumWindows hands a window handle, and every call here accepts one that has closed meanwhile.
+        unsafe {
+            GetWindowThreadProcessId(window, &mut pid);
+            if pid as isize == owner && IsWindowVisible(window) != 0 { PostMessageW(window, WM_CLOSE, 0, 0); }
+        }
+        1
+    }
+    // the single-instance plugin's hidden window, which names the process that holds its mutex
+    let (class, name) = (sys::wide(&format!("{identifier}-sic")), sys::wide(&format!("{identifier}-siw")));
+    let from = std::time::Instant::now();
+    let mut asked = 0;
+    while copy_running(identifier) && from.elapsed() < most {
+        // asked again for 20 s: a copy still starting has no window yet, and one that asks back is then left alone
+        if asked < 10 {
+            asked += 1;
+            // SAFETY: both names are NUL-terminated and outlive the calls.
+            unsafe {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(FindWindowW(class.as_ptr(), name.as_ptr()), &mut pid);
+                if pid != 0 { EnumWindows(Some(close), pid as isize); }
+            }
+        }
+        wait_for_lock(identifier, 2000);
+    }
+}
+
+/// Waits until the open copy lets go of its lock as it ends.
+#[cfg(windows)]
+fn wait_for_lock(identifier: &str, ms: u32) {
+    const TIMED_OUT: u32 = 258;
+    // SAFETY: the name is NUL-terminated, and the handle is checked and closed here.
+    unsafe {
+        let h = sys::OpenMutexW(0x0010_0001, 0, sys::wide(&format!("{identifier}-sim")).as_ptr()); // SYNCHRONIZE, and to give it back
+        if h == 0 { return }
+        if sys::WaitForSingleObject(h, ms) != TIMED_OUT {
+            sys::ReleaseMutex(h);
+            std::thread::park_timeout(std::time::Duration::from_millis(100)); // let go, but its handle is open until it has ended
+        }
+        sys::CloseHandle(h);
+    }
 }
 
 /// Whether Repak X is open.
@@ -93,7 +151,9 @@ pub fn carry_over_webview_storage() {
         }
         return; // no marker: the next start tries again
     }
-    match carry_over(&old, &new_root.join(r"EBWebView\Default")) {
+    let carried = crate::xtra_updater::with_window("Moving your data", "Your loadouts and settings are coming over. This happens once.", "Moving...",
+        || carry_over(&old, &new_root.join(r"EBWebView\Default")));
+    match carried {
         Ok(n) => {
             log::info!("repakxtra: carried {n} browser storage files over from {}", old.display());
             finish()
