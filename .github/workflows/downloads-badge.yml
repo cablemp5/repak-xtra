@@ -16,6 +16,7 @@ concurrency: downloads-badge
 
 jobs:
   refresh:
+    if: github.repository == 'cablemp5/repak-xtra'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
