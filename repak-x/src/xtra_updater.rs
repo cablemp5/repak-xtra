@@ -560,7 +560,7 @@ $edition = try { (Get-Content -Raw -LiteralPath (Join-Path $target 'edition.json
 if ($code -ne 0 -or -not (Test-Path -LiteralPath $new) -or $edition -ne $env:RX_EDITION) {
     $bad = Undo
     $why = if ($null -eq $code) { 'setup could not start, an antivirus may have blocked it' } else { "setup ended with $code" }
-    if ($bad) { Fail "The update could not be installed ($why), and $bad files could not be put back. $broken" }
+    if ($bad) { Fail "The update could not be installed ($why), and $bad files could not be put back. $broken" -Link }
     Fail "The update could not be installed ($why). The previous version was kept." -Link
 }
 if ($keep) { try { Save-State 'copied' } catch { } } # installed: a start from now on is the new version's
@@ -616,7 +616,7 @@ if ($env:RX_TEST -ne '1') {
         $bad = Undo
         Remove-Item Env:REPAKXTRA_MOVED_FROM -ErrorAction SilentlyContinue # the old copy reopens as itself
         try { Start-Process -FilePath $exe } catch { }
-        if ($bad) { Say "The new version did not start, and $bad files of the previous one could not be put back. $broken" }
+        if ($bad) { Say "The new version did not start, and $bad files of the previous one could not be put back. $broken" -Link }
         else { Say "The new version did not start, so $env:RX_NAME went back to the previous one." -Link }
         exit 2
     }
