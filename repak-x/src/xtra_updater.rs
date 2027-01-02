@@ -144,21 +144,143 @@ try {
     };
 }
 
+/// The app's own update screen (ZipMove.tsx) made small, for when no app window can show. A PC that cannot draw it goes on without.
+macro_rules! progress_window {
+    () => {
+        r##"
+$ui = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Width="488" SizeToContent="Height"
+    WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize" WindowStartupLocation="CenterScreen" ShowActivated="False" FontFamily="Segoe UI" FontSize="13">
+  <Window.Resources><Style TargetType="Button">
+    <Setter Property="Height" Value="32"/><Setter Property="Margin" Value="4,0"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#ededed"/>
+    <Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="#1b1b1b"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+      <Border x:Name="F" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16,0">
+        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+      <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="F" Property="Opacity" Value="0.85"/></Trigger></ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style></Window.Resources>
+  <Border Background="#0a0a0a" BorderBrush="#1b1b1b" BorderThickness="1" CornerRadius="8">
+    <StackPanel Margin="23,32">
+      <TextBlock Name="T" Foreground="#ededed" FontSize="18" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap"/>
+      <TextBlock Name="N" Foreground="#8f8f8f" Margin="0,12,0,0" TextAlignment="Center" TextWrapping="Wrap"/>
+      <Canvas Name="P" Width="320" Height="4" Margin="0,20,0,0">
+        <Canvas.Clip><RectangleGeometry Rect="0,0,320,4" RadiusX="2" RadiusY="2"/></Canvas.Clip>
+        <Border Width="320" Height="4" Background="#1c1c1c"/>
+        <Border Width="96" Height="4" CornerRadius="2" Background="#346bf1">
+          <Border.RenderTransform><TranslateTransform x:Name="X" X="-96"/></Border.RenderTransform>
+          <Border.Triggers><EventTrigger RoutedEvent="Border.Loaded"><BeginStoryboard><Storyboard RepeatBehavior="Forever">
+            <DoubleAnimationUsingKeyFrames Storyboard.TargetProperty="RenderTransform.X">
+              <SplineDoubleKeyFrame KeyTime="0:0:0" Value="-96"/>
+              <SplineDoubleKeyFrame KeyTime="0:0:0.75" Value="192" KeySpline="0.42,0 0.58,1"/>
+              <SplineDoubleKeyFrame KeyTime="0:0:1.5" Value="384" KeySpline="0.42,0 0.58,1"/>
+            </DoubleAnimationUsingKeyFrames>
+          </Storyboard></BeginStoryboard></EventTrigger></Border.Triggers>
+        </Border>
+      </Canvas>
+      <TextBlock Name="L" Foreground="#ededed" Margin="0,12,0,0" TextAlignment="Center" TextWrapping="Wrap"/>
+      <StackPanel Name="B" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,16,0,0" Visibility="Collapsed">
+        <Button Name="Get" Background="#346bf1" BorderBrush="#346bf1" Foreground="White" Content="Download the setup file" Visibility="Collapsed"/>
+        <Button Name="Shut" Content="Close" IsCancel="True"/>
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</Window>
+'@
+function Show-Window([string]$title, [string]$note, [string]$line) {
+    if ($env:RX_TEST) { return }
+    try {
+        $script:win = [hashtable]::Synchronized(@{ ui = $ui; title = $title; note = $note; line = $line; icon = $exe; font = $env:RX_FONT; done = $false })
+        $space = [runspacefactory]::CreateRunspace()
+        $space.ApartmentState = 'STA'; $space.ThreadOptions = 'ReuseThread'; $space.Open()
+        $space.SessionStateProxy.SetVariable('win', $script:win)
+        $shell = [powershell]::Create(); $shell.Runspace = $space
+        [void]$shell.AddScript({
+            Add-Type -AssemblyName PresentationFramework, System.Drawing
+            $w = [Windows.Markup.XamlReader]::Parse($win.ui)
+            $w.Title = $win.title
+            $w.FindName('T').Text = $win.title
+            $w.FindName('N').Text = $win.note
+            if ($win.font) { $w.FontFamily = New-Object Windows.Media.FontFamily ("file:///" + $win.font.Replace('\', '/') + "/#Geist, Segoe UI") }
+            try {
+                $icon = [Drawing.Icon]::ExtractAssociatedIcon($win.icon)
+                $w.Icon = [Windows.Interop.Imaging]::CreateBitmapSourceFromHIcon($icon.Handle, [Windows.Int32Rect]::Empty, [Windows.Media.Imaging.BitmapSizeOptions]::FromEmptyOptions())
+            } catch { }
+            $w.Add_MouseLeftButtonDown({ $w.DragMove() })
+            $w.Add_Closing({ if (-not $win.done) { $_.Cancel = $true } }) # Alt+F4 would hide an update that goes on
+            $tick = New-Object Windows.Threading.DispatcherTimer
+            $tick.Interval = [TimeSpan]::FromMilliseconds(100)
+            $tick.Add_Tick({ $w.FindName('L').Text = $win.line; if ($win.done) { $tick.Stop(); $w.Close() } })
+            $w.FindName('L').Text = $win.line
+            $tick.Start()
+            [void]$w.ShowDialog()
+        })
+        [void]$shell.BeginInvoke()
+    } catch { }
+}
+function Set-Line([string]$line) { if ($script:win) { $script:win.line = $line } }
+function Hide-Window { if ($script:win) { $script:win.done = $true } }
+# The same window with the outcome in place of the bar. A PC that cannot draw it gets Windows' own message
+function Show-Message([string]$msg, [string]$link) {
+    Hide-Window
+    if ($env:RX_TEST) { return }
+    try {
+        Add-Type -AssemblyName PresentationFramework
+        $w = [Windows.Markup.XamlReader]::Parse($ui)
+        $w.Title = "$env:RX_NAME update"; $w.ShowActivated = $true
+        if ($env:RX_FONT) { $w.FontFamily = New-Object Windows.Media.FontFamily ("file:///" + $env:RX_FONT.Replace('\', '/') + "/#Geist, Segoe UI") }
+        $w.FindName('T').Text = "Update didn't finish"
+        $w.FindName('N').Text = $msg
+        $w.FindName('P').Visibility = 'Collapsed'; $w.FindName('L').Visibility = 'Collapsed'; $w.FindName('B').Visibility = 'Visible'
+        $w.Add_MouseLeftButtonDown({ $w.DragMove() })
+        $w.FindName('Shut').Add_Click({ $w.Close() })
+        if ($link) {
+            $w.FindName('N').Text = "$($msg.TrimEnd('.')). You can also install it yourself with the setup file."
+            $w.FindName('Get').Visibility = 'Visible'
+            $w.FindName('Get').Add_Click({ Start-Process $link; $w.Close() })
+        }
+        [void]$w.ShowDialog()
+    } catch { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($msg, "$env:RX_NAME update") }
+}
+"##
+    };
+}
+
+/// Shows that window until it is stopped: with_window() ends it, and it ends by itself if the app does.
+const WINDOW: &str = concat!("$exe = $env:RX_EXE\n", progress_window!(), r#"
+Show-Window $env:RX_TITLE $env:RX_NOTE $env:RX_LINE
+Wait-Process -Id ([int]$env:RX_PID) -ErrorAction SilentlyContinue
+"#);
+
+/// Runs `work`, with the small window up once it has taken over a second.
+pub(crate) fn with_window<T>(title: &str, note: &str, line: &str, work: impl FnOnce() -> T) -> T {
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    let (title, note, line) = (title.to_owned(), note.to_owned(), line.to_owned());
+    let shown = std::thread::spawn(move || {
+        if wait.recv_timeout(std::time::Duration::from_secs(1)) != Err(std::sync::mpsc::RecvTimeoutError::Timeout) { return }
+        let child = powershell(WINDOW).env("RX_PID", std::process::id().to_string()).env("RX_TITLE", title).env("RX_NOTE", note).env("RX_LINE", line)
+            .env("RX_EXE", std::env::current_exe().unwrap_or_default()).env_remove("RX_TEST").spawn();
+        let _ = wait.recv();
+        if let Ok(mut child) = child { let _ = child.kill(); let _ = child.wait(); }
+    });
+    let out = work();
+    drop(done);
+    let _ = shown.join();
+    out
+}
+
 const APPLY_ZIP: &str = concat!(r#"
 $ErrorActionPreference = 'Stop'
 $zip = $env:RX_ZIP; $temp = $env:RX_TEMP; $app = $env:RX_APP; $exe = $env:RX_EXE
+"#, progress_window!(), r#"
 # RX_TEST: '1' starts nothing and shows nothing, '2' starts the app but shows no message (the tests' stub app)
-function Say([string]$msg) {
-    if (-not $env:RX_TEST) {
-        Add-Type -AssemblyName PresentationFramework
-        [System.Windows.MessageBox]::Show($msg, 'repakxtra update') | Out-Null
-    }
-}
+function Say([string]$msg) { Show-Message $msg }
 function Fail([string]$msg) {
     if ($env:RX_TEST -ne '1') { Start-Process -FilePath $exe }
     Say $msg
     exit 1
 }
+Show-Window "Updating $env:RX_NAME" "Your mods, loadouts, and settings will stay the same.`nThe app will restart automatically." 'Installing...'
 $waitFor = [int]$env:RX_PID
 while (Get-Process -Id $waitFor -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 300 }
 
@@ -266,6 +388,7 @@ try {
 # within 60 s, the new process cannot start, or it exits with an error first, the previous version goes back and starts.
 # A clean exit (code 0) before any window is a hand-off to a copy that is already open (one instance at a time): kept
 if ($env:RX_TEST -ne '1') {
+    Set-Line 'Starting the new version. This can take a few minutes...'
     $marker = Join-Path $temp 'started'
     Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
     $new = $null
@@ -288,7 +411,7 @@ if ($env:RX_TEST -ne '1') {
             if (-not $bad) { Clear-Update } else { try { Save-State 'retry' } catch { Remove-Item -LiteralPath $state -Force -ErrorAction SilentlyContinue } }
             try { Start-Process -FilePath $exe } catch { }
             if ($bad) { Say "The new version did not start, and $bad files of the previous one could not be put back. $broken" }
-            else { Say 'The new version did not start, so repakxtra went back to the previous one.' }
+            else { Say "The new version did not start, so $env:RX_NAME went back to the previous one." }
             exit 2
         }
     }
@@ -316,19 +439,17 @@ Clear-Update
 const RUN_INSTALLER: &str = concat!(r#"
 $ErrorActionPreference = 'Stop'
 $setup = $env:RX_INSTALLER; $temp = $env:RX_TEMP; $app = $env:RX_APP; $exe = $env:RX_EXE; $target = $env:RX_TARGET
+"#, progress_window!(), r#"
 # RX_TEST: '1' starts nothing and shows nothing, '2' starts the app but shows no message (the tests' stub app)
-function Say([string]$msg) {
-    if (-not $env:RX_TEST) {
-        Add-Type -AssemblyName PresentationFramework
-        [System.Windows.MessageBox]::Show($msg, 'repakxtra update') | Out-Null
-    }
-}
-function Fail([string]$msg) {
+# -Link: also offers the setup file (RX_LINK), for what an antivirus or a broken start stopped here
+function Say([string]$msg, [switch]$Link) { Show-Message $msg $(if ($Link) { $env:RX_LINK }) }
+function Fail([string]$msg, [switch]$Link) {
     if ($env:RX_TEST -ne '1') { try { Start-Process -FilePath $exe } catch { } }
     # the zip copy's move (RX_MOVE): the copy started above says it once, on its own card, unless files are left broken
-    if ($env:RX_MOVE -ne '1' -or ($broken -and $msg.Contains($broken))) { Say $msg }
+    if ($env:RX_MOVE -ne '1' -or ($broken -and $msg.Contains($broken))) { Say $msg -Link:$Link }
     exit 1
 }
+Show-Window "Updating $env:RX_NAME" "Your mods, loadouts, and settings will stay the same.`nThe app will restart automatically." 'Installing...'
 $waitFor = [int]$env:RX_PID
 while (Get-Process -Id $waitFor -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 300 }
 # The preview reader's programs too: one still running holds a file setup must replace
@@ -439,14 +560,15 @@ $edition = try { (Get-Content -Raw -LiteralPath (Join-Path $target 'edition.json
 if ($code -ne 0 -or -not (Test-Path -LiteralPath $new) -or $edition -ne $env:RX_EDITION) {
     $bad = Undo
     $why = if ($null -eq $code) { 'setup could not start, an antivirus may have blocked it' } else { "setup ended with $code" }
-    if ($bad) { Fail "The update could not be installed ($why), and $bad files could not be put back. $broken" }
-    Fail "The update could not be installed ($why). The previous version was kept."
+    if ($bad) { Fail "The update could not be installed ($why), and $bad files could not be put back. $broken" -Link }
+    Fail "The update could not be installed ($why). The previous version was kept." -Link
 }
 if ($keep) { try { Save-State 'copied' } catch { } } # installed: a start from now on is the new version's
 
 # Started, it writes this edition into 'started' once its window has loaded. If that never comes within 60 s, or the
 # new copy exits first, the previous version goes back and starts. An already-open copy cannot confirm this installation.
 if ($env:RX_TEST -ne '1') {
+    Set-Line 'Starting the new version. This can take a few minutes...'
     $env:REPAKXTRA_INSTALL_READY = [guid]::NewGuid().ToString('N')
     $marker = Join-Path $temp ("started-" + $env:REPAKXTRA_INSTALL_READY)
     if (-not $inPlace) { $env:REPAKXTRA_MOVED_FROM = $exe } # the new copy moves the old one's shortcuts once it has loaded
@@ -494,8 +616,8 @@ if ($env:RX_TEST -ne '1') {
         $bad = Undo
         Remove-Item Env:REPAKXTRA_MOVED_FROM -ErrorAction SilentlyContinue # the old copy reopens as itself
         try { Start-Process -FilePath $exe } catch { }
-        if ($bad) { Say "The new version did not start, and $bad files of the previous one could not be put back. $broken" }
-        else { Say 'The new version did not start, so repakxtra went back to the previous one.' }
+        if ($bad) { Say "The new version did not start, and $bad files of the previous one could not be put back. $broken" -Link }
+        else { Say "The new version did not start, so $env:RX_NAME went back to the previous one." -Link }
         exit 2
     }
 }
@@ -503,9 +625,22 @@ if ($resume -or -not $keep) { Remove-Item -LiteralPath $pending -Force -ErrorAct
 Clear-Update
 "#);
 
+/// The app's font as a file, for the progress window. Outside update_dir(), which a script deletes with this still open.
+fn font_dir() -> Option<PathBuf> {
+    const GEIST: &[u8] = include_bytes!("custom/fonts/Geist-Variable.ttf");
+    let dir = std::env::temp_dir().join("repakxtra-font");
+    let file = dir.join("Geist-Variable.ttf");
+    if std::fs::metadata(&file).map_or(true, |m| m.len() != GEIST.len() as u64) {
+        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, GEIST)).ok()?;
+    }
+    Some(dir)
+}
+
 fn powershell(script: &str) -> std::process::Command {
-    let mut cmd = std::process::Command::new("powershell");
+    // by its full path: a bare name is looked for beside the app first
+    let mut cmd = std::process::Command::new(crate::xtra_identity::system_dir().join(r"WindowsPowerShell\v1.0\powershell.exe"));
     cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]);
+    cmd.env("RX_NAME", crate::xtra_edition::APP_NAME).env("RX_FONT", font_dir().unwrap_or_default());
     // started from PowerShell 7, 5.1 would load its modules and fail on Get-FileHash, so the module path is cleared
     cmd.env_remove("PSModulePath");
     // an installed copy inherits this id otherwise, and a later zip update would write the wrong started marker
@@ -540,44 +675,100 @@ pub fn launch_zip(zip: &Path, digest: &str, app_dir: &Path, exe: &Path, only: &[
 }
 
 /// the new window has loaded, so the waiting update script may drop the previous version's backup
-#[tauri::command]
+#[tauri::command(async)]
 pub fn xtra_started_ok() {
     let marker = started_marker();
     let said = update_dir().join(&marker);
     started_ok_in(&update_dir(), &marker, || crate::xtra_migrate::after_start(move || accepted(&said, std::time::Duration::from_secs(90))),
         || std::env::remove_var(crate::xtra_migrate::MOVED_FROM));
+    LOADED.store(true, std::sync::atomic::Ordering::SeqCst); // last: until the marker is out, the script still has to wait
 }
 
-/// A start the zip update script is timing (RX_CHECK): without the started marker it puts the previous version back after 60 s.
-static TIMED_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The page reported in, so the script has its answer.
+static LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PREPARED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
-/// xtra_zip_move::capture(), which reads the launch variables and clears them.
-pub(crate) fn note_timed_start(check: Option<&str>) {
-    TIMED_START.store(check == Some("1"), std::sync::atomic::Ordering::Relaxed);
+/// main() is done with everything that comes before the window.
+pub(crate) fn prepared() {
+    let _ = PREPARED.set(std::time::Instant::now());
 }
 
-/// A slow answer to a first-start question must not roll the update back (the installer's marker stays the window's: it moves shortcuts).
+/// Only a setup start, whose script undoes a hand-over. Again right before the settings are read: a closing copy saves them.
+pub(crate) fn make_way(identifier: &str) {
+    #[cfg(windows)]
+    if started_marker() != "started" { crate::xtra_identity::close_open_copy(identifier) }
+    #[cfg(not(windows))]
+    let _ = identifier;
+}
+
+/// main(), first: one start at a time, and the script that waits for this one hears that it is alive.
+pub(crate) fn hold_timed_start(identifier: &str) {
+    let marker = started_marker();
+    std::env::remove_var("REPAKXTRA_INSTALL_READY"); // a browser or a tool this copy starts must not pass for an updater
+    if marker != "started" || std::env::var("RX_CHECK").ok().as_deref() == Some("1") { tell_script(marker) }
+    crate::xtra_identity::take_turn(identifier);
+    make_way(identifier);
+}
+
+/// The old version's script waits 60 s and cannot be changed.
+fn tell_script(marker: String) {
+    let main = std::time::Instant::now();
+    std::thread::spawn(move || {
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+        // the script's clock runs from the process, and an antivirus can hold that long before main()
+        let me = Pid::from_u32(std::process::id());
+        let mut s = System::new();
+        s.refresh_processes_specifics(ProcessesToUpdate::Some(&[me]), true, ProcessRefreshKind::new());
+        let before = s.process(me).and_then(|p| std::time::UNIX_EPOCH.elapsed().ok().map(|now| now.as_secs().saturating_sub(p.start_time()))).unwrap_or(0);
+        let counted = main.elapsed().as_secs();
+        let age = move || before + main.elapsed().as_secs() - counted;
+        let looks = std::cell::Cell::new(0);
+        beat(&update_dir(), &marker, age, std::time::Duration::from_secs(1), || {
+            use std::sync::atomic::Ordering::SeqCst;
+            if !ASKING.load(SeqCst) { looks.set(looks.get() + 1) }
+            LOADED.load(SeqCst) || PREPARED.get().is_some_and(|t| t.elapsed() > WINDOW_WAIT) || looks.get() > STUCK_AFTER
+        });
+    });
+}
+
+/// How long a window may take after the work before it, until the script may call the start failed.
+const WINDOW_WAIT: std::time::Duration = std::time::Duration::from_secs(180);
+/// A start still before its window after an hour of looks, one a second, hangs. A clock would count the PC's sleep.
+const STUCK_AFTER: u32 = 3600;
+static ASKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// A zip script's one signal ends its wait for good, so a crash before it is undone. Halfway its 60 s: a slow PC can be 20 s late with it.
+const ZIP_TELLS_AT: u64 = 30;
+
+fn beat(dir: &Path, marker: &str, age: impl Fn() -> u64, every: std::time::Duration, over: impl Fn() -> bool) {
+    // a setup script waits while this says 'open' (also through the PC's sleep), then 60 s from 'answered'
+    let asking = marker.strip_prefix("started-").map(|id| dir.join(format!("asking-{id}")));
+    while !over() {
+        if let Some(f) = &asking {
+            let _ = std::fs::write(f, b"open");
+        } else if age() >= ZIP_TELLS_AT {
+            return started_ok_in(dir, marker, || (), || ());
+        }
+        std::thread::park_timeout(every);
+    }
+    // until it is said, or the script is gone: with 'open' left there by a virus scan's hold, the script would wait for good
+    if let Some(f) = asking { while dir.is_dir() && std::fs::write(&f, b"answered").is_err() { std::thread::park_timeout(every) } }
+}
+
+/// A question may stay open longer than a start may hang.
 pub(crate) fn while_asking<T>(ask: impl FnOnce() -> T) -> T {
-    let asking = keep_while_asking_in(&update_dir(), TIMED_START.load(std::sync::atomic::Ordering::Relaxed), &started_marker());
+    ASKING.store(true, std::sync::atomic::Ordering::SeqCst);
     let answer = ask();
-    // kept, not removed: the script times the window from this write, however late it looks
-    if let Some(f) = asking { let _ = std::fs::write(f, b"answered"); }
+    ASKING.store(false, std::sync::atomic::Ordering::SeqCst);
     answer
 }
 
-/// For an installer start, the file that says the question is open, rewritten once it is answered.
-fn keep_while_asking_in(dir: &Path, timed: bool, marker: &str) -> Option<PathBuf> {
-    match marker.strip_prefix("started-") {
-        Some(id) => { let f = dir.join(format!("asking-{id}")); std::fs::write(&f, b"open").ok().map(|()| f) }
-        None => { if timed { started_ok_in(dir, marker, || (), || ()) } None }
-    }
-}
-
+/// Read once, before hold_timed_start takes the id out of the environment.
 fn started_marker() -> String {
-    match std::env::var("REPAKXTRA_INSTALL_READY") {
+    static MARKER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    MARKER.get_or_init(|| match std::env::var("REPAKXTRA_INSTALL_READY") {
         Ok(id) if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) => format!("started-{id}"),
         _ => "started".to_owned(), // a zip updater, including one from before the installer
-    }
+    }).clone()
 }
 
 /// the installer deletes the marker once it has kept the install, so shortcuts never follow a copy being uninstalled
@@ -594,7 +785,11 @@ fn accepted(marker: &Path, within: std::time::Duration) -> bool {
 fn started_ok_in(dir: &Path, marker: &str, finish: impl FnOnce(), skip: impl FnOnce()) {
     // whole, never read half written: the installer's script checks its text
     let next = dir.join(format!("{marker}.{}.next", std::process::id()));
-    let said = dir.is_dir() && std::fs::write(&next, crate::xtra_edition::NAME).is_ok() && std::fs::rename(&next, dir.join(marker)).is_ok();
+    // a virus scan can hold either name for a moment: tried again for 5 s
+    let said = dir.is_dir() && (0..25).any(|look| {
+        if look > 0 { std::thread::park_timeout(std::time::Duration::from_millis(200)) }
+        std::fs::write(&next, crate::xtra_edition::NAME).is_ok() && std::fs::rename(&next, dir.join(marker)).is_ok()
+    });
     if said { finish() } else { let _ = std::fs::remove_file(&next); skip() }
 }
 
@@ -746,6 +941,13 @@ pub fn launch_move_installer(installer: &Path, app_dir: &Path, exe: &Path) -> Re
     start_installer(installer, app_dir, exe, true)
 }
 
+/// Where the release holds this setup file, offered when it could not run here.
+fn setup_link(installer: &Path) -> Option<String> {
+    let name = installer.file_name()?.to_str()?;
+    let version = semver::Version::parse(name.strip_suffix("-windows-setup.exe")?.rsplit_once("-v")?.1).ok()?;
+    (name == crate::xtra_edition::setup_name(&version)).then(|| format!("{}{}{version}/{name}", crate::xtra_update::asset_prefix(), crate::xtra_edition::TAG_PREFIX))
+}
+
 fn start_installer(installer: &Path, app_dir: &Path, exe: &Path, moving: bool) -> Result<(), String> {
     let temp = installer.parent().ok_or("The update has no folder")?;
     require_idle_update(temp)?;
@@ -763,6 +965,7 @@ fn start_installer(installer: &Path, app_dir: &Path, exe: &Path, moving: bool) -
         .env("RX_NEW", format!("{}.exe", crate::xtra_edition::APP_NAME)) // installer.nsi's exe (build.ps1 mainBinaryName)
         .env("RX_EDITION", crate::xtra_edition::NAME)
         .env("RX_MOVE", if moving { "1" } else { "" })
+        .env("RX_LINK", setup_link(installer).unwrap_or_default())
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("Failed to launch updater: {e}"))
@@ -911,34 +1114,35 @@ mod tests {
         let _ = fs::remove_dir_all(r.parent().unwrap());
     }
 
+    #[cfg(windows)]
     #[test]
-    fn a_first_start_question_answered_after_the_wait_keeps_the_update() {
-        // what ask_continue does: the marker first, then a question the user answers after the update's wait
-        const ASKS: &[u8] = b"@echo ok> \"%RX_TEMP%\\started\"\r\n@ping -n 6 127.0.0.1 >nul\r\n";
-        let r = plain_root("asks");
-        let (code, app) = started_app_with(&r, ASKS, &[("RX_HEALTH", "3")]);
-        assert_eq!(code, Some(0));
-        assert_eq!(fs::read(app.join("repakxtra.exe")).unwrap(), b"new exe");
-        let _ = fs::remove_dir_all(r.parent().unwrap());
+    fn an_answer_held_for_a_moment_is_still_given() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let (dir, asking) = (t.path().to_owned(), t.path().join("asking-1"));
+        fs::write(&asking, b"open").unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(&asking).unwrap(); // others may only read
+        let ends = std::thread::spawn(move || beat(&dir, "started-1", || 0, std::time::Duration::from_millis(20), || true));
+        std::thread::park_timeout(std::time::Duration::from_millis(200));
+        assert!(!ends.is_finished());
+        drop(held);
+        ends.join().unwrap();
+        assert_eq!(fs::read(&asking).unwrap(), b"answered");
     }
 
+    #[cfg(windows)]
     #[test]
-    fn only_a_timed_zip_start_writes_the_marker_before_asking() {
-        let r = plain_root("asking");
-        assert_eq!(keep_while_asking_in(&r, false, "started"), None);
-        assert!(fs::read_dir(&r).unwrap().next().is_none(), "an untimed start writes nothing");
-        assert_eq!(keep_while_asking_in(&r, true, "started"), None);
+    fn a_marker_held_for_a_moment_is_written_after_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let r = plain_root("held-marker");
+        fs::write(r.join("started"), "").unwrap();
+        let held = fs::File::options().read(true).share_mode(1).open(r.join("started")).unwrap();
+        let letting_go = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(500)); drop(held) });
+        let (mut kept, mut skipped) = (false, false);
+        started_ok_in(&r, "started", || kept = true, || skipped = true);
+        letting_go.join().unwrap();
+        assert!(kept && !skipped);
         assert_eq!(fs::read(r.join("started")).unwrap(), crate::xtra_edition::NAME.as_bytes());
-        let _ = fs::remove_dir_all(r.parent().unwrap());
-    }
-
-    #[test]
-    fn an_installer_start_says_it_is_asking_and_leaves_the_marker_to_the_window() {
-        let r = plain_root("asking-inst");
-        let asking = keep_while_asking_in(&r, true, "started-0123456789abcdef0123456789abcdef");
-        assert_eq!(asking.as_deref(), Some(r.join("asking-0123456789abcdef0123456789abcdef").as_path()));
-        assert!(asking.unwrap().exists());
-        assert!(!r.join("started-0123456789abcdef0123456789abcdef").exists(), "moving shortcuts waits for the window");
         let _ = fs::remove_dir_all(r.parent().unwrap());
     }
 
@@ -963,6 +1167,35 @@ mod tests {
         assert!(!app.with_file_name("ended").exists(), "undone before the copy exits");
         assert!(old_reopened(&app));
         let _ = fs::remove_dir_all(target.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn a_slow_first_start_tells_the_script_that_waits_for_it() {
+        let r = plain_root("beat");
+        let once = || { let mut looks = 0; move || { looks += 1; looks > 1 } };
+        let run = |marker: &str, age: u64| { let over = std::cell::RefCell::new(once()); beat(&r, marker, || age, std::time::Duration::ZERO, || over.borrow_mut()()) };
+        run("started", ZIP_TELLS_AT - 1);
+        assert!(fs::read_dir(&r).unwrap().next().is_none(), "a zip start that could still crash keeps its way back");
+        run("started", ZIP_TELLS_AT);
+        assert!(r.join("started").is_file(), "then it says so before the 60 s end");
+        let (asking, seen) = (r.join("asking-0123456789abcdef0123456789abcdef"), std::cell::RefCell::new(Vec::new()));
+        beat(&r, "started-0123456789abcdef0123456789abcdef", || 0, std::time::Duration::ZERO, || {
+            seen.borrow_mut().push(fs::read_to_string(&asking).unwrap_or_default());
+            seen.borrow().len() > 1
+        });
+        assert_eq!(*seen.borrow(), ["", "open"], "the script waits while it works");
+        assert_eq!(fs::read(&asking).unwrap(), b"answered");
+        assert!(!r.join("started-0123456789abcdef0123456789abcdef").exists(), "only the window keeps a setup's install");
+        let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[test]
+    fn a_blocked_setup_links_to_its_own_release() {
+        let v = semver::Version::new(9, 8, 7);
+        let name = crate::xtra_edition::setup_name(&v);
+        let link = setup_link(&Path::new(r"C:\x").join(&name)).unwrap();
+        assert!(link.starts_with("https://github.com/") && link.ends_with(&format!("/{}9.8.7/{name}", crate::xtra_edition::TAG_PREFIX)), "{link}");
+        assert_eq!(setup_link(Path::new(r"C:\x\other-v9.8.7-windows-setup.exe")), None);
     }
 
     #[test]

@@ -1,3 +1,9 @@
+- Added a toast that shows an update downloading at start, with its progress, which then turns into the Restart now prompt, and Settings shows the download percent in place of Checking
+- Removed the VirusTotal and Use it to columns from the release download table
+- Fixed updates from any earlier version that went back to the old one when the first start took over a minute, such as when moving a large data folder or on a slow PC
+- Fixed updates that went back to the old version when the old copy was opened again while setup was running
+- Added a small window that shows while an update installs or your data moves
+- Added a link to the setup file in the message shown when an update could not be installed or started
 - Fixed Launch stopping with "Epic Games has no Marvel Rivals install in the selected folder" for players with Epic's new launcher
 - Fixed Auto-detect not finding the game for players with Epic's new launcher
 - Changed Launch to say what is wrong when it cannot start the Epic Games version

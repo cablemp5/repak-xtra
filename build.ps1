@@ -250,8 +250,7 @@ if ($Release) {
     $url = "https://github.com/cablemp5/repak-xtra/releases/download/$tagPrefix$ver"
     $notes = "dist\release-notes-$editionName-v$ver.md"
     $scan = 'https://www.virustotal.com/gui/file/'
-    $body = @('## Downloads', '', '| File | Use it to | | |', '| :---: | :---: | :---: | :---: |', "| [$setupName]($url/$setupName) | **Install repakxtra** | [checksum]($url/$setupName.sha256) | [VirusTotal]($scan$setupHash) |",
-        "| [$name]($url/$name) | Update 1.0.2 or older by hand | [checksum]($url/$name.sha256) | [VirusTotal]($scan$hash) |", '',
+    $body = @('## Downloads', '', '| File | |', '| :---: | :---: |', "| [$setupName]($url/$setupName) | [checksum]($url/$setupName.sha256) |", '',
         '## Changelog', '') + $lines
     [IO.File]::WriteAllText((Join-Path $PWD $notes), ($body -join "`n") + "`n")
     Write-Host "Notes: $notes" -ForegroundColor Green
@@ -259,9 +258,8 @@ if ($Release) {
     $releaseFlags = '--latest'
     $publish = "gh release create $tagPrefix$ver $setup $setupSum $setupSum.sig $zip $sum $sum.sig -R cablemp5/repak-xtra --target main $releaseFlags --title `"$appName $ver`" --notes-file $notes"
     Set-Clipboard -Value $publish
-    # Both scan links (the notes' and Settings > Is it safe?'s) resolve only once each file has been uploaded once
+    # Settings > Is it safe?'s scan link resolves only once the exe has been uploaded once
     $exeHash = (Get-FileHash "$out\$exeName").Hash.ToLower()
-    Write-Host "Upload $zip and $setup at https://www.virustotal.com/gui/home/upload so the notes' scan links work: $scan$hash, $scan$setupHash" -ForegroundColor Yellow
     Write-Host "Upload $out\$exeName there too so Settings > Is it safe? finds it: $scan$exeHash" -ForegroundColor Yellow
     Write-Host 'The publish command is on the clipboard: paste it and press Enter:'
     Write-Host "  $publish"

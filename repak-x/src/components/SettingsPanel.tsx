@@ -81,6 +81,7 @@ type SettingsPanelProps = {
   onCheckForUpdates: () => void;
   onViewChangelog: () => void;
   isCheckingUpdates: boolean;
+  downloadPercent?: number | null; // the start-up check's download, which Check now waits on
   onGuides: () => void;
   onOpenShortcuts: () => void;
   gameRunning: boolean;
@@ -88,7 +89,7 @@ type SettingsPanelProps = {
 };
 
 
-export default function SettingsPanel({ page, settings, onSave, onClose, gamePath, foundGamePath, onUseFoundGamePath, onKeepGamePath, onAutoDetectGamePath, onBrowseGamePath, onSetGamePath, isGamePathLoading, onCheckForUpdates, onViewChangelog, isCheckingUpdates, onGuides, onOpenShortcuts, gameRunning }: SettingsPanelProps) {
+export default function SettingsPanel({ page, settings, onSave, onClose, gamePath, foundGamePath, onUseFoundGamePath, onKeepGamePath, onAutoDetectGamePath, onBrowseGamePath, onSetGamePath, isGamePathLoading, onCheckForUpdates, onViewChangelog, isCheckingUpdates, downloadPercent, onGuides, onOpenShortcuts, gameRunning }: SettingsPanelProps) {
   const alert = useAlert();
   const [activeCategory, setActiveCategory] = useState<CategoryId>(page ?? 'general');
   const focus = useDialogFocus(); // repakxtra
@@ -358,7 +359,7 @@ export default function SettingsPanel({ page, settings, onSave, onClose, gamePat
                     <div className="xs-buttons">
                       <button type="button" onClick={onCheckForUpdates} disabled={isCheckingUpdates} className="action-btn" title="Check for updates now">
                         <RefreshCw size={16} className={isCheckingUpdates ? 'spin-animation' : ''} aria-hidden="true" />
-                        {isCheckingUpdates ? 'Checking…' : 'Check now'}
+                        {downloadPercent != null ? `Downloading ${downloadPercent}%` : isCheckingUpdates ? 'Checking…' : 'Check now'}
                       </button>
                       <button type="button" onClick={onViewChangelog} className="action-btn" title="View changelog">
                         <FileText size={16} aria-hidden="true" />
