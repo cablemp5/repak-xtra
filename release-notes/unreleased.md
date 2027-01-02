@@ -6,4 +6,4 @@
 - Added a link to the setup file in the message shown when an update could not be installed or started
 - Fixed Launch stopping with "Epic Games has no Marvel Rivals install in the selected folder" for players with Epic's new launcher
 - Fixed Auto-detect not finding the game for players with Epic's new launcher
-- Changed Launch to say what is wrong when it cannot start the Epic Games version
+- Changed Launch to name the problem when the Epic Games version or its launcher is missing, or another copy is selected
