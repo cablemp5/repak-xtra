@@ -478,7 +478,7 @@ pub fn find_marvel_rivals() -> Vec<(PathBuf, &'static str)> {
     }
     #[cfg(target_os = "windows")]
     {
-        crate::xtra_installs::epic(&crate::xtra_installs::epic_manifests(), &mut found);
+        crate::xtra_installs::epic_installs(&mut found);
         crate::xtra_installs::loading_bay(('C'..='Z').map(|d| PathBuf::from(format!(r"{d}:\"))), &mut found);
     }
     found

@@ -32,37 +32,132 @@ pub fn epic_manifests() -> PathBuf {
     data.join(r"Epic\EpicGamesLauncher\Data\Manifests")
 }
 
+fn files_of(dir: &Path, kind: &'static str) -> impl Iterator<Item = PathBuf> {
+    fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).filter(move |p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(kind)))
+}
+
+fn read_json(path: &Path) -> Option<serde_json::Value> {
+    serde_json::from_str(fs::read_to_string(path).ok()?.trim_start_matches('\u{feff}')).ok()
+}
+
+/// The Paks folder of an install folder named in one of Epic's records.
+fn paks_in(install: &serde_json::Value) -> Option<PathBuf> {
+    install.as_str().map(PathBuf::from).filter(|p| p.is_absolute()).map(|at| at.join(PAKS))
+}
+
 /// Each Epic game or add-on has a JSON .item manifest: the Paks folder it would have, and the manifest. Unreadable ones are skipped.
 fn epic_items(manifests: &Path) -> impl Iterator<Item = (PathBuf, serde_json::Value)> {
-    fs::read_dir(manifests).into_iter().flatten().flatten().filter_map(|entry| {
-        let path = entry.path();
-        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("item")) {
-            return None;
-        }
-        let text = fs::read_to_string(&path).ok()?;
-        let json: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
-        let at = json["InstallLocation"].as_str().map(PathBuf::from).filter(|p| p.is_absolute())?;
-        Some((at.join(PAKS), json))
+    files_of(manifests, "item").filter_map(|path| {
+        let json = read_json(&path)?;
+        Some((paks_in(&json["InstallLocation"])?, json))
     })
 }
 
-/// Epic installs; gone folders are skipped
+/// Epic installs in the .item manifests; gone folders are skipped
 pub fn epic(manifests: &Path, found: &mut Vec<(PathBuf, &'static str)>) {
     for (paks, _) in epic_items(manifests) {
         add(found, paks, "epic");
     }
 }
 
+/// Epic installs in newer launchers' records: an .egi file each, or one log where an install's last line is its state.
+#[cfg(windows)]
+fn epic_newer(epic: &Path, local: &Path, found: &mut Vec<(PathBuf, &'static str)>) {
+    for helper in ["EpicOnlineServicesShared", "EpicOnlineServices"] {
+        for path in files_of(&epic.join(helper).join(r"InstallHelper\InstalledItems"), "egi") {
+            if let Some(paks) = read_json(&path).and_then(|json| paks_in(&json["v4"]["dir"])).filter(|paks| has_game(paks)) {
+                add(found, paks, "epic");
+            }
+        }
+    }
+    let log = fs::read(local.join(r"com.epicgames.eglv2\installations.jsonl")).unwrap_or_default();
+    let mut last = std::collections::BTreeMap::new();
+    for record in log.split(|&b| b == b'\n').filter_map(|line| serde_json::from_slice::<serde_json::Value>(line).ok()) {
+        if let Some(id) = record["installationId"].as_str() {
+            last.insert(id.to_owned(), record);
+        }
+    }
+    for paks in last.values().filter(|record| record["deleted"] != true).filter_map(|record| paks_in(&record["dir"])).filter(|paks| has_game(paks)) {
+        add(found, paks, "epic");
+    }
+}
+
+/// Every Epic install, whichever launcher version recorded it.
+#[cfg(windows)]
+pub fn epic_installs(found: &mut Vec<(PathBuf, &'static str)>) {
+    epic(&epic_manifests(), found);
+    #[cfg(debug_assertions)]
+    if std::env::var_os("REPAKXTRA_SANDBOX_GAME").is_some() {
+        return;
+    }
+    found.retain(|(paks, launcher)| *launcher != "epic" || has_game(paks)); // .item manifests outlive the game
+    let data = std::env::var_os("ProgramData").map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from);
+    epic_newer(&data.join("Epic"), &dirs::data_local_dir().unwrap_or_default(), found);
+}
+
+#[cfg(windows)]
+fn epic_app(space: &str, item: &str, app: &str) -> String {
+    format!("com.epicgames.launcher://apps/{space}%3A{item}%3A{app}?action=launch&silent=true")
+}
+
 /// The link that has Epic start the game: started any other way, the game gets no Epic sign-in and its login fails with error code 10.
 #[cfg(windows)]
-pub fn epic_link(manifests: &Path, selected: &Path) -> Option<String> {
+fn epic_link(manifests: &Path, selected: &Path) -> Option<String> {
     epic_items(manifests).filter(|(paks, _)| paks.is_dir() && same(paks, selected)).find_map(|(_, json)| {
         let text = |key: &str| json[key].as_str().filter(|v| !v.is_empty());
         text("LaunchExecutable")?; // an add-on shares the game's folder and has nothing to start
         let id = |key: &str| text(key).filter(|v| v.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)));
-        let (space, item, app) = (id("CatalogNamespace")?, id("CatalogItemId")?, id("AppName")?);
-        Some(format!("com.epicgames.launcher://apps/{space}%3A{item}%3A{app}?action=launch&silent=true"))
+        Some(epic_app(id("CatalogNamespace")?, id("CatalogItemId")?, id("AppName")?))
     })
+}
+
+/// Whether the game is in the install of this Paks folder: mods keep a folder there after the game moved or was uninstalled.
+#[cfg(windows)]
+fn has_game(paks: &Path) -> bool {
+    let in_install = |paks: &Path| {
+        paks.ancestors().nth(4).is_some_and(|install| {
+            ["MarvelRivals_Launcher.exe", r"MarvelGame\Marvel\Binaries\Win64\Marvel-Win64-Shipping.exe"].iter().any(|exe| install.join(exe).is_file())
+        })
+    };
+    // a junction can lead to the Paks folder from a path with no game above it, or away from the install
+    in_install(paks) || paks.canonicalize().is_ok_and(|real| in_install(&real))
+}
+
+/// Why Epic would start another copy than the selected one. A folder in no record passes: Epic has moved its records before.
+#[cfg(windows)]
+fn epic_mismatch(epic: &[(PathBuf, &'static str)], all: &[(PathBuf, &'static str)], selected: &Path) -> Option<String> {
+    if epic.iter().any(|(paks, _)| same(paks, selected)) {
+        return None;
+    }
+    if let Some((_, launcher)) = all.iter().find(|(paks, _)| same(paks, selected)) {
+        let name = if *launcher == "steam" { "Steam" } else { "Loading Bay" };
+        let or = if epic.is_empty() { "" } else { ", or your Epic Games install under Mods folder" };
+        return Some(format!("Epic Games is the chosen launcher, but the mods folder is in your {name} install. Choose {name} under Launcher in Settings{or}."));
+    }
+    let (paks, _) = epic.first()?;
+    let install = paks.ancestors().nth(4).unwrap_or(paks);
+    Some(format!("Epic Games starts the copy in {}, but the mods folder is in another one. Check Mods folder in Settings.", install.display()))
+}
+
+/// The link that starts the selected copy, by the game's own catalog IDs when no manifest holds them.
+#[cfg(windows)]
+pub fn epic_start(selected: &Path) -> Result<String, String> {
+    use winreg::{enums::HKEY_CLASSES_ROOT, RegKey};
+    if !has_game(selected) {
+        return Err("Marvel Rivals is not in the install the mods folder belongs to. Check Mods folder in Settings.".into());
+    }
+    if RegKey::predef(HKEY_CLASSES_ROOT).open_subkey(r"com.epicgames.launcher\shell\open\command").is_err() {
+        return Err("The Epic Games Launcher was not found on this PC. Install it, or check Launcher in Settings.".into());
+    }
+    if let Some(link) = epic_link(&epic_manifests(), selected) {
+        return Ok(link);
+    }
+    let mut epic = Vec::new();
+    epic_installs(&mut epic);
+    match epic_mismatch(&epic, &crate::utils::find_marvel_rivals(), selected) {
+        Some(why) => Err(why),
+        None => Ok(epic_app("38e211ced4e448a5a653a8d1e13fef18", "27556e7cd968479daee8cc7bd77aebdd", "575efd0b5dd54429b035ffc8fe2d36d0")),
+    }
 }
 
 /// Loading Bay installs sit under Loading Bay Games on each drive; shortcut: other library names are not found, so read its config if used
@@ -177,6 +272,13 @@ mod tests {
         paks
     }
 
+    #[cfg(windows)]
+    fn playable(at: &Path) -> PathBuf {
+        let paks = install(at);
+        fs::write(at.join("MarvelRivals_Launcher.exe"), b"").unwrap();
+        paks
+    }
+
     #[test]
     fn epic_manifests_are_read_and_broken_ones_skipped() {
         let dir = tempfile::tempdir().unwrap();
@@ -231,6 +333,96 @@ mod tests {
         assert_eq!(epic_link(&manifests, &install(&dir.path().join("Steam"))), None);
         assert_eq!(epic_link(&manifests, &paks).as_deref(), Some("com.epicgames.launcher://apps/fn%3A4fe7%3ARivals_1.0?action=launch&silent=true"));
         assert_eq!(epic_link(&dir.path().join("no launcher here"), &paks), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn installs_in_the_newer_epic_records_are_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, local) = (dir.path().join("Epic"), dir.path().join("Local"));
+        let found = || {
+            let mut found = Vec::new();
+            epic_newer(&data, &local, &mut found);
+            found
+        };
+        assert!(found().is_empty(), "no Epic launcher");
+
+        let helper = playable(&dir.path().join("Epic Games").join("MarvelRivalsjKtnW"));
+        let items = data.join(r"EpicOnlineServicesShared\InstallHelper\InstalledItems");
+        fs::create_dir_all(&items).unwrap();
+        let egi = |at: &Path| serde_json::json!({ "v4": { "state": "Installed", "dir": at.to_string_lossy(), "manifestData": {} } }).to_string();
+        fs::write(items.join("cut.egi"), b"{ \"v4\": { \"dir\": \"C:\\Gam").unwrap();
+        fs::write(items.join("other.egi"), b"{ \"v5\": {} }").unwrap();
+        fs::write(items.join("gone.egi"), egi(&dir.path().join("uninstalled"))).unwrap();
+        let left = install(&dir.path().join("Left behind"));
+        fs::create_dir_all(left.join("~mods")).unwrap();
+        fs::write(items.join("left.egi"), egi(&dir.path().join("Left behind"))).unwrap();
+        assert!(found().is_empty(), "nothing readable names an install that still has the game");
+        fs::write(items.join("rivals.egi"), egi(&dir.path().join("Epic Games").join("MarvelRivalsjKtnW"))).unwrap();
+        assert_eq!(found(), [(helper.clone(), "epic")]);
+
+        let moved = playable(&dir.path().join("User").join("MarvelRivals"));
+        let old = playable(&dir.path().join("User").join("Old"));
+        let line = |id: &str, at: &str, rest: serde_json::Value| {
+            let mut record = serde_json::json!({ "installationId": id, "dir": dir.path().join("User").join(at).to_string_lossy() });
+            record.as_object_mut().unwrap().extend(rest.as_object().unwrap().clone());
+            record.to_string()
+        };
+        let log = [
+            r#"{"version":1,"entries":0}"#.to_string(),
+            line("A", "Old", serde_json::json!({ "complete": true })),
+            line("B", "MarvelRivals", serde_json::json!({ "complete": false })),
+            "{ \"installationId\": \"B\", \"dir".to_string(),
+            line("B", "MarvelRivals", serde_json::json!({ "complete": true })),
+            line("A", "Old", serde_json::json!({ "deleted": true })),
+        ];
+        fs::create_dir_all(local.join("com.epicgames.eglv2")).unwrap();
+        fs::write(local.join(r"com.epicgames.eglv2\installations.jsonl"), log.join("\r\n")).unwrap();
+        assert_eq!(found(), [(helper, "epic"), (moved, "epic")]);
+        // Epic writes an installed game as incomplete while it changes it
+        fs::write(local.join(r"com.epicgames.eglv2\installations.jsonl"), log[..5].join("\n") + "\n" + &log[2]).unwrap();
+        assert_eq!(found().len(), 3, "the last line of each: A complete, B incomplete");
+        assert!(old.is_dir(), "left out for its last line, not for a missing folder");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn epic_starts_the_selected_copy_and_refuses_only_one_known_to_be_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let epic = (install(&dir.path().join("Epic")), "epic");
+        let steam = (install(&dir.path().join("Steam")), "steam");
+        let by_hand = install(&dir.path().join("By hand"));
+        let all = [steam.clone(), epic.clone()];
+        assert_eq!(epic_mismatch(&all[1..], &all, &epic.0), None);
+        assert!(epic_mismatch(&all[1..], &all, &steam.0).unwrap().contains("Choose Steam"));
+        assert!(epic_mismatch(&all[1..], &all, &steam.0).unwrap().contains("or your Epic Games install"));
+        assert!(!epic_mismatch(&[], &all[..1], &steam.0).unwrap().contains("or your Epic Games install"));
+        assert!(epic_mismatch(&all[1..], &all, &by_hand).unwrap().contains(&*dir.path().join("Epic").to_string_lossy()));
+        // no record of an Epic install anywhere: the launcher keeps it somewhere new, so the player's choice stands
+        assert_eq!(epic_mismatch(&[], &all[..1], &by_hand), None);
+        // one folder both launchers use is listed once, as Steam's
+        assert_eq!(epic_mismatch(&[(steam.0.clone(), "epic")], &all[..1], &steam.0), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_without_the_game_is_never_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let paks = install(&dir.path().join("Left behind"));
+        fs::create_dir_all(paks.join("~mods")).unwrap();
+        assert!(!has_game(&paks) && !has_game(Path::new(r"D:\My mods")));
+        assert!(epic_start(&paks).unwrap_err().contains("is not in the install"));
+        fs::write(dir.path().join("Left behind").join("MarvelRivals_Launcher.exe"), b"").unwrap();
+        assert!(has_game(&paks));
+        let other = install(&dir.path().join("No launcher file"));
+        let bin = dir.path().join("No launcher file").join(r"MarvelGame\Marvel\Binaries\Win64");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("Marvel-Win64-Shipping.exe"), b"").unwrap();
+        assert!(has_game(&other));
+        let link = dir.path().join("Mods link");
+        let made = crate::hidden_command("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&paks).output().unwrap();
+        assert!(made.status.success(), "mklink /J failed: {}", String::from_utf8_lossy(&made.stderr));
+        assert!(has_game(&link), "a junction to the Paks folder");
     }
 
     #[test]
