@@ -30,19 +30,6 @@ ManifestDPIAwareness PerMonitorV2
 ; kills every process of this user with the exe's name, which would close another copy (a zip copy, a test build). Asks
 ; to close it and retry. A silent run stops instead (exit code 2), and the app's updater puts the previous version back
 !macro RepakxtraCheckAppClosed
-  !define RepakxtraFree ${__LINE__}
-  InitPluginsDir
-  File "/oname=$PLUGINSDIR\free-folder.ps1" "${FreeFolderSource}"
-  retry_free_${RepakxtraFree}:
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PLUGINSDIR\free-folder.ps1" -Install "$INSTDIR" -App "${MAINBINARYNAME}"'
-  Pop $R8
-  Pop $R9
-  ${If} $R8 == 3
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Windows won't let setup change this file:$\r$\n$INSTDIR\$R9$\r$\nClose ${PRODUCTNAME} and anything using that file, then click Retry. If it keeps happening, restart your PC and try again." /SD IDCANCEL IDRETRY retry_free_${RepakxtraFree}
-    SetErrorLevel 2
-    Abort
-  ${EndIf}
-  !undef RepakxtraFree
   ; A custom /D= can put two editions over the same resources and uninstall.exe.
   FindFirst $R8 $R9 "$INSTDIR\repakx*.exe"
   ${While} $R9 != ""
@@ -74,6 +61,21 @@ ManifestDPIAwareness PerMonitorV2
     FileClose $R9
   ${EndIf}
   !undef RepakxtraID
+  ; last, once the folder is this edition's and the app is closed. Any other exit than 3 (PowerShell blocked) goes on as
+  ; setups before it did
+  !define RepakxtraFree ${__LINE__}
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\free-folder.ps1" "${FreeFolderSource}"
+  retry_free_${RepakxtraFree}:
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PLUGINSDIR\free-folder.ps1" -Install "$INSTDIR" -App "${MAINBINARYNAME}"'
+  Pop $R8
+  Pop $R9
+  ${If} $R8 == 3
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Windows won't let setup change this file:$\r$\n$INSTDIR\$R9$\r$\nClose ${PRODUCTNAME} and anything using that file, then click Retry. If it keeps happening, restart your PC and try again." /SD IDCANCEL IDRETRY retry_free_${RepakxtraFree}
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
+  !undef RepakxtraFree
 !macroend
 
 ; repakxtra: stops the install when a file it wrote is gone. Retry looks again, after the user restores it

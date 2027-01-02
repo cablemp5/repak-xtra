@@ -182,12 +182,18 @@ fn after(r: &Record, me: &Path, version: &semver::Version, installed: bool, move
         if !same(&r.exe, me) { return None }
         return match (r.kind, r.result.as_str()) {
             (Kind::Update, "started" | "launched") => Some(("failed", true, None)), // the update script said so already
-            (_, "started" | "launched") => Some(("failed", false, Some(Phase::Failed))),
+            // done: the installed copy got as far as its first start, then failed its check and was rolled back
+            (_, "started" | "launched" | "done") => Some(("failed", false, Some(Phase::Failed))),
             (_, "failed") if !r.shown => Some(("failed", false, Some(Phase::Failed))),
             _ => None,
         };
     }
-    if r.version != version.to_string() || r.result == "done" { return None }
+    if r.version != version.to_string() { return None }
+    // an unzipped copy that still opens after its install said done: the installed copy was rolled back (an installed
+    // one forwards this exe before capture runs), so say it once instead of installing again at once
+    if r.result == "done" {
+        return (!installed && same(&r.exe, me) && r.kind != Kind::Update).then_some(("failed", false, Some(Phase::Failed)));
+    }
     if installed {
         // the installer moved this copy here: Update complete, once
         return (r.result == "launched" && moved.is_some_and(|m| same(m, &r.exe))).then_some(("done", true, Some(Phase::Complete)));
@@ -224,16 +230,20 @@ pub fn start(app: tauri::AppHandle) {
     let deciding = DECIDING.try_lock().ok();
     tauri::async_runtime::spawn(async move {
         let done = match script { Some(s) => run(&app, s).await, None => begin(&app).await };
+        drop(deciding); // before fail(): the page that reloads after it checks as usual
         if let Err(e) = done { fail(&app, &e) }
-        drop(deciding);
     });
 }
 
 static DECIDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// check_for_updates: None while this start installs or updates on its own, which owns the download folder then.
+/// check_for_updates: None while this start installs or updates on its own, which owns the download folder then. A check
+/// that waited for it is the start's own and answers None too: its page was replaced, and a reloaded page checks again.
 pub async fn owns_the_check() -> bool {
-    let _ = DECIDING.lock().await;
+    if DECIDING.try_lock().is_err() {
+        let _ = DECIDING.lock().await;
+        return true;
+    }
     keeps_running()
 }
 
@@ -322,14 +332,14 @@ fn fail(app: &tauri::AppHandle, e: &str) {
         crate::ui_log::warn("Update", format!("The update at start did not finish: {e}"));
         if LAUNCHED.load(Ordering::SeqCst) { set_result("failed", true) }
         publish(None);
-        if CLOSED.load(Ordering::SeqCst) { app.exit(0) }
+        end_if_closed(app);
         return;
     }
     crate::ui_log::warn("Update", format!("repakxtra stayed in its current folder: {e}"));
     set_result("failed", false);
     set(Phase::Failed, None);
     // read after Failed: a close from here on closes for real (main_tauri.rs), one before has hidden the window
-    if CLOSED.load(Ordering::SeqCst) { app.exit(0) } // closed during the move: the next start says it once
+    end_if_closed(app); // closed during the move: the next start says it once
 }
 
 /// the window starts hidden, so only a close during the work says the player left
@@ -337,6 +347,12 @@ static CLOSED: AtomicBool = AtomicBool::new(false);
 
 /// main_tauri.rs: a close hid the window while the work went on (true), or a second start showed it again (false).
 pub fn closed(hidden: bool) { CLOSED.store(hidden, Ordering::SeqCst) }
+
+/// the close the player asked for, now through the usual close, which lets a mod change finish first
+fn end_if_closed(app: &tauri::AppHandle) {
+    if !CLOSED.load(Ordering::SeqCst) { return }
+    match app.get_webview_window("main") { Some(w) => { let _ = w.close(); } None => app.exit(0) }
+}
 
 #[tauri::command]
 pub fn xtra_zip_move_status() -> Option<Status> { STATUS.lock().unwrap().clone() }
@@ -453,6 +469,9 @@ mod tests {
         assert_eq!(after(&r(Kind::Update, "launched", false), &c.me, v, true, None, false), Some(("failed", true, None)), "the update script already said so");
         assert_eq!(after(&r(Kind::Install, "launched", false), &c.me, v, false, None, false), Some(("failed", false, Some(Phase::Failed))), "an install says it on its card");
         assert_eq!(after(&r(Kind::Install, "failed", true), &c.me, v, false, None, false), None, "said already: this start tries again");
+        assert_eq!(after(&r(Kind::Install, "done", true), &c.me, v, false, None, false), Some(("failed", false, Some(Phase::Failed))), "the newer install started, then was rolled back");
+        let own = Record { version: "1.0.3".into(), ..r(Kind::Install, "done", true) };
+        assert_eq!(after(&own, &c.me, v, false, None, false), Some(("failed", false, Some(Phase::Failed))), "the same for an install of its own version: said once, never at once again");
         let other = Record { exe: c.dir.path().join("other.exe"), ..r(Kind::Update, "launched", false) };
         assert_eq!(after(&other, &c.me, v, true, None, false), None, "another copy's update");
     }

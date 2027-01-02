@@ -7,7 +7,8 @@ if (-not (Test-Path -LiteralPath $root -PathType Container)) { exit 0 }
 function Test-Inside($p) { try { $p -and ([IO.Path]::GetFullPath($p)).StartsWith($root, [StringComparison]::OrdinalIgnoreCase) } catch { $false } }
 # setup is 32-bit: Get-Process can't read a 64-bit program's path from here, Win32_Process can
 $filter = (@('python', 'pythonw', 'Cue4Export', 'vgmstream-cli', 'uassettool-cli') | ForEach-Object { "Name='$_.exe'" }) -join ' OR '
-$ids = @(Get-WmiObject Win32_Process -Filter $filter | Where-Object { Test-Inside $_.ExecutablePath } | ForEach-Object { [int]$_.ProcessId })
+# only in a folder this app installed, so a broad custom folder never stops someone else's Python
+$ids = @(Get-WmiObject Win32_Process -Filter $filter | Where-Object { Test-Path -LiteralPath ($root + "$App.exe") } | Where-Object { Test-Inside $_.ExecutablePath } | ForEach-Object { [int]$_.ProcessId })
 if ($ids) {
     Stop-Process -Id $ids -Force -ErrorAction SilentlyContinue
     Wait-Process -Id $ids -Timeout 10 -ErrorAction SilentlyContinue
