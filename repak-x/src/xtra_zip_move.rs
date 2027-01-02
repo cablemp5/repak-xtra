@@ -281,13 +281,16 @@ async fn download(app: &tauri::AppHandle, url: String, name: String) -> Result<(
     let window = app.get_webview_window("main").ok_or("No window")?;
     let path = crate::xtra_update::DOWNLOADS.run(crate::fetch_update(url, name, Some(false), None, window.as_ref().window())).await?;
     *INSTALLER.lock().unwrap() = Some(PathBuf::from(path));
-    // a VFX fix or mod change that began before the screen showed finishes first, and none starts before the restart
-    loop {
-        if crate::xtra_vfx::xtra_vfx_lock().is_none() {
-            if let Ok(g) = crate::xtra_mutation::alone("it") { *QUIET.lock().unwrap() = Some(g); break }
+    // a VFX fix or mod change that began before the screen showed finishes first, and none starts before the restart. A stuck one gives up until the next start
+    let waited = tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            if crate::xtra_vfx::xtra_vfx_lock().is_none() {
+                if let Ok(g) = crate::xtra_mutation::alone("it") { *QUIET.lock().unwrap() = Some(g); break }
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await
         }
-        tokio::time::sleep(Duration::from_secs(1)).await
-    }
+    });
+    waited.await.map_err(|_| "A mod change was still running after 2 minutes")?;
     let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0)) + 5000;
     set(Phase::Ready, Some(at));
     tokio::time::sleep(Duration::from_secs(5)).await;

@@ -17,8 +17,15 @@ if ($ids) {
 # The app's own exe has its own check after this one. uninstall.exe may be the running uninstaller. Logs stay as they are
 $skip = @("$App.exe", 'uninstall.exe')
 $logs = $root + 'Logs\'
+# a linked folder (junction or symlink) is someone else's files, never walked into
+function Get-Files($dir) {
+    foreach ($i in Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue) {
+        if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        if ($i.PSIsContainer) { Get-Files $i.FullName } else { $i }
+    }
+}
 function Find-Held {
-    foreach ($f in Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue) {
+    foreach ($f in Get-Files $root) {
         if ($f.FullName.StartsWith($logs, [StringComparison]::OrdinalIgnoreCase)) { continue }
         if ($f.DirectoryName.TrimEnd('\') + '\' -ieq $root -and $skip -contains $f.Name) { continue }
         if ($f.IsReadOnly) { continue } # setup replaces read-only files itself
@@ -26,6 +33,8 @@ function Find-Held {
         catch { return $f.FullName.Substring($root.Length) }
     }
 }
+# a folder setup never installed to (a new folder, or one picked by hand) holds nothing of the app's to free
+if (-not $ours) { exit 0 }
 # an antivirus reading a file lets go within seconds
 $deadline = (Get-Date).AddSeconds(15)
 do {

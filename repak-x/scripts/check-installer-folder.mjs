@@ -69,11 +69,19 @@ SectionEnd
   assert.ok(!alive(ours.pid), "the app's own helper was stopped")
   assert.ok(alive(theirs.pid), 'a program outside the install folder keeps running')
 
-  // a file another program keeps locked stops setup with 2, and Logs\setup.log names it
-  const heldDir = folder('held', ['repakxtra.exe', 'UAssetTool.dll'])
-  const lock = spawn('powershell', ['-NoProfile', '-Command', `$f = [IO.File]::Open('${join(heldDir, 'UAssetTool.dll')}', 'Open', 'Read', 'None'); Start-Sleep 90`], { stdio: 'ignore' })
+  // a file another program keeps locked stops setup with 2, and Logs\setup.log names it. A folder setup never installed
+  // to, and a linked folder inside an install, are never checked
+  const heldDir = folder('held', ['repakxtra.exe', 'uninstall.exe', 'UAssetTool.dll'])
+  const picked = folder('picked', ['repakxtra.exe', 'notes.txt'])
+  const elsewhere = folder('elsewhere', ['doc.txt'])
+  const linked = folder('linked', ['repakxtra.exe', 'uninstall.exe'])
+  spawnSync('cmd', ['/c', 'mklink', '/J', join(linked, 'link'), elsewhere])
+  const locked = [join(heldDir, 'UAssetTool.dll'), join(picked, 'notes.txt'), join(elsewhere, 'doc.txt')]
+  const lock = spawn('powershell', ['-NoProfile', '-Command', `${locked.map((p, i) => `$f${i} = [IO.File]::Open('${p}', 'Open', 'Read', 'None')`).join('; ')}; Start-Sleep 120`], { stdio: 'ignore' })
   kids.push(lock)
   await sleep(2500)
+  assert.equal(setup(picked), 0, 'a folder setup never installed to is not checked')
+  assert.equal(setup(linked), 0, 'a linked folder is not walked into')
   assert.equal(setup(heldDir), 2, 'a file that stays in use stops setup')
   assert.match(readFileSync(join(heldDir, 'Logs', 'setup.log'), 'utf8'), /UAssetTool\.dll is in use/, 'the log names the file')
   console.log('check-installer-folder: ok')
