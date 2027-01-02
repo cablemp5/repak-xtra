@@ -162,6 +162,12 @@ if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
       case 'xtra_zip_move_status': { const phase = localStorage.getItem('mock.zipMove'); return phase ? { phase, restartAt: phase === 'ready' ? Date.now() + 5000 : null } : null }
       case 'xtra_zip_move_dismiss': localStorage.removeItem('mock.zipMove'); return null
       case 'xtra_zip_move_restart': return null
+      // localStorage mock.update = '1': the start-up check finds v9.9.9 and its download takes about 4 seconds
+      case 'check_for_updates': return localStorage.getItem('mock.update') === '1' ? { latest: '9.9.9', current: '1.2.1', url: '', asset_url: 'mock://update.zip', asset_name: 'update.zip' } : null
+      case 'download_update': return (async () => {
+        for (let i = 1; i <= 20; i++) { await new Promise(r => setTimeout(r, 200)); void emit('update_download_progress', { id: args?.id, percentage: i * 5, status: 'downloading' }) }
+        return 'C:\\mock\\update.zip'
+      })()
       case 'snapshot_list': return mockSnapshots
       case 'xtra_storage_sections': return [['caches', 3.5e7], ['preview-work', 6.1e8], ['vfx', 1.9e9], ['browser', 1.2e8], ['previews', 1.4e9], ['kit', 2.7e8], ['trash', 5.2e8], ['snapshots', 2.6e9], ['encryption', 4e7], ['plugins', 0]].map(([id, bytes]) => ({ id, bytes, pending: clearAtStart.has(id as string) }))
       case 'xtra_storage_clear': return wait(0.6).then(() => 1e9)

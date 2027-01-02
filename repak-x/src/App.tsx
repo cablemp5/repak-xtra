@@ -905,6 +905,10 @@ function App() {
   // one number per download: what a cancelled or replaced one still sends or answers is passed over
   const updateDownload = useRef(0)
   const ownDownload = (id?: number | null) => !id || id === updateDownload.current
+  const downloadToast = useRef(-1) // the start-up download's toast while it runs
+  useEffect(() => {
+    if (downloadToast.current >= 0 && updateDownloadProgress?.status === 'downloading') alert.updateToast(downloadToast.current, { progressValue: Math.max(0, Math.min(100, Math.round(updateDownloadProgress.percentage || 0))) })
+  }, [updateDownloadProgress]) // eslint-disable-line react-hooks/exhaustive-deps
   /** The downloaded file, or null when this download was cancelled or replaced meanwhile. */
   const downloadUpdate = async (assetUrl: string, assetName: string) => {
     const id = ++updateDownload.current
@@ -938,12 +942,20 @@ function App() {
         setUpdateInfo(result);
         // repakxtra: with Install updates automatically on, the start-up check downloads silently; the restart stays the player's click
         if (silent && prefOn('auto-update') && result.asset_url && result.asset_name) {
+          // a toast from the start of the download: its bar follows the download, then the restart prompt takes its place
+          const toast = alert.showAlert({ color: 'default', title: `Downloading ${APP_NAME} v${result.latest}`, description: 'You can keep using the app. It asks to restart when the download is done.', duration: 0, progressValue: 0 });
+          downloadToast.current = toast;
           try {
             const path = await downloadUpdate(result.asset_url, result.asset_name);
+            downloadToast.current = -1;
+            alert.dismissAlert(toast);
             if (!path) return;
+            // its own toast, not the progress one, which may have been closed, held, or skipped by Fewer pop-ups
             alert.info(`${APP_NAME} v${result.latest} is ready`, 'Restart to finish the update.', { duration: 0, action: { label: 'Restart now', onClick: () => { void invoke('apply_update', { downloadedPath: path }).catch(e => alert.error('Update failed', String(e))) } } });
             return;
           } catch (error) {
+            downloadToast.current = -1;
+            alert.dismissAlert(toast);
             uiLog.warn('Update', `Automatic download failed: ${error}`); // the dialog then, where Download can be tried again
           }
         }
@@ -4052,6 +4064,7 @@ function App() {
           onCheckForUpdates={() => void handleCheckForUpdates(false)} /* repakxtra: the click event was read as silent */
           onViewChangelog={handleViewChangelog}
           isCheckingUpdates={isCheckingUpdates}
+          downloadPercent={isCheckingUpdates && updateDownloadProgress?.status === 'downloading' ? Math.max(0, Math.floor(updateDownloadProgress.percentage || 0)) : null}
           onGuides={handleGuides}
           onOpenShortcuts={() => setPanel('shortcuts', true)}
           gameRunning={gameRunning}

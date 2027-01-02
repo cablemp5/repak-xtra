@@ -13,7 +13,11 @@ mod sys {
     #[link(name = "kernel32")]
     extern "system" {
         pub fn OpenMutexW(access: u32, inherit: i32, name: *const u16) -> isize;
+        pub fn CreateMutexW(security: *const u8, owned: i32, name: *const u16) -> isize;
         pub fn CloseHandle(handle: isize) -> i32;
+        pub fn WaitForSingleObject(handle: isize, ms: u32) -> u32;
+        pub fn ReleaseMutex(handle: isize) -> i32;
+        pub fn GetSystemDirectoryW(to: *mut u16, room: u32) -> u32;
     }
     #[link(name = "user32")]
     extern "system" {
@@ -36,6 +40,93 @@ pub fn copy_running(identifier: &str) -> bool {
         }
     }
     false
+}
+
+/// Windows' own folder for programs, from Windows and not from the environment.
+pub(crate) fn system_dir() -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        let mut room = [0u16; 260];
+        // SAFETY: the length passed is the buffer's own.
+        let n = unsafe { sys::GetSystemDirectoryW(room.as_mut_ptr(), 260) } as usize;
+        std::ffi::OsString::from_wide(&room[..n.min(260)]).into()
+    }
+    #[cfg(not(windows))]
+    std::path::PathBuf::new()
+}
+
+/// This start's turn. Two starts at once (the app opened again while a slow first one shows nothing) would move the same data.
+#[cfg(windows)]
+static TURN: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// main(), first: waits for a start that is still before its window, then is the only one. Ends with started(), or with the process.
+pub(crate) fn take_turn(identifier: &str) {
+    #[cfg(windows)]
+    // SAFETY: the name is NUL-terminated, and a null handle is never waited on.
+    unsafe {
+        let h = sys::CreateMutexW(std::ptr::null(), 0, sys::wide(&format!("{identifier}-start")).as_ptr());
+        if h == 0 { return }
+        sys::WaitForSingleObject(h, u32::MAX); // without a limit: a large move on a slow drive takes its time, and an ended start frees it
+        TURN.store(h, std::sync::atomic::Ordering::Relaxed);
+    }
+    #[cfg(not(windows))]
+    let _ = identifier;
+}
+
+/// setup(), on main()'s thread: the single-instance lock is held now, so the next start goes to this copy.
+pub(crate) fn started() {
+    #[cfg(windows)]
+    // SAFETY: take_turn's handle, closed once.
+    unsafe {
+        let h = TURN.swap(0, std::sync::atomic::Ordering::Relaxed);
+        if h != 0 { sys::ReleaseMutex(h); sys::CloseHandle(h); }
+    }
+}
+
+/// Closes the open copy as its X would, and waits. Never by force, and never handing over to it: the undo after that ends it by force.
+#[cfg(windows)]
+pub(crate) fn close_open_copy(identifier: &str) {
+    if !copy_running(identifier) { return }
+    crate::xtra_updater::while_asking(|| crate::xtra_updater::with_window(&format!("Updating {}", crate::xtra_edition::APP_NAME), "Another copy is still open. The update goes on once it has closed.", "Waiting for it to close...",
+        || ask_to_close(identifier, std::time::Duration::MAX, std::time::Duration::from_millis(200))));
+}
+
+#[cfg(windows)]
+fn ask_to_close(identifier: &str, most: std::time::Duration, pause: std::time::Duration) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowW, GetWindowLongW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, GWL_EXSTYLE, WM_CLOSE, WS_EX_TOOLWINDOW};
+    unsafe extern "system" fn close(window: HWND, to: isize) -> i32 {
+        let (mut pid, mut owner) = (0u32, 0u32);
+        // SAFETY: EnumWindows hands a window handle, and every call here accepts one that has closed meanwhile. `to` is the pair below.
+        unsafe {
+            let (lock, asked) = &mut *(to as *mut (HWND, bool));
+            GetWindowThreadProcessId(window, &mut pid);
+            GetWindowThreadProcessId(*lock, &mut owner);
+            // the lock's and the event loop's own windows count as visible too: closed, a busy copy could never end
+            let helper = GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0;
+            if pid == owner && !helper && IsWindowVisible(window) != 0 && PostMessageW(window, WM_CLOSE, 0, 0) != 0 { *asked = true; }
+        }
+        1
+    }
+    // the single-instance plugin's hidden window, which names the process that holds its mutex
+    let (class, name) = (sys::wide(&format!("{identifier}-sic")), sys::wide(&format!("{identifier}-siw")));
+    let from = std::time::Instant::now();
+    let (mut looks, mut asks) = (0u32, 0);
+    while copy_running(identifier) && from.elapsed() < most {
+        // ten times, 2 s apart, from when it shows a window: one still starting has none yet, and one that asks back is then left alone
+        if asks < 10 && looks % 10 == 0 {
+            // SAFETY: both names are NUL-terminated and outlive the calls.
+            unsafe {
+                let mut to = (FindWindowW(class.as_ptr(), name.as_ptr()), false);
+                if !to.0.is_null() { EnumWindows(Some(close), &mut to as *mut _ as isize); }
+                if to.1 { asks += 1 }
+            }
+        }
+        looks = looks.wrapping_add(1);
+        std::thread::park_timeout(pause);
+    }
+    std::thread::park_timeout(pause); // its lock goes a moment before the process does
 }
 
 /// Whether Repak X is open.
@@ -93,7 +184,9 @@ pub fn carry_over_webview_storage() {
         }
         return; // no marker: the next start tries again
     }
-    match carry_over(&old, &new_root.join(r"EBWebView\Default")) {
+    let carried = crate::xtra_updater::with_window("Moving your data", "Your loadouts and settings are coming over. This happens once.", "Moving...",
+        || carry_over(&old, &new_root.join(r"EBWebView\Default")));
+    match carried {
         Ok(n) => {
             log::info!("repakxtra: carried {n} browser storage files over from {}", old.display());
             finish()
@@ -162,6 +255,50 @@ mod tests {
     fn the_config_uses_this_identifier() {
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert_eq!(conf["identifier"], IDENTIFIER);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_second_start_waits_for_the_first() {
+        let id = format!("repakxtra-turn-{}", std::process::id());
+        take_turn(&id);
+        let (said, heard) = std::sync::mpsc::channel();
+        let second = { let id = id.clone(); std::thread::spawn(move || { crate::xtra_updater::hold_timed_start(&id); said.send(()).unwrap(); }) };
+        assert!(heard.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "the first is not done");
+        started();
+        assert!(heard.recv_timeout(std::time::Duration::from_secs(10)).is_ok());
+        second.join().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn closing_a_copy_leaves_its_helper_windows() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, DispatchMessageW, IsWindow, PeekMessageW, RegisterClassW, DefWindowProcW, MSG, PM_REMOVE, WNDCLASSW, WS_POPUP, WS_VISIBLE, WS_EX_TOOLWINDOW, WS_EX_LAYERED};
+        let id = format!("repakxtra-close-{}", std::process::id());
+        let (class, name, main) = (sys::wide(&format!("{id}-sic")), sys::wide(&format!("{id}-siw")), sys::wide("main"));
+        // SAFETY: windows of this thread, made, pumped, and destroyed here. Layered, so neither is drawn.
+        unsafe {
+            let lock = sys::CreateMutexW(std::ptr::null(), 0, sys::wide(&format!("{id}-sim")).as_ptr());
+            let mut c: WNDCLASSW = std::mem::zeroed();
+            c.lpfnWndProc = Some(DefWindowProcW);
+            c.lpszClassName = class.as_ptr();
+            RegisterClassW(&c);
+            let make = |n: &[u16], kind: u32| CreateWindowExW(kind | WS_EX_LAYERED, class.as_ptr(), n.as_ptr(), WS_POPUP | WS_VISIBLE, 0, 0, 1, 1, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
+            let (held, events) = (make(&name, WS_EX_TOOLWINDOW), make(&main, WS_EX_TOOLWINDOW));
+            let (began, mut shown) = (std::time::Instant::now(), std::ptr::null_mut::<std::ffi::c_void>());
+            let asks = { let id = id.clone(); std::thread::spawn(move || ask_to_close(&id, std::time::Duration::from_secs(4), std::time::Duration::from_millis(5))) };
+            let mut m: MSG = std::mem::zeroed();
+            while !asks.is_finished() {
+                // its window comes late, after more looks than ten requests take
+                if shown.is_null() && began.elapsed().as_millis() > 2000 { shown = make(&main, 0) }
+                while PeekMessageW(&mut m, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 { DispatchMessageW(&m); }
+                std::thread::park_timeout(std::time::Duration::from_millis(10));
+            }
+            assert_eq!((IsWindow(held) != 0, IsWindow(events) != 0, shown.is_null(), IsWindow(shown) != 0), (true, true, false, false));
+            DestroyWindow(held);
+            DestroyWindow(events);
+            sys::CloseHandle(lock);
+        }
     }
 
     #[test]

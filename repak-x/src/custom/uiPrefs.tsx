@@ -99,7 +99,7 @@ export function newDefaultsOnce<T extends { autoOpenDetails?: boolean; holdToDel
 }
 
 /** minimal toasts skip everyday confirmations, but errors, warnings, update offers and deletions still show; keep shows a next step */
-type ToastLike = { id?: number; color?: string; title?: unknown; description?: unknown; action?: unknown; link?: unknown; isLoading?: boolean; keep?: unknown }
+type ToastLike = { id?: number; color?: string; duration?: number; title?: unknown; description?: unknown; action?: unknown; link?: unknown; isLoading?: boolean; keep?: unknown }
 let held: ((t: ToastLike) => void) | null = null
 /** the welcome flow holds every toast while open; each goes to its page instead, which shows a warning on its own */
 export const holdToasts = (to: typeof held) => { held = to; document.documentElement.toggleAttribute('data-toasts-held', Boolean(to)) } // theme.css hides toasts already up
