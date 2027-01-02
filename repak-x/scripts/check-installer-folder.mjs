@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { strict as assert } from 'node:assert'
 
 if (process.platform !== 'win32') process.exit(0)
-const makensis = [process.env.MAKENSIS, join(process.env.LOCALAPPDATA ?? '', 'tauri/NSIS/makensis.exe'), join(process.env.LOCALAPPDATA ?? '', 'tauri/NSIS/Bin/makensis.exe')].find(p => p && existsSync(p))
+const makensis = [process.env.MAKENSIS, join(process.env.LOCALAPPDATA ?? '', 'tauri/NSIS/makensis.exe'), join(process.env.LOCALAPPDATA ?? '', 'tauri/NSIS/Bin/makensis.exe'), 'C:/Program Files (x86)/NSIS/makensis.exe'].find(p => p && existsSync(p))
+if (!makensis && process.env.CI) throw new Error('check-installer-folder: no makensis on this runner')
 if (!makensis) { console.log('check-installer-folder: skipped, no makensis (tauri build downloads it)'); process.exit(0) }
 const nsi = readFileSync(new URL('../windows/installer.nsi', import.meta.url), 'utf8')
 const macro = nsi.match(/^!macro RepakxtraCheckAppClosed[\s\S]*?^!macroend/m)?.[0]
