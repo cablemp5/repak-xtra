@@ -1,11 +1,20 @@
-// repakxtra: the one screen a ZIP copy shows while it moves to the installed app after the old updater's update (xtra_zip_move.rs)
+// repakxtra: the one screen the app shows while it installs itself, updates at start, or moves a ZIP copy (xtra_zip_move.rs)
 import { useEffect, useState, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { APP_NAME } from './edition'
 
 type Phase = 'waiting' | 'downloading' | 'ready' | 'restarting' | 'failed' | 'complete'
-type Status = { phase: Phase; restartAt: number | null }
+type Kind = 'move' | 'install' | 'update'
+type Status = { phase: Phase; restartAt: number | null; kind: Kind; version: string }
+
+const SAME = 'Your mods, loadouts, and settings will stay the same. The app will restart automatically.'
+/** Heading and lines while it runs, per kind. Pure. */
+export function moveText(kind: Kind, version: string): [string, string, string] {
+  if (kind === 'install') return [`Installing ${APP_NAME}`, `${APP_NAME} is installing itself so it updates on its own from now on. Your desktop, taskbar, and Start menu shortcuts will open the installed app.`, SAME]
+  if (kind === 'update') return [`Updating to v${version}`, `${APP_NAME} is installing its newest version.`, SAME]
+  return ['Finishing your update', `${APP_NAME} is moving to its new install location so future updates will be simpler.`, 'Your mods, loadouts, and settings will stay the same. The app will restart one more time automatically.']
+}
 
 /** The line under the bar. Pure. */
 export function moveLine(phase: Phase, percent: number, secondsLeft: number): string {
@@ -29,6 +38,11 @@ export default function ZipMoveGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (status) document.getElementById('splash-screen')?.remove()
   }, [status])
+  // an install or update at start begins after the page loaded
+  useEffect(() => {
+    const off = listen<Status | null>('zip-move-status', e => setStatus(e.payload))
+    return () => { void off.then(f => f()) }
+  }, [])
   useEffect(() => {
     if (!active) return
     const off = listen<{ percentage: number }>('update_download_progress', e => setPercent(e.payload.percentage))
@@ -46,9 +60,9 @@ export default function ZipMoveGate({ children }: { children: ReactNode }) {
   const dismiss = () => { void invoke('xtra_zip_move_dismiss').catch(() => {}).finally(() => setStatus(null)) }
   if (status.phase === 'failed') return (
     <div className="crash-screen zip-move" role="alert">
-      <h2>Update installed</h2>
-      <p>{APP_NAME} was updated successfully, but we couldn't move it to its new install location.</p>
-      <p>You can keep using the app normally. We'll try again with the next update.</p>
+      <h2>{status.kind === 'install' ? "Install didn't finish" : 'Update installed'}</h2>
+      <p>{status.kind === 'install' ? `${APP_NAME} couldn't install itself this time, so this copy keeps running.` : `${APP_NAME} was updated successfully, but we couldn't move it to its new install location.`}</p>
+      <p>You can keep using the app normally. It will try again next time you open it.</p>
       <div className="crash-screen-actions"><button type="button" className="btn-primary" onClick={dismiss}>Continue</button></div>
     </div>
   )
@@ -62,12 +76,13 @@ export default function ZipMoveGate({ children }: { children: ReactNode }) {
   // never above 5: the poll's clock can read a moment before the backend set the restart time
   const secondsLeft = status.restartAt ? Math.min(5, Math.max(0, Math.ceil((status.restartAt - now) / 1000))) : 0
   const fill = status.phase === 'downloading' ? Math.min(100, percent) : status.phase === 'waiting' ? 0 : 100
+  const [title, what, same] = moveText(status.kind, status.version)
   return (
     <div className="crash-screen zip-move" role="status" aria-live="polite">
-      <span className="zip-move-step">Step 2 of 2</span>
-      <h2>Finishing your update</h2>
-      <p>{APP_NAME} is moving to its new install location so future updates will be simpler.</p>
-      <p>Your mods, loadouts, and settings will stay the same. The app will restart one more time automatically.</p>
+      {status.kind === 'move' && <span className="zip-move-step">Step 2 of 2</span>}
+      <h2>{title}</h2>
+      <p>{what}</p>
+      <p>{same}</p>
       <div className="zip-move-bar" aria-hidden><div style={{ width: `${fill}%` }} /></div>
       <p className="zip-move-line">{moveLine(status.phase, percent, secondsLeft)}</p>
       {status.phase === 'ready' && (
@@ -83,4 +98,5 @@ if (import.meta.env.DEV) {
   console.assert(moveLine('waiting', 0, 0) === 'Getting ready...' && moveLine('downloading', 42.7, 0) === 'Downloading... 42%', 'waiting, then the real percentage')
   console.assert(moveLine('downloading', 100, 0) === 'Verifying...' && moveLine('ready', 100, 5) === 'Restarting in 5 seconds...', 'verify, then the countdown')
   console.assert(moveLine('ready', 100, 1) === 'Restarting in 1 second...' && moveLine('ready', 100, 0) === 'Restarting...', 'one second, then restarting')
+  console.assert(moveText('update', '1.2.2')[0] === 'Updating to v1.2.2' && moveText('install', '1.2.1')[0] === `Installing ${APP_NAME}`, 'each kind says what it does')
 }

@@ -55,6 +55,8 @@ fn newest(list: &[serde_json::Value]) -> Option<(semver::Version, &serde_json::V
         .max_by(|a, b| a.0.cmp(&b.0))
 }
 
+pub fn newest_version(list: &[serde_json::Value]) -> Option<semver::Version> { newest(list).map(|(v, _)| v) }
+
 /// gives up after 15 s to connect or 60 s with no data, but has no total limit so big files still finish
 pub fn download_client() -> reqwest::Client {
     reqwest::Client::builder()

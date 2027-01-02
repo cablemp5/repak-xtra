@@ -7410,6 +7410,7 @@ async fn set_last_seen_version(version: String) -> Result<bool, String> {
 async fn check_for_updates(window: Window) -> Result<Option<UpdateInfo>, String> {
     // repakxtra: repakxtra's own releases (xtra_update.rs), not upstream Repak X's
     if true {
+        if xtra_zip_move::owns_the_check().await { return Ok(None) } // this start is already installing the update
         let info = xtra_update::check().await?;
         if let Some(i) = &info {
             let _ = window.emit("update_available", i);
@@ -10078,7 +10079,7 @@ fn main() {
 
             // Focus the main window
             if let Some(window) = app.get_webview_window("main") {
-                if xtra_zip_move::keeps_running() { let _ = window.show(); } // repakxtra: closed during the move, it only hid
+                if xtra_zip_move::keeps_running() { xtra_zip_move::closed(false); let _ = window.show(); } // repakxtra: closed during the move, it only hid
                 let _ = window.set_focus();
                 let _ = window.unminimize();
             }
@@ -10482,6 +10483,7 @@ fn main() {
                 // repakxtra: the move to the installed app goes on with its window hidden, then restarts
                 if window.label() == "main" && xtra_zip_move::keeps_running() {
                     api.prevent_close();
+                    xtra_zip_move::closed(true);
                     let _ = window.hide();
                     // a move that failed while this hid has nothing left to show: end as the close asked
                     if !xtra_zip_move::keeps_running() { window.app_handle().exit(0) }
