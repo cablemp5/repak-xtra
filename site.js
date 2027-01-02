@@ -37,8 +37,8 @@ if (document.querySelector('[data-live]')) {
   cached('users', async () => {
     const f = await (await call('https://api.github.com/repos/cablemp5/repak-xtra/contents/downloads.json?ref=badges')).json()
     const { message } = JSON.parse(atob(f.content))
-    if (!/^~[\d.]+k$/.test(message)) throw new Error('bad count')
-    return message
+    if (!/^~?[\d.]+k$/.test(message)) throw new Error('bad count')
+    return message.replace('~', '')
   }).then(v => show('users', v), () => {})
 }
 
