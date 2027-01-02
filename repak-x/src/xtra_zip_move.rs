@@ -252,7 +252,8 @@ static REPLACED: AtomicBool = AtomicBool::new(false);
 
 async fn begin(app: &tauri::AppHandle) -> Result<(), String> {
     let script = ENDING.lock().unwrap().take();
-    if let Some(s) = script { let _ = ended(s).await; }
+    // still running, it may yet empty the folder a download goes to: the next start tries again
+    if let Some(s) = script { ended(s).await.inspect_err(|_| GAVE_UP.store(true, Ordering::SeqCst))? }
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let own = semver::Version::parse(crate::xtra_update::version()).map_err(|e| e.to_string())?;
     let installed = installed_here(me.parent().ok_or("No folder")?);

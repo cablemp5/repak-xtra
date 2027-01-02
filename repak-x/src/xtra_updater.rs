@@ -638,8 +638,7 @@ fn font_dir() -> Option<PathBuf> {
 
 fn powershell(script: &str) -> std::process::Command {
     // by its full path: a bare name is looked for beside the app first
-    let windows = std::env::var_os("SystemRoot").map(|r| Path::new(&r).join(r"System32\WindowsPowerShell\v1.0\powershell.exe")).filter(|p| p.is_file());
-    let mut cmd = std::process::Command::new(windows.unwrap_or_else(|| "powershell".into()));
+    let mut cmd = std::process::Command::new(crate::xtra_identity::system_dir().join(r"WindowsPowerShell\v1.0\powershell.exe"));
     cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]);
     cmd.env("RX_NAME", crate::xtra_edition::APP_NAME).env("RX_FONT", font_dir().unwrap_or_default());
     // started from PowerShell 7, 5.1 would load its modules and fail on Get-FileHash, so the module path is cleared
@@ -751,7 +750,8 @@ fn beat(dir: &Path, marker: &str, age: impl Fn() -> u64, every: std::time::Durat
         }
         std::thread::park_timeout(every);
     }
-    if let Some(f) = asking { let _ = std::fs::write(f, b"answered"); }
+    // until it is said, or the script is gone: with 'open' left there by a virus scan's hold, the script would wait for good
+    if let Some(f) = asking { while dir.is_dir() && std::fs::write(&f, b"answered").is_err() { std::thread::park_timeout(every) } }
 }
 
 /// A question may stay open longer than a start may hang.
@@ -1112,6 +1112,22 @@ mod tests {
         assert_eq!(fs::read(app.join("run.cmd")).unwrap(), OLD_APP);
         assert!(!app.join("added.dll").exists());
         let _ = fs::remove_dir_all(r.parent().unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_answer_held_for_a_moment_is_still_given() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let (dir, asking) = (t.path().to_owned(), t.path().join("asking-1"));
+        fs::write(&asking, b"open").unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(&asking).unwrap(); // others may only read
+        let ends = std::thread::spawn(move || beat(&dir, "started-1", || 0, std::time::Duration::from_millis(20), || true));
+        std::thread::park_timeout(std::time::Duration::from_millis(200));
+        assert!(!ends.is_finished());
+        drop(held);
+        ends.join().unwrap();
+        assert_eq!(fs::read(&asking).unwrap(), b"answered");
     }
 
     #[cfg(windows)]

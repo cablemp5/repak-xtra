@@ -17,6 +17,7 @@ mod sys {
         pub fn CloseHandle(handle: isize) -> i32;
         pub fn WaitForSingleObject(handle: isize, ms: u32) -> u32;
         pub fn ReleaseMutex(handle: isize) -> i32;
+        pub fn GetSystemDirectoryW(to: *mut u16, room: u32) -> u32;
     }
     #[link(name = "user32")]
     extern "system" {
@@ -41,6 +42,20 @@ pub fn copy_running(identifier: &str) -> bool {
     false
 }
 
+/// Windows' own folder for programs, from Windows and not from the environment.
+pub(crate) fn system_dir() -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        let mut room = [0u16; 260];
+        // SAFETY: the length passed is the buffer's own.
+        let n = unsafe { sys::GetSystemDirectoryW(room.as_mut_ptr(), 260) } as usize;
+        std::ffi::OsString::from_wide(&room[..n.min(260)]).into()
+    }
+    #[cfg(not(windows))]
+    std::path::PathBuf::new()
+}
+
 /// This start's turn. Two starts at once (the app opened again while a slow first one shows nothing) would move the same data.
 #[cfg(windows)]
 static TURN: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
@@ -52,7 +67,7 @@ pub(crate) fn take_turn(identifier: &str) {
     unsafe {
         let h = sys::CreateMutexW(std::ptr::null(), 0, sys::wide(&format!("{identifier}-start")).as_ptr());
         if h == 0 { return }
-        sys::WaitForSingleObject(h, 600_000);
+        sys::WaitForSingleObject(h, u32::MAX); // without a limit: a large move on a slow drive takes its time, and an ended start frees it
         TURN.store(h, std::sync::atomic::Ordering::Relaxed);
     }
     #[cfg(not(windows))]
@@ -62,19 +77,19 @@ pub(crate) fn take_turn(identifier: &str) {
 /// setup(), on main()'s thread: the single-instance lock is held now, so the next start goes to this copy.
 pub(crate) fn started() {
     #[cfg(windows)]
-    // SAFETY: take_turn's handle, closed once. Releasing one it gave up waiting for only fails.
+    // SAFETY: take_turn's handle, closed once.
     unsafe {
         let h = TURN.swap(0, std::sync::atomic::Ordering::Relaxed);
         if h != 0 { sys::ReleaseMutex(h); sys::CloseHandle(h); }
     }
 }
 
-/// Closes the open copy as its X would. Never by force, it may be busy with a mod: after 10 minutes the start goes to it instead.
+/// Closes the open copy as its X would, and waits. Never by force, and never handing over to it: the undo after that ends it by force.
 #[cfg(windows)]
 pub(crate) fn close_open_copy(identifier: &str) {
     if !copy_running(identifier) { return }
-    crate::xtra_updater::with_window(&format!("Updating {}", crate::xtra_edition::APP_NAME), "Another copy is still open. The update goes on once it has closed.", "Waiting for it to close...",
-        || ask_to_close(identifier, std::time::Duration::from_secs(600)));
+    crate::xtra_updater::while_asking(|| crate::xtra_updater::with_window(&format!("Updating {}", crate::xtra_edition::APP_NAME), "Another copy is still open. The update goes on once it has closed.", "Waiting for it to close...",
+        || ask_to_close(identifier, std::time::Duration::MAX)));
 }
 
 #[cfg(windows)]

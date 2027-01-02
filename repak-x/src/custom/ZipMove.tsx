@@ -66,7 +66,7 @@ export default function ZipMoveGate({ children }: { children: ReactNode }) {
       <p>You can keep using the app normally. It will try again next time you open it.</p>
       <div className="crash-screen-actions">
         <button type="button" className="btn-primary" onClick={dismiss}>Continue</button>
-        {status.kind === 'install' && <button type="button" className="btn-secondary" onClick={() => { void openUrl('https://github.com/cablemp5/repak-xtra/releases/latest') }}>Get the setup file</button>}
+        <button type="button" className="btn-secondary" onClick={() => { void openUrl('https://github.com/cablemp5/repak-xtra/releases/latest') }}>Get the setup file</button>
       </div>
     </div>
   )

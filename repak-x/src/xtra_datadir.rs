@@ -11,6 +11,8 @@ const MARKER: &str = "repakxtra-moved.json";
 const KEEP: [&str; 5] = ["state.json", "last_seen_version.txt", "pending_custom_tags.json", "temp", "character_data_starsong_pin.txt"];
 /// Copied, and the old one stays: read by Repak X too, or the settings of an older copy an update that fails goes back to.
 const COPY: [&str; 8] = ["repakxtra-state.json", "webview-storage.json", "hero", "hero_cache.json", "usmap", "character_data.json", "vfx_settings.json", "character_data_last_check.txt"];
+/// Of those, the settings an older copy goes on changing when an update went back to it.
+const SETTINGS: [&str; 2] = ["repakxtra-state.json", "webview-storage.json"];
 /// Without these the app starts without its settings, loadouts, install sources, or Recently deleted: asked about.
 const NEEDED: [&str; 4] = ["repakxtra-state.json", "webview-storage.json", "installed_sources.json", "trash"];
 /// Programs, not data: moved whole or not at all, so a half-moved kit never counts as installed.
@@ -41,6 +43,9 @@ struct Marker {
     incomplete: std::collections::BTreeSet<PathBuf>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     locked: std::collections::BTreeMap<PathBuf, (LinkTime, u64)>,
+    /// The settings files as they came over, by hash.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    settings: std::collections::BTreeMap<String, [u8; 32]>,
 }
 
 fn digest(mut input: impl io::Read) -> io::Result<[u8; 32]> {
@@ -324,6 +329,7 @@ fn move_between(old: &Path, new: &Path) -> io::Result<Option<Vec<String>>> {
                 }
                 write_atomic(&marker, &serde_json::to_string(&saved)?)?;
             }
+            if newer_settings(old, new, &mut saved) { write_atomic(&marker, &serde_json::to_string(&saved)?)?; }
             saved
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -353,6 +359,18 @@ fn move_between(old: &Path, new: &Path) -> io::Result<Option<Vec<String>>> {
     move_pending(old, new, m)
 }
 
+/// An update that went back left the older copy in use: what it saved since comes over, until this version has saved its own.
+fn newer_settings(old: &Path, new: &Path, m: &mut Marker) -> bool {
+    let mut took = false;
+    for (name, came) in &mut m.settings {
+        let (Ok(theirs), Ok(ours)) = (fs::read(old.join(name)), fs::read(new.join(name))) else { continue };
+        let (Ok(theirs_now), Ok(ours_now)) = (digest(&theirs[..]), digest(&ours[..])) else { continue };
+        if ours_now != *came || theirs_now == *came || serde_json::from_slice::<serde::de::IgnoredAny>(&theirs).is_err() { continue }
+        if write_atomic_bytes(&new.join(name), &theirs).is_ok() { *came = theirs_now; took = true; }
+    }
+    took
+}
+
 fn move_pending(old: &Path, new: &Path, mut m: Marker) -> io::Result<Option<Vec<String>>> {
     // a list an earlier build set aside, which nothing reads (with one that still has to move, in move_name)
     let sources = new.join(SOURCES);
@@ -366,6 +384,11 @@ fn move_pending(old: &Path, new: &Path, mut m: Marker) -> io::Result<Option<Vec<
     let mut pending = std::mem::take(&mut m.pending);
     pending.sort_by_key(|n| !n.eq_ignore_ascii_case("trash"));
     pending.retain(|n| m.incomplete.iter().any(|p| p.starts_with(old.join(n))) || !move_name(old, new, n, &m));
+    for name in SETTINGS.iter().filter(|n| !pending.iter().any(|p| p.eq_ignore_ascii_case(n))) {
+        if m.settings.contains_key(*name) { continue }
+        let hash = |dir: &Path| fs::File::open(dir.join(name)).and_then(digest).ok();
+        if let Some(h) = hash(new).filter(|h| hash(old) == Some(*h)) { m.settings.insert((*name).to_owned(), h); }
+    }
     m.pending = pending;
     if m.pending.is_empty() { m.ahead.clear(); m.links.clear(); m.unresolved.clear(); m.shared.clear(); m.locked.clear(); }
     write_atomic(&new.join(MARKER), &serde_json::to_string(&m)?)?;
@@ -1036,9 +1059,34 @@ mod tests {
         assert!(!new.join(r"trash\theirs").exists() && !old.join(r"trash\ours").exists() && !new.join(r"trash\loose.pak").exists());
 
         // the second start does nothing, and what an old build writes to the old folder afterwards stays there
-        put(&old.join("repakxtra-state.json"), "an old build's");
+        put(&new.join("repakxtra-state.json"), "changed since");
+        put(&old.join("repakxtra-state.json"), "{}");
         assert_eq!(move_between(&old, &new).unwrap(), None);
-        assert_eq!(read(&new.join("repakxtra-state.json")), "settings");
+        assert_eq!(read(&new.join("repakxtra-state.json")), "changed since");
+    }
+
+    #[test]
+    fn a_retry_brings_what_the_older_copy_saved_after_a_failed_update() {
+        let (_t, old, new) = dirs();
+        let (theirs, ours) = (old.join("repakxtra-state.json"), new.join("repakxtra-state.json"));
+        put(&theirs, r#"{"theme":"first"}"#);
+        put(&old.join("webview-storage.json"), r#"{"a":1}"#);
+        move_between(&old, &new).unwrap();
+        // the update went back, and the older copy saved twice, with a retry after each
+        for saved in [r#"{"theme":"second"}"#, r#"{"theme":"third"}"#] {
+            put(&theirs, saved);
+            move_between(&old, &new).unwrap();
+            assert_eq!(read(&ours), saved);
+        }
+        put(&theirs, r#"{"theme":"#); // cut short while it saved
+        move_between(&old, &new).unwrap();
+        assert_eq!(read(&ours), r#"{"theme":"third"}"#);
+        // this version's own settings win from its first save on
+        put(&ours, r#"{"theme":"mine"}"#);
+        put(&theirs, r#"{"theme":"opened months later"}"#);
+        move_between(&old, &new).unwrap();
+        assert_eq!(read(&ours), r#"{"theme":"mine"}"#);
+        assert_eq!(read(&new.join("webview-storage.json")), r#"{"a":1}"#);
     }
 
     #[test]
