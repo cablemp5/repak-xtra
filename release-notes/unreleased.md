@@ -1,4 +1,0 @@
-- Fixed in-app updates from an unzipped copy, which stopped with "setup ended with 2" instead of installing the app
-- Fixed updates that stopped with "setup ended with 2" when a helper the app started was still running, and setup now names a file that stays in use
-- Changed the app to install itself when opened from an unzipped folder, and its old shortcuts and exe then open the installed app
-- Changed the app to install a newer release when it opens, with a 5 second countdown and a Restart now button, in place of the At startup update setting
