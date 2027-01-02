@@ -1,0 +1,1 @@
+- Fixed the Epic Games version not starting with "Epic Games has no Marvel Rivals install in the selected folder", and Auto-detect not finding it, with newer versions of the Epic Games Launcher

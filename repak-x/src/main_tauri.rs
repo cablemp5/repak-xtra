@@ -6665,8 +6665,8 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
 
     #[cfg(windows)]
     let epic_link = if launcher_type == "epic" {
-        let link = mods_path.parent().and_then(|paks| xtra_installs::epic_link(&xtra_installs::epic_manifests(), paks));
-        Some(link.ok_or("Epic Games has no Marvel Rivals install in the selected folder. Check the game folder and Launcher in Settings.")?)
+        let paks = mods_path.parent().unwrap_or(&mods_path).to_path_buf();
+        Some(blocking(move || xtra_installs::epic_start(&paks)).await?)
     } else {
         None
     };
