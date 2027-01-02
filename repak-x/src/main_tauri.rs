@@ -10486,7 +10486,7 @@ fn main() {
                     xtra_zip_move::closed(true);
                     let _ = window.hide();
                     // a move that failed while this hid has nothing left to show: end as the close asked
-                    if !xtra_zip_move::keeps_running() { window.app_handle().exit(0) }
+                    if !xtra_zip_move::keeps_running() { let _ = window.close(); } // the usual close, which waits for a mod change
                     return;
                 }
                 if window.label() == "main" {

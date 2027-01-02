@@ -179,7 +179,8 @@ pub fn capture() {
 fn after(r: &Record, me: &Path, version: &semver::Version, installed: bool, moved: Option<&Path>, forwarded: bool) -> Option<(&'static str, bool, Option<Phase>)> {
     // this copy's own install or update to a newer release came back to it: that installer failed or was stopped
     if semver::Version::parse(&r.version).is_ok_and(|v| v > *version) {
-        if !same(&r.exe, me) { return None }
+        // forwarded: this old exe opens the installed copy next, so the install stuck
+        if !same(&r.exe, me) || forwarded { return None }
         return match (r.kind, r.result.as_str()) {
             (Kind::Update, "started" | "launched") => Some(("failed", true, None)), // the update script said so already
             // done: the installed copy got as far as its first start, then failed its check and was rolled back
@@ -192,7 +193,7 @@ fn after(r: &Record, me: &Path, version: &semver::Version, installed: bool, move
     // an unzipped copy that still opens after its install said done: the installed copy was rolled back (an installed
     // one forwards this exe before capture runs), so say it once instead of installing again at once
     if r.result == "done" {
-        return (!installed && same(&r.exe, me) && r.kind != Kind::Update).then_some(("failed", false, Some(Phase::Failed)));
+        return (!installed && !forwarded && same(&r.exe, me) && r.kind != Kind::Update).then_some(("failed", false, Some(Phase::Failed)));
     }
     if installed {
         // the installer moved this copy here: Update complete, once
@@ -242,10 +243,13 @@ static DECIDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub async fn owns_the_check() -> bool {
     if DECIDING.try_lock().is_err() {
         let _ = DECIDING.lock().await;
-        return true;
+        return REPLACED.load(Ordering::SeqCst) || keeps_running();
     }
     keeps_running()
 }
+
+/// the screen replaced the page for a download: a check that page started has no one left to answer
+static REPLACED: AtomicBool = AtomicBool::new(false);
 
 async fn begin(app: &tauri::AppHandle) -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -278,6 +282,7 @@ async fn run(app: &tauri::AppHandle, (pid, started): (u32, u64)) -> Result<(), S
 }
 
 async fn download(app: &tauri::AppHandle, url: String, name: String) -> Result<(), String> {
+    REPLACED.store(true, Ordering::SeqCst);
     set(Phase::Downloading, None);
     let window = app.get_webview_window("main").ok_or("No window")?;
     let path = crate::xtra_update::DOWNLOADS.run(crate::fetch_update(url, name, Some(false), None, window.as_ref().window())).await?;
@@ -472,6 +477,8 @@ mod tests {
         assert_eq!(after(&r(Kind::Install, "done", true), &c.me, v, false, None, false), Some(("failed", false, Some(Phase::Failed))), "the newer install started, then was rolled back");
         let own = Record { version: "1.0.3".into(), ..r(Kind::Install, "done", true) };
         assert_eq!(after(&own, &c.me, v, false, None, false), Some(("failed", false, Some(Phase::Failed))), "the same for an install of its own version: said once, never at once again");
+        assert_eq!(after(&own, &c.me, v, false, None, true), None, "forwarded to the installed copy: the install stuck");
+        assert_eq!(after(&r(Kind::Install, "done", true), &c.me, v, false, None, true), None, "the same for a newer version");
         let other = Record { exe: c.dir.path().join("other.exe"), ..r(Kind::Update, "launched", false) };
         assert_eq!(after(&other, &c.me, v, true, None, false), None, "another copy's update");
     }

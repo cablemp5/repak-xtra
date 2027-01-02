@@ -56,7 +56,7 @@ SectionEnd
   assert.equal(setup(folder('upper', ['REPAKXOTHER.EXE'])), 2, 'names compare without case')
 
   // a helper the app left running from its folder is stopped, one with the same name elsewhere is left alone
-  const helperDir = folder('helper', ['repakxtra.exe'])
+  const helperDir = folder('helper', ['repakxtra.exe', 'uninstall.exe'])
   mkdirSync(join(helperDir, 'data'))
   const inside = join(helperDir, 'data', 'python.exe'), outside = join(root, 'python.exe')
   copyFileSync(process.execPath, inside)
