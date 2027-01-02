@@ -33,24 +33,13 @@ if (document.querySelector('[data-live]')) {
     if (!Number.isSafeInteger(d.approximate_member_count) || d.approximate_member_count < 0) throw new Error('bad count')
     return d.approximate_member_count
   }).then(v => show('members', v), () => {})
-  // App downloads: the Windows zips and installers of every repakxtra release (not checksums, preview kits, or extended- releases)
-  cached('downloads', async () => {
-    let url = 'https://api.github.com/repos/cablemp5/repak-xtra/releases?per_page=100', sum = 0
-    for (let page = 0; url && page < 10; page++) {
-      const r = await call(url)
-      for (const rel of await r.json()) {
-        if (/^extended/.test(rel.tag_name)) continue
-        for (const a of rel.assets || []) {
-          if (!/-windows(-setup\.exe|\.zip)$/.test(a.name)) continue
-          if (!Number.isSafeInteger(a.download_count) || a.download_count < 0) throw new Error('bad count')
-          sum += a.download_count
-        }
-      }
-      url = (/<([^>]+)>;\s*rel="next"/.exec(r.headers.get('link') || '') || [])[1]
-    }
-    if (url) throw new Error('more than 10 pages')
-    return sum
-  }).then(v => show('downloads', v), () => {})
+  // Estimated users: the same number as the README's badge, which a daily job saves on the badges branch
+  cached('users', async () => {
+    const f = await (await call('https://api.github.com/repos/cablemp5/repak-xtra/contents/downloads.json?ref=badges')).json()
+    const { message } = JSON.parse(atob(f.content))
+    if (!/^~[\d.]+k$/.test(message)) throw new Error('bad count')
+    return message
+  }).then(v => show('users', v), () => {})
 }
 
 // A link to an FAQ answer (the header's How to buy, a shared #risk) opens it (without this script it still jumps there)
