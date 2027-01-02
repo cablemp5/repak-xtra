@@ -243,7 +243,7 @@ pub async fn owns_the_check() -> bool {
     keeps_running()
 }
 
-/// the update at start waited out a stuck mod change: no other update runs beside it until the next start
+/// the update at start gave up (a stuck mod change, or a target it must not install over): no other update runs until the next start
 static GAVE_UP: AtomicBool = AtomicBool::new(false);
 
 /// the screen replaced the page for a download: a check that page started has no one left to answer
@@ -259,7 +259,7 @@ async fn begin(app: &tauri::AppHandle) -> Result<(), String> {
     };
     let Some((kind, target)) = plan(installed, &own, crate::xtra_update::newest_version(&list).as_ref()) else { return Ok(()) };
     *KIND.lock().unwrap() = (kind, target.to_string());
-    check_target(&target)?;
+    check_target(&target).inspect_err(|_| GAVE_UP.store(true, Ordering::SeqCst))?;
     let (url, name) = crate::xtra_update::exact_setup(&list, &target).ok_or("This release has no signed installer")?;
     crate::ui_log::info("Update", format!("{} v{target}", if kind == Kind::Install { "Installing repakxtra" } else { "Updating to" }));
     download(app, url, name).await

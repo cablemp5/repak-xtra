@@ -76,8 +76,9 @@ SectionEnd
   const picked = folder('picked', ['repakxtra.exe', 'notes.txt'])
   const elsewhere = folder('elsewhere', ['doc.txt'])
   const linked = folder('linked', ['repakxtra.exe', 'uninstall.exe'])
-  assert.equal(spawnSync('cmd', ['/c', 'mklink', '/J', join(linked, 'link'), elsewhere]).status, 0, 'the junction was made')
-  assert.ok(existsSync(join(linked, 'link', 'doc.txt')), 'the junction reaches the locked file')
+  mkdirSync(join(linked, 'data'))
+  assert.equal(spawnSync('cmd', ['/c', 'mklink', '/J', join(linked, 'data', 'link'), elsewhere]).status, 0, 'the junction was made')
+  assert.ok(existsSync(join(linked, 'data', 'link', 'doc.txt')), 'the junction reaches the locked file')
   const locked = [join(heldDir, 'UAssetTool.dll'), join(picked, 'notes.txt'), join(elsewhere, 'doc.txt')]
   const lock = spawn('powershell', ['-NoProfile', '-Command', `${locked.map((p, i) => `$f${i} = [IO.File]::Open('${p}', 'Open', 'Read', 'None')`).join('; ')}; Start-Sleep 120`], { stdio: 'ignore' })
   kids.push(lock)
