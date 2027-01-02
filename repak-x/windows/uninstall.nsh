@@ -1,5 +1,6 @@
 !include nsDialogs.nsh
 !define CleanupSource "${__FILEDIR__}\uninstall.ps1"
+!define FreeFolderSource "${__FILEDIR__}\free-folder.ps1" ; installer.nsi RepakxtraCheckAppClosed
 Var Copies
 Var GameBox
 Var DataBox

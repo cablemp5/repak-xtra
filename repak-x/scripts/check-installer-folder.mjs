@@ -1,8 +1,9 @@
 // Run with Node on Windows. Compiles installer.nsi's folder check alone and runs it silently against real folders.
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, realpathSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, realpathSync, copyFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { strict as assert } from 'node:assert'
 
 if (process.platform !== 'win32') process.exit(0)
@@ -12,12 +13,18 @@ if (!makensis) { console.log('check-installer-folder: skipped, no makensis (taur
 const nsi = readFileSync(new URL('../windows/installer.nsi', import.meta.url), 'utf8')
 const macro = nsi.match(/^!macro RepakxtraCheckAppClosed[\s\S]*?^!macroend/m)?.[0]
 assert.ok(macro, 'installer.nsi has the RepakxtraCheckAppClosed macro')
+const free = fileURLToPath(new URL('../windows/free-folder.ps1', import.meta.url))
 const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'installer-folder-'))
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+const alive = pid => spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/NH'], { encoding: 'utf8' }).stdout.includes(` ${pid} `)
+const kids = []
 try {
   const exe = join(root, 'check.exe')
-  writeFileSync(join(root, 'check.nsi'), `!include LogicLib.nsh
+  writeFileSync(join(root, 'check.nsi'), `Unicode true
+!include LogicLib.nsh
 !define MAINBINARYNAME repakxtra
 !define PRODUCTNAME repakxtra
+!define FreeFolderSource "${free}"
 Name check
 OutFile "${exe}"
 RequestExecutionLevel user
@@ -29,21 +36,49 @@ SectionEnd
 `)
   const built = spawnSync(makensis, ['/V1', join(root, 'check.nsi')], { encoding: 'utf8' })
   assert.equal(built.status, 0, built.stdout + built.stderr)
-  const run = (name, files) => {
+  const folder = (name, files) => {
     const dir = join(root, name)
     mkdirSync(dir)
     for (const f of files) writeFileSync(join(dir, f), '')
-    return { dir, code: spawnSync(exe, ['/S', `/D=${dir}`]).status }
+    return dir
   }
+  const setup = dir => spawnSync(exe, ['/S', `/D=${dir}`]).status
+
   // the 1.1.0 updater writes this before a first install, and Windows gives it the short name REPAKX~1.EXE
-  const first = run('first', ['.repakxtra-installing-standard-repakxtra.exe'])
-  const short = spawnSync('cmd', ['/c', 'dir', '/x', first.dir], { encoding: 'utf8' }).stdout
+  const first = folder('first', ['.repakxtra-installing-standard-repakxtra.exe'])
+  const short = spawnSync('cmd', ['/c', 'dir', '/x', first], { encoding: 'utf8' }).stdout
   if (!/REPAKX~\d\.EXE/i.test(short)) console.log('check-installer-folder: this drive makes no 8.3 names, so the placeholder case proves less')
-  assert.equal(first.code, 0, "the updater's placeholder is not another app")
-  assert.equal(run('other-first', ['.repakxtra-installing-other-repakxother.exe']).code, 0, "another edition's placeholder is not another app")
-  assert.equal(run('empty', []).code, 0, 'an empty folder installs')
-  assert.equal(run('same', ['repakxtra.exe']).code, 0, "this edition's own exe is an update")
-  assert.equal(run('other', ['repakxtra.exe', 'repakxother.exe']).code, 2, 'another edition in the folder stops setup')
-  assert.equal(run('upper', ['REPAKXOTHER.EXE']).code, 2, 'names compare without case')
+  assert.equal(setup(first), 0, "the updater's placeholder is not another app")
+  assert.equal(setup(folder('other-first', ['.repakxtra-installing-other-repakxother.exe'])), 0, "another edition's placeholder is not another app")
+  assert.equal(setup(folder('empty', [])), 0, 'an empty folder installs')
+  assert.equal(setup(folder('same', ['repakxtra.exe'])), 0, "this edition's own exe is an update")
+  assert.equal(setup(folder('other', ['repakxtra.exe', 'repakxother.exe'])), 2, 'another edition in the folder stops setup')
+  assert.equal(setup(folder('upper', ['REPAKXOTHER.EXE'])), 2, 'names compare without case')
+
+  // a helper the app left running from its folder is stopped, one with the same name elsewhere is left alone
+  const helperDir = folder('helper', ['repakxtra.exe'])
+  mkdirSync(join(helperDir, 'data'))
+  const inside = join(helperDir, 'data', 'python.exe'), outside = join(root, 'python.exe')
+  copyFileSync(process.execPath, inside)
+  copyFileSync(process.execPath, outside)
+  const wait = ['-e', 'setTimeout(() => {}, 120000)']
+  const ours = spawn(inside, wait, { stdio: 'ignore' }), theirs = spawn(outside, wait, { stdio: 'ignore' })
+  kids.push(ours, theirs)
+  await sleep(1000)
+  assert.equal(setup(helperDir), 0, 'setup goes on once the helper is stopped')
+  assert.ok(!alive(ours.pid), "the app's own helper was stopped")
+  assert.ok(alive(theirs.pid), 'a program outside the install folder keeps running')
+
+  // a file another program keeps locked stops setup with 2, and Logs\setup.log names it
+  const heldDir = folder('held', ['repakxtra.exe', 'UAssetTool.dll'])
+  const lock = spawn('powershell', ['-NoProfile', '-Command', `$f = [IO.File]::Open('${join(heldDir, 'UAssetTool.dll')}', 'Open', 'Read', 'None'); Start-Sleep 90`], { stdio: 'ignore' })
+  kids.push(lock)
+  await sleep(2500)
+  assert.equal(setup(heldDir), 2, 'a file that stays in use stops setup')
+  assert.match(readFileSync(join(heldDir, 'Logs', 'setup.log'), 'utf8'), /UAssetTool\.dll is in use/, 'the log names the file')
   console.log('check-installer-folder: ok')
-} finally { rmSync(root, { recursive: true, force: true }) }
+} finally {
+  for (const k of kids) k.kill()
+  await sleep(500)
+  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+}
