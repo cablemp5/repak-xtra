@@ -736,8 +736,8 @@ const WINDOW_WAIT: std::time::Duration = std::time::Duration::from_secs(180);
 /// A start still before its window after an hour of looks, one a second, hangs. A clock would count the PC's sleep.
 const STUCK_AFTER: u32 = 3600;
 static ASKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// A zip script's one signal ends its wait for good, so it goes out only near the end of the 60 s: a crash before it is undone.
-const ZIP_TELLS_AT: u64 = 40;
+/// A zip script's one signal ends its wait for good, so a crash before it is undone. Halfway its 60 s: a slow PC can be 20 s late with it.
+const ZIP_TELLS_AT: u64 = 30;
 
 fn beat(dir: &Path, marker: &str, age: impl Fn() -> u64, every: std::time::Duration, over: impl Fn() -> bool) {
     // a setup script waits while this says 'open' (also through the PC's sleep), then 60 s from 'answered'
