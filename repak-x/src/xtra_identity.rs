@@ -89,39 +89,41 @@ pub(crate) fn started() {
 pub(crate) fn close_open_copy(identifier: &str) {
     if !copy_running(identifier) { return }
     crate::xtra_updater::while_asking(|| crate::xtra_updater::with_window(&format!("Updating {}", crate::xtra_edition::APP_NAME), "Another copy is still open. The update goes on once it has closed.", "Waiting for it to close...",
-        || ask_to_close(identifier, std::time::Duration::MAX)));
+        || ask_to_close(identifier, std::time::Duration::MAX, std::time::Duration::from_millis(200))));
 }
 
 #[cfg(windows)]
-fn ask_to_close(identifier: &str, most: std::time::Duration) {
+fn ask_to_close(identifier: &str, most: std::time::Duration, pause: std::time::Duration) {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowW, GetWindowLongW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, GWL_EXSTYLE, WM_CLOSE, WS_EX_TOOLWINDOW};
-    unsafe extern "system" fn close(window: HWND, lock: isize) -> i32 {
+    unsafe extern "system" fn close(window: HWND, to: isize) -> i32 {
         let (mut pid, mut owner) = (0u32, 0u32);
-        // SAFETY: EnumWindows hands a window handle, and every call here accepts one that has closed meanwhile.
+        // SAFETY: EnumWindows hands a window handle, and every call here accepts one that has closed meanwhile. `to` is the pair below.
         unsafe {
+            let (lock, asked) = &mut *(to as *mut (HWND, bool));
             GetWindowThreadProcessId(window, &mut pid);
-            GetWindowThreadProcessId(lock as HWND, &mut owner);
+            GetWindowThreadProcessId(*lock, &mut owner);
             // the lock's and the event loop's own windows count as visible too: closed, a busy copy could never end
             let helper = GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0;
-            if pid == owner && !helper && IsWindowVisible(window) != 0 { PostMessageW(window, WM_CLOSE, 0, 0); }
+            if pid == owner && !helper && IsWindowVisible(window) != 0 { PostMessageW(window, WM_CLOSE, 0, 0); *asked = true; }
         }
         1
     }
     // the single-instance plugin's hidden window, which names the process that holds its mutex
     let (class, name) = (sys::wide(&format!("{identifier}-sic")), sys::wide(&format!("{identifier}-siw")));
-    let (from, pause) = (std::time::Instant::now(), std::time::Duration::from_millis(200));
-    let mut looks = 0;
+    let from = std::time::Instant::now();
+    let (mut looks, mut asks) = (0u32, 0);
     while copy_running(identifier) && from.elapsed() < most {
-        // asked every 2 s for 20 s: a copy still starting has no window yet, and one that asks back is then left alone
-        if looks < 100 && looks % 10 == 0 {
+        // ten times, 2 s apart, from when it shows a window: one still starting has none yet, and one that asks back is then left alone
+        if asks < 10 && looks % 10 == 0 {
             // SAFETY: both names are NUL-terminated and outlive the calls.
             unsafe {
-                let lock = FindWindowW(class.as_ptr(), name.as_ptr());
-                if !lock.is_null() { EnumWindows(Some(close), lock as isize); }
+                let mut to = (FindWindowW(class.as_ptr(), name.as_ptr()), false);
+                if !to.0.is_null() { EnumWindows(Some(close), &mut to as *mut _ as isize); }
+                if to.1 { asks += 1 }
             }
         }
-        looks += 1;
+        looks = looks.wrapping_add(1);
         std::thread::park_timeout(pause);
     }
     std::thread::park_timeout(pause); // its lock goes a moment before the process does
@@ -282,14 +284,17 @@ mod tests {
             c.lpszClassName = class.as_ptr();
             RegisterClassW(&c);
             let make = |n: &[u16], kind: u32| CreateWindowExW(kind | WS_EX_LAYERED, class.as_ptr(), n.as_ptr(), WS_POPUP | WS_VISIBLE, 0, 0, 1, 1, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
-            let (held, events, shown) = (make(&name, WS_EX_TOOLWINDOW), make(&main, WS_EX_TOOLWINDOW), make(&main, 0));
-            let asks = { let id = id.clone(); std::thread::spawn(move || ask_to_close(&id, std::time::Duration::from_secs(1))) };
+            let (held, events) = (make(&name, WS_EX_TOOLWINDOW), make(&main, WS_EX_TOOLWINDOW));
+            let (began, mut shown) = (std::time::Instant::now(), std::ptr::null_mut::<std::ffi::c_void>());
+            let asks = { let id = id.clone(); std::thread::spawn(move || ask_to_close(&id, std::time::Duration::from_secs(4), std::time::Duration::from_millis(5))) };
             let mut m: MSG = std::mem::zeroed();
             while !asks.is_finished() {
+                // its window comes late, after more looks than ten requests take
+                if shown.is_null() && began.elapsed().as_millis() > 2000 { shown = make(&main, 0) }
                 while PeekMessageW(&mut m, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 { DispatchMessageW(&m); }
                 std::thread::park_timeout(std::time::Duration::from_millis(10));
             }
-            assert_eq!((IsWindow(held) != 0, IsWindow(events) != 0, IsWindow(shown) != 0), (true, true, false));
+            assert_eq!((IsWindow(held) != 0, IsWindow(events) != 0, shown.is_null(), IsWindow(shown) != 0), (true, true, false, false));
             DestroyWindow(held);
             DestroyWindow(events);
             sys::CloseHandle(lock);

@@ -9882,6 +9882,7 @@ fn main() {
     // inside build(), before any window. Nothing below may run first: it would empty the open copy's log, point the link
     // scheme at this exe, and sweep work folders the open copy is using.
     if xtra_identity::copy_running(&context.config().identifier) {
+        xtra_identity::started(); // repakxtra: an open copy that hangs holds this one, and must not hold every start after it
         let _ = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|_, _, _| {})).build(context);
         return; // the open copy was still starting (no window to hand the link to yet): this start ends here
     }
