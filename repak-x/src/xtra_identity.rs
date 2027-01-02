@@ -105,7 +105,7 @@ fn ask_to_close(identifier: &str, most: std::time::Duration, pause: std::time::D
             GetWindowThreadProcessId(*lock, &mut owner);
             // the lock's and the event loop's own windows count as visible too: closed, a busy copy could never end
             let helper = GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0;
-            if pid == owner && !helper && IsWindowVisible(window) != 0 { PostMessageW(window, WM_CLOSE, 0, 0); *asked = true; }
+            if pid == owner && !helper && IsWindowVisible(window) != 0 && PostMessageW(window, WM_CLOSE, 0, 0) != 0 { *asked = true; }
         }
         1
     }

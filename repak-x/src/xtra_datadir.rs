@@ -46,6 +46,9 @@ struct Marker {
     /// The settings files as they came over, by hash.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     settings: std::collections::BTreeMap<String, [u8; 32]>,
+    /// The ones a retry is replacing: named before the file is, so a marker that could not be written after it still knows it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    taking: std::collections::BTreeMap<String, [u8; 32]>,
 }
 
 fn digest(mut input: impl io::Read) -> io::Result<[u8; 32]> {
@@ -329,7 +332,7 @@ fn move_between(old: &Path, new: &Path) -> io::Result<Option<Vec<String>>> {
                 }
                 write_atomic(&marker, &serde_json::to_string(&saved)?)?;
             }
-            if newer_settings(old, new, &mut saved) { write_atomic(&marker, &serde_json::to_string(&saved)?)?; }
+            newer_settings(old, new, &mut saved)?;
             saved
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -360,15 +363,21 @@ fn move_between(old: &Path, new: &Path) -> io::Result<Option<Vec<String>>> {
 }
 
 /// An update that went back left the older copy in use: what it saved since comes over, until this version has saved its own.
-fn newer_settings(old: &Path, new: &Path, m: &mut Marker) -> bool {
-    let mut took = false;
-    for (name, came) in &mut m.settings {
-        let (Ok(theirs), Ok(ours)) = (fs::read(old.join(name)), fs::read(new.join(name))) else { continue };
+fn newer_settings(old: &Path, new: &Path, m: &mut Marker) -> io::Result<()> {
+    let save = |m: &Marker| write_atomic(&new.join(MARKER), &serde_json::to_string(m)?);
+    for (name, came) in m.settings.clone() {
+        let (Ok(theirs), Ok(ours)) = (fs::read(old.join(&name)), fs::read(new.join(&name))) else { continue };
         let (Ok(theirs_now), Ok(ours_now)) = (digest(&theirs[..]), digest(&ours[..])) else { continue };
-        if ours_now != *came || theirs_now == *came || serde_json::from_slice::<serde::de::IgnoredAny>(&theirs).is_err() { continue }
-        if write_atomic_bytes(&new.join(name), &theirs).is_ok() { *came = theirs_now; took = true; }
+        if (ours_now != came && m.taking.get(&name) != Some(&ours_now)) || theirs_now == ours_now || serde_json::from_slice::<serde::de::IgnoredAny>(&theirs).is_err() { continue }
+        m.settings.insert(name.clone(), ours_now);
+        m.taking.insert(name.clone(), theirs_now);
+        save(m)?;
+        if write_atomic_bytes(&new.join(&name), &theirs).is_err() { continue }
+        m.taking.remove(&name);
+        m.settings.insert(name, theirs_now);
+        save(m)?;
     }
-    took
+    Ok(())
 }
 
 fn move_pending(old: &Path, new: &Path, mut m: Marker) -> io::Result<Option<Vec<String>>> {
@@ -1081,6 +1090,25 @@ mod tests {
         put(&theirs, r#"{"theme":"#); // cut short while it saved
         move_between(&old, &new).unwrap();
         assert_eq!(read(&ours), r#"{"theme":"third"}"#);
+        #[cfg(windows)]
+        {
+            // another program keeps the marker from being replaced: the settings wait for the next start
+            use std::os::windows::fs::OpenOptionsExt;
+            let held = fs::OpenOptions::new().read(true).share_mode(1).open(new.join(MARKER)).unwrap();
+            put(&theirs, r#"{"theme":"fourth"}"#);
+            move_between(&old, &new).unwrap_err();
+            drop(held);
+        }
+        // the marker from before the file was replaced still knows it
+        let hash = |text: &str| digest(text.as_bytes()).unwrap();
+        let mut m: Marker = serde_json::from_str(&read(&new.join(MARKER))).unwrap();
+        m.settings.insert("repakxtra-state.json".into(), hash(r#"{"theme":"third"}"#));
+        m.taking.insert("repakxtra-state.json".into(), hash(r#"{"theme":"fourth"}"#));
+        put(&new.join(MARKER), &serde_json::to_string(&m).unwrap());
+        put(&ours, r#"{"theme":"fourth"}"#);
+        put(&theirs, r#"{"theme":"fifth"}"#);
+        move_between(&old, &new).unwrap();
+        assert_eq!(read(&ours), r#"{"theme":"fifth"}"#);
         // this version's own settings win from its first save on
         put(&ours, r#"{"theme":"mine"}"#);
         put(&theirs, r#"{"theme":"opened months later"}"#);
