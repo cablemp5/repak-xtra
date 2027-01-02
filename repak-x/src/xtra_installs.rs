@@ -60,8 +60,7 @@ pub fn epic(manifests: &Path, found: &mut Vec<(PathBuf, &'static str)>) {
     }
 }
 
-/// Epic installs in the records newer launchers keep instead of .item manifests: an .egi file for each since launcher 20,
-/// and in the rebuilt launcher one log where an install's last line is its state.
+/// Epic installs in newer launchers' records: an .egi file each, or one log where an install's last line is its state.
 #[cfg(windows)]
 fn epic_newer(epic: &Path, local: &Path, found: &mut Vec<(PathBuf, &'static str)>) {
     for helper in ["EpicOnlineServicesShared", "EpicOnlineServices"] {
