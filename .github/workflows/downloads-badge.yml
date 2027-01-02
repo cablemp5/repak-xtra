@@ -1,0 +1,37 @@
+# repakxtra: refreshes the README's downloads badge once a day. The number lives on the badges branch, away from main.
+name: Downloads badge
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/downloads-badge.yml', '.github/scripts/downloads-badge.jq']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: downloads-badge
+
+jobs:
+  refresh:
+    if: github.repository == 'cablemp5/repak-xtra'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Count and save
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s -f .github/scripts/downloads-badge.jq > "$RUNNER_TEMP/downloads.json"
+          if git fetch --depth 1 origin badges; then git switch -c badges FETCH_HEAD; else git switch --orphan badges; fi
+          cp "$RUNNER_TEMP/downloads.json" downloads.json
+          git add downloads.json
+          git diff --cached --quiet && exit 0
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git commit -m "Update the downloads badge"
+          git push origin badges

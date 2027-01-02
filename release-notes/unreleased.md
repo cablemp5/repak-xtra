@@ -1,0 +1,1 @@
+- Changed the downloads badge in the README to show an estimated number of users, without counting updates
