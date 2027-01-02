@@ -77,6 +77,10 @@ jobs:
         working-directory: repak-x
         run: npx tsc --noEmit -p .
 
+      # check-installer-folder.mjs compiles the setup's folder check, and the runner image has no NSIS
+      - name: Install NSIS
+        run: choco install nsis -y --no-progress
+
       # repakxtra: runs the console.assert self-checks in src (dev-only in the app) and fails on any miss
       - name: Frontend self-checks
         working-directory: repak-x
