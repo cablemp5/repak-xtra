@@ -4,7 +4,8 @@ param([Parameter(Mandatory)][string]$Install, [Parameter(Mandatory)][string]$App
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath($Install).TrimEnd('\') + '\'
 if (-not (Test-Path -LiteralPath $root -PathType Container)) { exit 0 }
-function Test-Inside($p) { try { $p -and ([IO.Path]::GetFullPath($p)).StartsWith($root, [StringComparison]::OrdinalIgnoreCase) } catch { $false } }
+# only where the app ships its helpers, the folder itself or data\, never another program's python in a subfolder
+function Test-Inside($p) { try { $f = [IO.Path]::GetFullPath($p); $f.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -and ($f.Substring($root.Length) -notmatch '\\' -or $f.Substring($root.Length) -match '^data\\') } catch { $false } }
 # setup is 32-bit: Get-Process can't read a 64-bit program's path from here, Win32_Process can
 $filter = (@('python', 'pythonw', 'Cue4Export', 'vgmstream-cli', 'uassettool-cli') | ForEach-Object { "Name='$_.exe'" }) -join ' OR '
 # only in a folder this app's setup installed (an unzipped copy has no uninstall.exe), never someone else's Python
@@ -26,6 +27,8 @@ function Get-Files($dir) {
 }
 function Find-Held {
     foreach ($f in Get-Files $root) {
+        $rel = $f.FullName.Substring($root.Length)
+        if ($rel -match '\\' -and $rel -notmatch '^data\\') { continue } # setup writes only the folder itself and data\
         if ($f.FullName.StartsWith($logs, [StringComparison]::OrdinalIgnoreCase)) { continue }
         if ($f.DirectoryName.TrimEnd('\') + '\' -ieq $root -and $skip -contains $f.Name) { continue }
         if ($f.IsReadOnly) { continue } # setup replaces read-only files itself

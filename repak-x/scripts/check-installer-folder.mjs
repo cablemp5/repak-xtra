@@ -58,16 +58,17 @@ SectionEnd
   // a helper the app left running from its folder is stopped, one with the same name elsewhere is left alone
   const helperDir = folder('helper', ['repakxtra.exe', 'uninstall.exe'])
   mkdirSync(join(helperDir, 'data'))
-  const inside = join(helperDir, 'data', 'python.exe'), outside = join(root, 'python.exe')
-  copyFileSync(process.execPath, inside)
-  copyFileSync(process.execPath, outside)
+  mkdirSync(join(helperDir, 'other', 'venv'), { recursive: true })
+  const inside = join(helperDir, 'data', 'python.exe'), outside = join(root, 'python.exe'), venv = join(helperDir, 'other', 'venv', 'python.exe')
+  for (const p of [inside, outside, venv]) copyFileSync(process.execPath, p)
   const wait = ['-e', 'setTimeout(() => {}, 120000)']
-  const ours = spawn(inside, wait, { stdio: 'ignore' }), theirs = spawn(outside, wait, { stdio: 'ignore' })
-  kids.push(ours, theirs)
+  const ours = spawn(inside, wait, { stdio: 'ignore' }), theirs = spawn(outside, wait, { stdio: 'ignore' }), project = spawn(venv, wait, { stdio: 'ignore' })
+  kids.push(ours, theirs, project)
   await sleep(1000)
   assert.equal(setup(helperDir), 0, 'setup goes on once the helper is stopped')
   assert.ok(!alive(ours.pid), "the app's own helper was stopped")
   assert.ok(alive(theirs.pid), 'a program outside the install folder keeps running')
+  assert.ok(alive(project.pid), 'a python in a subfolder the app never ships to keeps running')
 
   // a file another program keeps locked stops setup with 2, and Logs\setup.log names it. A folder setup never installed
   // to, and a linked folder inside an install, are never checked
@@ -75,7 +76,8 @@ SectionEnd
   const picked = folder('picked', ['repakxtra.exe', 'notes.txt'])
   const elsewhere = folder('elsewhere', ['doc.txt'])
   const linked = folder('linked', ['repakxtra.exe', 'uninstall.exe'])
-  spawnSync('cmd', ['/c', 'mklink', '/J', join(linked, 'link'), elsewhere])
+  assert.equal(spawnSync('cmd', ['/c', 'mklink', '/J', join(linked, 'link'), elsewhere]).status, 0, 'the junction was made')
+  assert.ok(existsSync(join(linked, 'link', 'doc.txt')), 'the junction reaches the locked file')
   const locked = [join(heldDir, 'UAssetTool.dll'), join(picked, 'notes.txt'), join(elsewhere, 'doc.txt')]
   const lock = spawn('powershell', ['-NoProfile', '-Command', `${locked.map((p, i) => `$f${i} = [IO.File]::Open('${p}', 'Open', 'Read', 'None')`).join('; ')}; Start-Sleep 120`], { stdio: 'ignore' })
   kids.push(lock)

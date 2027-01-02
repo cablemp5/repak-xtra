@@ -235,12 +235,16 @@ static DECIDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// check_for_updates: None while this start's own update owns the download folder, or replaced the page that asked.
 pub async fn owns_the_check() -> bool {
+    if GAVE_UP.load(Ordering::SeqCst) { return true }
     if DECIDING.try_lock().is_err() {
         let _ = DECIDING.lock().await;
         return REPLACED.load(Ordering::SeqCst) || keeps_running();
     }
     keeps_running()
 }
+
+/// the update at start waited out a stuck mod change: no other update runs beside it until the next start
+static GAVE_UP: AtomicBool = AtomicBool::new(false);
 
 /// the screen replaced the page for a download: a check that page started has no one left to answer
 static REPLACED: AtomicBool = AtomicBool::new(false);
@@ -255,7 +259,7 @@ async fn begin(app: &tauri::AppHandle) -> Result<(), String> {
     };
     let Some((kind, target)) = plan(installed, &own, crate::xtra_update::newest_version(&list).as_ref()) else { return Ok(()) };
     *KIND.lock().unwrap() = (kind, target.to_string());
-    if kind == Kind::Install { check_target(&target)? }
+    check_target(&target)?;
     let (url, name) = crate::xtra_update::exact_setup(&list, &target).ok_or("This release has no signed installer")?;
     crate::ui_log::info("Update", format!("{} v{target}", if kind == Kind::Install { "Installing repakxtra" } else { "Updating to" }));
     download(app, url, name).await
@@ -290,7 +294,7 @@ async fn download(app: &tauri::AppHandle, url: String, name: String) -> Result<(
             tokio::time::sleep(Duration::from_secs(1)).await
         }
     });
-    waited.await.map_err(|_| "A mod change was still running after 2 minutes")?;
+    waited.await.map_err(|_| { GAVE_UP.store(true, Ordering::SeqCst); "A mod change was still running after 2 minutes" })?;
     let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0)) + 5000;
     set(Phase::Ready, Some(at));
     tokio::time::sleep(Duration::from_secs(5)).await;
