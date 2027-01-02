@@ -33,7 +33,10 @@ ManifestDPIAwareness PerMonitorV2
   ; A custom /D= can put two editions over the same resources and uninstall.exe.
   FindFirst $R8 $R9 "$INSTDIR\repakx*.exe"
   ${While} $R9 != ""
-    ${If} $R9 != "${MAINBINARYNAME}.exe"
+    ; Windows also matches 8.3 names: the updater's .repakxtra-installing-*.exe placeholder is REPAKX~1.EXE
+    StrCpy $R7 $R9 6
+    ${If} $R7 == "repakx"
+    ${AndIf} $R9 != "${MAINBINARYNAME}.exe"
       FindClose $R8
       MessageBox MB_ICONEXCLAMATION|MB_YESNO "$R9 is in the folder ${PRODUCTNAME} uses:$\r$\n$INSTDIR$\r$\n$\r$\n${PRODUCTNAME} needs a folder of its own. Move $R9 to another folder, or delete it if you don't use it, then try again.$\r$\n$\r$\nOpen the folder now?" /SD IDNO IDNO +2
         ExecShell "open" "$INSTDIR"

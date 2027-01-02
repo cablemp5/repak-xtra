@@ -1,0 +1,1 @@
+- Fixed in-app updates from an unzipped copy, which stopped with "setup ended with 2" instead of installing the app
