@@ -942,14 +942,16 @@ function App() {
         setUpdateInfo(result);
         // repakxtra: with Install updates automatically on, the start-up check downloads silently; the restart stays the player's click
         if (silent && prefOn('auto-update') && result.asset_url && result.asset_name) {
-          // one toast from the start of the download: its bar follows the download, then it turns into the restart prompt
+          // a toast from the start of the download: its bar follows the download, then the restart prompt takes its place
           const toast = alert.showAlert({ color: 'default', title: `Downloading ${APP_NAME} v${result.latest}`, description: 'You can keep using the app. It asks to restart when the download is done.', duration: 0, progressValue: 0 });
           downloadToast.current = toast;
           try {
             const path = await downloadUpdate(result.asset_url, result.asset_name);
             downloadToast.current = -1;
-            if (!path) { alert.dismissAlert(toast); return; }
-            alert.updateToast(toast, { color: 'primary', title: `${APP_NAME} v${result.latest} is ready`, description: 'Restart to finish the update.', progressValue: undefined, action: { label: 'Restart now', onClick: () => { void invoke('apply_update', { downloadedPath: path }).catch(e => alert.error('Update failed', String(e))) } } });
+            alert.dismissAlert(toast);
+            if (!path) return;
+            // its own toast, not the progress one, which may have been closed, held, or skipped by Fewer pop-ups
+            alert.info(`${APP_NAME} v${result.latest} is ready`, 'Restart to finish the update.', { duration: 0, action: { label: 'Restart now', onClick: () => { void invoke('apply_update', { downloadedPath: path }).catch(e => alert.error('Update failed', String(e))) } } });
             return;
           } catch (error) {
             downloadToast.current = -1;
