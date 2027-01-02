@@ -80,15 +80,16 @@ pub(crate) fn close_open_copy(identifier: &str) {
 #[cfg(windows)]
 fn ask_to_close(identifier: &str, most: std::time::Duration) {
     use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowW, GetWindowLongW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, GWL_EXSTYLE, WM_CLOSE, WS_EX_TOOLWINDOW};
     unsafe extern "system" fn close(window: HWND, lock: isize) -> i32 {
         let (mut pid, mut owner) = (0u32, 0u32);
         // SAFETY: EnumWindows hands a window handle, and every call here accepts one that has closed meanwhile.
         unsafe {
             GetWindowThreadProcessId(window, &mut pid);
             GetWindowThreadProcessId(lock as HWND, &mut owner);
-            // never the plugin's own window, which counts as visible: without it a second copy would open beside one that is still busy
-            if pid == owner && window as isize != lock && IsWindowVisible(window) != 0 { PostMessageW(window, WM_CLOSE, 0, 0); }
+            // the lock's and the event loop's own windows count as visible too: closed, a busy copy could never end
+            let helper = GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0;
+            if pid == owner && !helper && IsWindowVisible(window) != 0 { PostMessageW(window, WM_CLOSE, 0, 0); }
         }
         1
     }
@@ -245,7 +246,7 @@ mod tests {
         let id = format!("repakxtra-turn-{}", std::process::id());
         take_turn(&id);
         let (said, heard) = std::sync::mpsc::channel();
-        let second = { let id = id.clone(); std::thread::spawn(move || { take_turn(&id); said.send(()).unwrap(); }) };
+        let second = { let id = id.clone(); std::thread::spawn(move || { crate::xtra_updater::hold_timed_start(&id); said.send(()).unwrap(); }) };
         assert!(heard.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "the first is not done");
         started();
         assert!(heard.recv_timeout(std::time::Duration::from_secs(10)).is_ok());
@@ -254,7 +255,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn closing_a_copy_leaves_its_lock_window() {
+    fn closing_a_copy_leaves_its_helper_windows() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, DispatchMessageW, IsWindow, PeekMessageW, RegisterClassW, DefWindowProcW, MSG, PM_REMOVE, WNDCLASSW, WS_POPUP, WS_VISIBLE, WS_EX_TOOLWINDOW, WS_EX_LAYERED};
         let id = format!("repakxtra-close-{}", std::process::id());
         let (class, name, main) = (sys::wide(&format!("{id}-sic")), sys::wide(&format!("{id}-siw")), sys::wide("main"));
@@ -265,16 +266,17 @@ mod tests {
             c.lpfnWndProc = Some(DefWindowProcW);
             c.lpszClassName = class.as_ptr();
             RegisterClassW(&c);
-            let make = |n: &[u16]| CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED, class.as_ptr(), n.as_ptr(), WS_POPUP | WS_VISIBLE, 0, 0, 1, 1, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
-            let (held, shown) = (make(&name), make(&main));
+            let make = |n: &[u16], kind: u32| CreateWindowExW(kind | WS_EX_LAYERED, class.as_ptr(), n.as_ptr(), WS_POPUP | WS_VISIBLE, 0, 0, 1, 1, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
+            let (held, events, shown) = (make(&name, WS_EX_TOOLWINDOW), make(&main, WS_EX_TOOLWINDOW), make(&main, 0));
             let asks = { let id = id.clone(); std::thread::spawn(move || ask_to_close(&id, std::time::Duration::from_secs(1))) };
             let mut m: MSG = std::mem::zeroed();
             while !asks.is_finished() {
                 while PeekMessageW(&mut m, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 { DispatchMessageW(&m); }
                 std::thread::park_timeout(std::time::Duration::from_millis(10));
             }
-            assert_eq!((IsWindow(held) != 0, IsWindow(shown) != 0), (true, false));
+            assert_eq!((IsWindow(held) != 0, IsWindow(events) != 0, IsWindow(shown) != 0), (true, true, false));
             DestroyWindow(held);
+            DestroyWindow(events);
             sys::CloseHandle(lock);
         }
     }
