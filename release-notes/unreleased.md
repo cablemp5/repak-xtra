@@ -1,0 +1,2 @@
+- Added a toast that shows an update downloading at start, with its progress, which then turns into the Restart now prompt, and Settings shows the download percent in place of Checking
+- Removed the VirusTotal and Use it to columns from the release download table
