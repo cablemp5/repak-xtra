@@ -8,4 +8,4 @@
   | [.download_count - ($n[.name + ".sha256"] // 0), 0] | max ]
 | ((add // 0) - 600) * 0.85 / 100 | floor
 | if . < 1 then error("no download counts") else . end
-| {schemaVersion: 1, label: "downloads", message: "~\(. / 10)k", color: "111111"}
+| {schemaVersion: 1, label: "users", message: "~\(. / 10)k", color: "111111"}
