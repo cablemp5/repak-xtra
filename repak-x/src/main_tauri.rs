@@ -9949,6 +9949,7 @@ fn main() {
     info!("Initializing character data cache...");
     character_data::refresh_cache();
 
+    xtra_updater::make_way(&context.config().identifier); // repakxtra: a copy opened meanwhile saves as it closes, then it is read
     let state = Arc::new(Mutex::new(load_state()));
     xtra_launch::recover(&state.lock().unwrap().game_path);
     { let s = state.lock().unwrap(); xtra_lock::settings(s.bypass_game_running_lock, s.galacta_mode); xtra_lock::mods(s.game_path.clone()); xtra_switches::set_fast(s.fast_scans); xtra_switches::set_fallback(s.tool_fallback); } // repakxtra
@@ -10062,7 +10063,7 @@ fn main() {
         // Tauri and NVIDIA don't mix, due to Webkit compositing and DMABUF renderer issues so this env fixes that
         std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1");
     }
-    xtra_updater::prepared(&context.config().identifier); // repakxtra
+    xtra_updater::prepared(); // repakxtra
     xtra_opacity::start(state.lock().unwrap().window_opacity); // repakxtra: before the main window is made
     tauri::Builder::default()
         .manage(state)
@@ -10104,6 +10105,7 @@ fn main() {
             // the startup checks below are captured instead of emitted into a
             // void. Entries land in a replay buffer until the webview mounts.
             ui_log::init(app.handle().clone());
+            xtra_identity::started(); // repakxtra
             if let Some(done) = &recovered { ui_log::warn("Update", done.clone()) } // repakxtra: said once the log can show it
             xtra_zip_move::start(app.handle().clone()); // repakxtra
             emit_session_banner(app);

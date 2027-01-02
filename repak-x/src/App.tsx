@@ -4064,7 +4064,7 @@ function App() {
           onCheckForUpdates={() => void handleCheckForUpdates(false)} /* repakxtra: the click event was read as silent */
           onViewChangelog={handleViewChangelog}
           isCheckingUpdates={isCheckingUpdates}
-          downloadPercent={isCheckingUpdates && updateDownloadProgress?.status === 'downloading' ? Math.floor(updateDownloadProgress.percentage || 0) : null}
+          downloadPercent={isCheckingUpdates && updateDownloadProgress?.status === 'downloading' ? Math.max(0, Math.floor(updateDownloadProgress.percentage || 0)) : null}
           onGuides={handleGuides}
           onOpenShortcuts={() => setPanel('shortcuts', true)}
           gameRunning={gameRunning}

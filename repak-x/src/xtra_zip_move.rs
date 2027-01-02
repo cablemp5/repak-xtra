@@ -135,7 +135,6 @@ pub fn capture() {
         app: var("RX_APP").map(PathBuf::from),
         exe: var("RX_EXE").map(PathBuf::from),
     };
-    crate::xtra_updater::note_timed_start(launch.check.as_deref());
     for k in LAUNCH_VARS { std::env::remove_var(k) }
     let (Ok(me), Ok(version)) = (std::env::current_exe(), semver::Version::parse(crate::xtra_update::version())) else { return };
     let Some(dir) = me.parent() else { return };
@@ -151,6 +150,8 @@ pub fn capture() {
         let state = std::fs::read_to_string(update_dir.join("state.json")).ok()
             .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok());
         let facts = Facts { me: &me, version: &version, update_dir: &update_dir, state, parent, installed, record: record.clone() };
+        // one from before state.json (v0.37.1) empties its folder as it ends, with a setup downloading into it
+        if facts.state.is_none() { *ENDING.lock().unwrap() = facts.parent }
         if let Some(script) = eligible(&launch, &facts) {
             // written before anything else, so this copy never tries twice, even after a crash
             let started = Record { version: version.to_string(), exe: me.clone(), result: "started".into(), shown: false, kind: Kind::Move };
@@ -250,6 +251,8 @@ static GAVE_UP: AtomicBool = AtomicBool::new(false);
 static REPLACED: AtomicBool = AtomicBool::new(false);
 
 async fn begin(app: &tauri::AppHandle) -> Result<(), String> {
+    let script = ENDING.lock().unwrap().take();
+    if let Some(s) = script { let _ = ended(s).await; }
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let own = semver::Version::parse(crate::xtra_update::version()).map_err(|e| e.to_string())?;
     let installed = installed_here(me.parent().ok_or("No folder")?);
@@ -267,16 +270,23 @@ async fn begin(app: &tauri::AppHandle) -> Result<(), String> {
 
 async fn run(app: &tauri::AppHandle, (pid, started): (u32, u64)) -> Result<(), String> {
     // the old updater keeps its backups until this window loads, then deletes its folder, where the installer goes
-    let script = tauri::async_runtime::spawn_blocking(move || {
-        let s = processes();
-        if let Some(p) = s.process(sysinfo::Pid::from_u32(pid)).filter(|p| p.start_time().abs_diff(started) <= 2) { p.wait() }
-    });
-    tokio::time::timeout(Duration::from_secs(180), script).await.map_err(|_| "The previous update did not finish in time")?.map_err(|e| e.to_string())?;
+    ended((pid, started)).await?;
     let version = semver::Version::parse(crate::xtra_update::version()).map_err(|e| e.to_string())?;
     check_target(&version)?;
     let list = crate::xtra_update::releases().await?;
     let (url, name) = crate::xtra_update::exact_setup(&list, &version).ok_or("This release has no signed installer")?;
     download(app, url, name).await
+}
+
+static ENDING: Mutex<Option<(u32, u64)>> = Mutex::new(None);
+
+/// Waits for the update script (id, start time) that started this copy.
+async fn ended((pid, started): (u32, u64)) -> Result<(), String> {
+    let script = tauri::async_runtime::spawn_blocking(move || {
+        let s = processes();
+        if let Some(p) = s.process(sysinfo::Pid::from_u32(pid)).filter(|p| p.start_time().abs_diff(started) <= 2) { p.wait() }
+    });
+    tokio::time::timeout(Duration::from_secs(180), script).await.map_err(|_| "The previous update did not finish in time")?.map_err(|e| e.to_string())
 }
 
 async fn download(app: &tauri::AppHandle, url: String, name: String) -> Result<(), String> {

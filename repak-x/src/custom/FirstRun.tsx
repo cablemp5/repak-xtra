@@ -179,9 +179,9 @@ export default function FirstRun({ again, alert, gamePath, installing, onAutoDet
     // repakxtra: a toast with its own button shows after the flow; an everyday one (an Undo) is dropped, its moment passed
     const later: Parameters<typeof alert.showAlert>[0][] = []
     holdToasts(t => {
-      if (t.color !== 'warning' && t.color !== 'danger') return
-      if (t.action || t.link) later.push(t as Parameters<typeof alert.showAlert>[0])
-      else setNote(String(t.description || t.title))
+      const warns = t.color === 'warning' || t.color === 'danger'
+      if ((t.action || t.link) && (warns || t.duration === 0)) later.push(t as Parameters<typeof alert.showAlert>[0])
+      else if (warns) setNote(String(t.description || t.title))
     })
     return () => { holdToasts(null); later.forEach(t => alert.showAlert(t)) }
   }, [open])

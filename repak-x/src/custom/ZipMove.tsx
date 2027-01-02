@@ -2,6 +2,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { open as openUrl } from '@tauri-apps/plugin-shell'
 import { APP_NAME } from './edition'
 
 type Phase = 'waiting' | 'downloading' | 'ready' | 'restarting' | 'failed' | 'complete'
@@ -63,7 +64,10 @@ export default function ZipMoveGate({ children }: { children: ReactNode }) {
       <h2>{status.kind === 'install' ? "Install didn't finish" : 'Update installed'}</h2>
       <p>{status.kind === 'install' ? `${APP_NAME} couldn't install itself this time, so this copy keeps running.` : `${APP_NAME} was updated successfully, but we couldn't move it to its new install location.`}</p>
       <p>You can keep using the app normally. It will try again next time you open it.</p>
-      <div className="crash-screen-actions"><button type="button" className="btn-primary" onClick={dismiss}>Continue</button></div>
+      <div className="crash-screen-actions">
+        <button type="button" className="btn-primary" onClick={dismiss}>Continue</button>
+        {status.kind === 'install' && <button type="button" className="btn-secondary" onClick={() => { void openUrl('https://github.com/cablemp5/repak-xtra/releases/latest') }}>Get the setup file</button>}
+      </div>
     </div>
   )
   if (status.phase === 'complete') return (

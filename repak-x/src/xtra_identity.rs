@@ -13,6 +13,7 @@ mod sys {
     #[link(name = "kernel32")]
     extern "system" {
         pub fn OpenMutexW(access: u32, inherit: i32, name: *const u16) -> isize;
+        pub fn CreateMutexW(security: *const u8, owned: i32, name: *const u16) -> isize;
         pub fn CloseHandle(handle: isize) -> i32;
         pub fn WaitForSingleObject(handle: isize, ms: u32) -> u32;
         pub fn ReleaseMutex(handle: isize) -> i32;
@@ -40,60 +41,74 @@ pub fn copy_running(identifier: &str) -> bool {
     false
 }
 
+/// This start's turn. Two starts at once (the app opened again while a slow first one shows nothing) would move the same data.
+#[cfg(windows)]
+static TURN: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// main(), first: waits for a start that is still before its window, then is the only one. Ends with started(), or with the process.
+pub(crate) fn take_turn(identifier: &str) {
+    #[cfg(windows)]
+    // SAFETY: the name is NUL-terminated, and a null handle is never waited on.
+    unsafe {
+        let h = sys::CreateMutexW(std::ptr::null(), 0, sys::wide(&format!("{identifier}-start")).as_ptr());
+        if h == 0 { return }
+        sys::WaitForSingleObject(h, 600_000);
+        TURN.store(h, std::sync::atomic::Ordering::Relaxed);
+    }
+    #[cfg(not(windows))]
+    let _ = identifier;
+}
+
+/// setup(), on main()'s thread: the single-instance lock is held now, so the next start goes to this copy.
+pub(crate) fn started() {
+    #[cfg(windows)]
+    // SAFETY: take_turn's handle, closed once. Releasing one it gave up waiting for only fails.
+    unsafe {
+        let h = TURN.swap(0, std::sync::atomic::Ordering::Relaxed);
+        if h != 0 { sys::ReleaseMutex(h); sys::CloseHandle(h); }
+    }
+}
+
 /// Closes the open copy as its X would. Never by force, it may be busy with a mod: after 10 minutes the start goes to it instead.
 #[cfg(windows)]
 pub(crate) fn close_open_copy(identifier: &str) {
     if !copy_running(identifier) { return }
-    let app = crate::xtra_edition::APP_NAME;
-    crate::xtra_updater::with_window(&format!("Updating {app}"), &format!("{app} is still open. Close it to finish the update."), "Waiting for it to close...",
+    crate::xtra_updater::with_window(&format!("Updating {}", crate::xtra_edition::APP_NAME), "Another copy is still open. The update goes on once it has closed.", "Waiting for it to close...",
         || ask_to_close(identifier, std::time::Duration::from_secs(600)));
 }
 
 #[cfg(windows)]
 fn ask_to_close(identifier: &str, most: std::time::Duration) {
+    use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE};
-    unsafe extern "system" fn close(window: windows_sys::Win32::Foundation::HWND, owner: isize) -> i32 {
-        let mut pid = 0u32;
+    unsafe extern "system" fn close(window: HWND, lock: isize) -> i32 {
+        let (mut pid, mut owner) = (0u32, 0u32);
         // SAFETY: EnumWindows hands a window handle, and every call here accepts one that has closed meanwhile.
         unsafe {
             GetWindowThreadProcessId(window, &mut pid);
-            if pid as isize == owner && IsWindowVisible(window) != 0 { PostMessageW(window, WM_CLOSE, 0, 0); }
+            GetWindowThreadProcessId(lock as HWND, &mut owner);
+            // never the plugin's own window, which counts as visible: without it a second copy would open beside one that is still busy
+            if pid == owner && window as isize != lock && IsWindowVisible(window) != 0 { PostMessageW(window, WM_CLOSE, 0, 0); }
         }
         1
     }
     // the single-instance plugin's hidden window, which names the process that holds its mutex
     let (class, name) = (sys::wide(&format!("{identifier}-sic")), sys::wide(&format!("{identifier}-siw")));
-    let from = std::time::Instant::now();
-    let mut asked = 0;
+    let (from, pause) = (std::time::Instant::now(), std::time::Duration::from_millis(200));
+    let mut looks = 0;
     while copy_running(identifier) && from.elapsed() < most {
-        // asked again for 20 s: a copy still starting has no window yet, and one that asks back is then left alone
-        if asked < 10 {
-            asked += 1;
+        // asked every 2 s for 20 s: a copy still starting has no window yet, and one that asks back is then left alone
+        if looks < 100 && looks % 10 == 0 {
             // SAFETY: both names are NUL-terminated and outlive the calls.
             unsafe {
-                let mut pid = 0u32;
-                GetWindowThreadProcessId(FindWindowW(class.as_ptr(), name.as_ptr()), &mut pid);
-                if pid != 0 { EnumWindows(Some(close), pid as isize); }
+                let lock = FindWindowW(class.as_ptr(), name.as_ptr());
+                if !lock.is_null() { EnumWindows(Some(close), lock as isize); }
             }
         }
-        wait_for_lock(identifier, 2000);
+        looks += 1;
+        std::thread::park_timeout(pause);
     }
-}
-
-/// Waits until the open copy lets go of its lock as it ends.
-#[cfg(windows)]
-fn wait_for_lock(identifier: &str, ms: u32) {
-    const TIMED_OUT: u32 = 258;
-    // SAFETY: the name is NUL-terminated, and the handle is checked and closed here.
-    unsafe {
-        let h = sys::OpenMutexW(0x0010_0001, 0, sys::wide(&format!("{identifier}-sim")).as_ptr()); // SYNCHRONIZE, and to give it back
-        if h == 0 { return }
-        if sys::WaitForSingleObject(h, ms) != TIMED_OUT {
-            sys::ReleaseMutex(h);
-            std::thread::park_timeout(std::time::Duration::from_millis(100)); // let go, but its handle is open until it has ended
-        }
-        sys::CloseHandle(h);
-    }
+    std::thread::park_timeout(pause); // its lock goes a moment before the process does
 }
 
 /// Whether Repak X is open.
@@ -222,6 +237,46 @@ mod tests {
     fn the_config_uses_this_identifier() {
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert_eq!(conf["identifier"], IDENTIFIER);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_second_start_waits_for_the_first() {
+        let id = format!("repakxtra-turn-{}", std::process::id());
+        take_turn(&id);
+        let (said, heard) = std::sync::mpsc::channel();
+        let second = { let id = id.clone(); std::thread::spawn(move || { take_turn(&id); said.send(()).unwrap(); }) };
+        assert!(heard.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "the first is not done");
+        started();
+        assert!(heard.recv_timeout(std::time::Duration::from_secs(10)).is_ok());
+        second.join().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn closing_a_copy_leaves_its_lock_window() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, DispatchMessageW, IsWindow, PeekMessageW, RegisterClassW, DefWindowProcW, MSG, PM_REMOVE, WNDCLASSW, WS_POPUP, WS_VISIBLE, WS_EX_TOOLWINDOW, WS_EX_LAYERED};
+        let id = format!("repakxtra-close-{}", std::process::id());
+        let (class, name, main) = (sys::wide(&format!("{id}-sic")), sys::wide(&format!("{id}-siw")), sys::wide("main"));
+        // SAFETY: windows of this thread, made, pumped, and destroyed here. Layered, so neither is drawn.
+        unsafe {
+            let lock = sys::CreateMutexW(std::ptr::null(), 0, sys::wide(&format!("{id}-sim")).as_ptr());
+            let mut c: WNDCLASSW = std::mem::zeroed();
+            c.lpfnWndProc = Some(DefWindowProcW);
+            c.lpszClassName = class.as_ptr();
+            RegisterClassW(&c);
+            let make = |n: &[u16]| CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED, class.as_ptr(), n.as_ptr(), WS_POPUP | WS_VISIBLE, 0, 0, 1, 1, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
+            let (held, shown) = (make(&name), make(&main));
+            let asks = { let id = id.clone(); std::thread::spawn(move || ask_to_close(&id, std::time::Duration::from_secs(1))) };
+            let mut m: MSG = std::mem::zeroed();
+            while !asks.is_finished() {
+                while PeekMessageW(&mut m, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 { DispatchMessageW(&m); }
+                std::thread::park_timeout(std::time::Duration::from_millis(10));
+            }
+            assert_eq!((IsWindow(held) != 0, IsWindow(shown) != 0), (true, false));
+            DestroyWindow(held);
+            sys::CloseHandle(lock);
+        }
     }
 
     #[test]

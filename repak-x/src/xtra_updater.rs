@@ -637,7 +637,9 @@ fn font_dir() -> Option<PathBuf> {
 }
 
 fn powershell(script: &str) -> std::process::Command {
-    let mut cmd = std::process::Command::new("powershell");
+    // by its full path: a bare name is looked for beside the app first
+    let windows = std::env::var_os("SystemRoot").map(|r| Path::new(&r).join(r"System32\WindowsPowerShell\v1.0\powershell.exe")).filter(|p| p.is_file());
+    let mut cmd = std::process::Command::new(windows.unwrap_or_else(|| "powershell".into()));
     cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]);
     cmd.env("RX_NAME", crate::xtra_edition::APP_NAME).env("RX_FONT", font_dir().unwrap_or_default());
     // started from PowerShell 7, 5.1 would load its modules and fail on Get-FileHash, so the module path is cleared
@@ -674,35 +676,27 @@ pub fn launch_zip(zip: &Path, digest: &str, app_dir: &Path, exe: &Path, only: &[
 }
 
 /// the new window has loaded, so the waiting update script may drop the previous version's backup
-#[tauri::command]
+#[tauri::command(async)]
 pub fn xtra_started_ok() {
-    LOADED.store(true, std::sync::atomic::Ordering::SeqCst);
     let marker = started_marker();
     let said = update_dir().join(&marker);
     started_ok_in(&update_dir(), &marker, || crate::xtra_migrate::after_start(move || accepted(&said, std::time::Duration::from_secs(90))),
         || std::env::remove_var(crate::xtra_migrate::MOVED_FROM));
-}
-
-/// A start the zip update script is timing (RX_CHECK): without the started marker it puts the previous version back after 60 s.
-static TIMED_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// xtra_zip_move::capture(), which reads the launch variables and clears them.
-pub(crate) fn note_timed_start(check: Option<&str>) {
-    TIMED_START.store(check == Some("1"), std::sync::atomic::Ordering::Relaxed);
+    LOADED.store(true, std::sync::atomic::Ordering::SeqCst); // last: until the marker is out, the script still has to wait
 }
 
 /// The page reported in, so the script has its answer.
 static LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PREPARED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
-/// main() is done with everything that comes before the window. A copy opened meanwhile would take this start over again
-pub(crate) fn prepared(identifier: &str) {
-    make_way(identifier);
+/// main() is done with everything that comes before the window.
+pub(crate) fn prepared() {
     let _ = PREPARED.set(std::time::Instant::now());
 }
 
 /// Only a setup start: handing over to an open copy reads to its script as a failed start, and undoes the install.
-fn make_way(identifier: &str) {
+/// First, and again right before the settings are read: what a copy opened meanwhile saves as it closes is then in them.
+pub(crate) fn make_way(identifier: &str) {
     #[cfg(windows)]
     if started_marker() != "started" { crate::xtra_identity::close_open_copy(identifier) }
     #[cfg(not(windows))]
@@ -714,54 +708,53 @@ pub(crate) fn hold_timed_start(identifier: &str) {
     let marker = started_marker();
     std::env::remove_var("REPAKXTRA_INSTALL_READY"); // a browser or a tool this copy starts must not pass for an updater
     if marker == "started" && std::env::var("RX_CHECK").ok().as_deref() != Some("1") { return }
+    let main = std::time::Instant::now();
     std::thread::spawn(move || {
         use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
         // the script's clock runs from the process, and an antivirus can hold that long before main()
         let me = Pid::from_u32(std::process::id());
         let mut s = System::new();
         s.refresh_processes_specifics(ProcessesToUpdate::Some(&[me]), true, ProcessRefreshKind::new());
-        let began = s.process(me).map(sysinfo::Process::start_time);
-        let age = move || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()
-            .zip(began).map_or(u64::MAX, |(now, began)| now.as_secs().saturating_sub(began));
+        let before = s.process(me).and_then(|p| std::time::UNIX_EPOCH.elapsed().ok().map(|now| now.as_secs().saturating_sub(p.start_time()))).unwrap_or(0);
+        let counted = main.elapsed().as_secs();
+        let age = move || before + main.elapsed().as_secs() - counted;
         beat(&update_dir(), &marker, age, std::time::Duration::from_secs(1), || {
             LOADED.load(std::sync::atomic::Ordering::SeqCst) || PREPARED.get().is_some_and(|t| t.elapsed() > WINDOW_WAIT)
+                || (age() > STUCK_AFTER && !ASKING.load(std::sync::atomic::Ordering::SeqCst))
         });
     });
+    crate::xtra_identity::take_turn(identifier);
     make_way(identifier);
 }
 
 /// How long a window may take after the work before it, until the script may call the start failed.
 const WINDOW_WAIT: std::time::Duration = std::time::Duration::from_secs(180);
+/// A start still before its window after an hour hangs: its script may put the previous version back.
+const STUCK_AFTER: u64 = 3600;
+static ASKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// A zip script's one signal ends its wait for good, so it goes out only near the end of the 60 s: a crash before it is undone.
 const ZIP_TELLS_AT: u64 = 40;
 
 fn beat(dir: &Path, marker: &str, age: impl Fn() -> u64, every: std::time::Duration, over: impl Fn() -> bool) {
+    // a setup script waits while this says 'open' (also through the PC's sleep), then 60 s from 'answered'
+    let asking = marker.strip_prefix("started-").map(|id| dir.join(format!("asking-{id}")));
     while !over() {
-        if let Some(id) = marker.strip_prefix("started-") {
-            // the script counts its 60 s from this file's time
-            let _ = std::fs::write(dir.join(format!("asking-{id}")), b"answered");
+        if let Some(f) = &asking {
+            let _ = std::fs::write(f, b"open");
         } else if age() >= ZIP_TELLS_AT {
             return started_ok_in(dir, marker, || (), || ());
         }
         std::thread::park_timeout(every);
     }
-}
-
-/// A slow answer to a first-start question must not roll the update back (the installer's marker stays the window's: it moves shortcuts).
-pub(crate) fn while_asking<T>(ask: impl FnOnce() -> T) -> T {
-    let asking = keep_while_asking_in(&update_dir(), TIMED_START.load(std::sync::atomic::Ordering::Relaxed), &started_marker());
-    let answer = ask();
-    // kept, not removed: the script times the window from this write, however late it looks
     if let Some(f) = asking { let _ = std::fs::write(f, b"answered"); }
-    answer
 }
 
-/// For an installer start, the file that says the question is open, rewritten once it is answered.
-fn keep_while_asking_in(dir: &Path, timed: bool, marker: &str) -> Option<PathBuf> {
-    match marker.strip_prefix("started-") {
-        Some(id) => { let f = dir.join(format!("asking-{id}")); std::fs::write(&f, b"open").ok().map(|()| f) }
-        None => { if timed { started_ok_in(dir, marker, || (), || ()) } None }
-    }
+/// A question may stay open longer than a start may hang.
+pub(crate) fn while_asking<T>(ask: impl FnOnce() -> T) -> T {
+    ASKING.store(true, std::sync::atomic::Ordering::SeqCst);
+    let answer = ask();
+    ASKING.store(false, std::sync::atomic::Ordering::SeqCst);
+    answer
 }
 
 /// Read once, before hold_timed_start takes the id out of the environment.
@@ -787,7 +780,11 @@ fn accepted(marker: &Path, within: std::time::Duration) -> bool {
 fn started_ok_in(dir: &Path, marker: &str, finish: impl FnOnce(), skip: impl FnOnce()) {
     // whole, never read half written: the installer's script checks its text
     let next = dir.join(format!("{marker}.{}.next", std::process::id()));
-    let said = dir.is_dir() && std::fs::write(&next, crate::xtra_edition::NAME).is_ok() && std::fs::rename(&next, dir.join(marker)).is_ok();
+    // a virus scan can hold either name for a moment: tried again for 5 s
+    let said = (0..25).any(|look| {
+        if look > 0 { std::thread::park_timeout(std::time::Duration::from_millis(200)) }
+        dir.is_dir() && std::fs::write(&next, crate::xtra_edition::NAME).is_ok() && std::fs::rename(&next, dir.join(marker)).is_ok()
+    });
     if said { finish() } else { let _ = std::fs::remove_file(&next); skip() }
 }
 
@@ -1123,23 +1120,19 @@ mod tests {
         let _ = fs::remove_dir_all(r.parent().unwrap());
     }
 
+    #[cfg(windows)]
     #[test]
-    fn only_a_timed_zip_start_writes_the_marker_before_asking() {
-        let r = plain_root("asking");
-        assert_eq!(keep_while_asking_in(&r, false, "started"), None);
-        assert!(fs::read_dir(&r).unwrap().next().is_none(), "an untimed start writes nothing");
-        assert_eq!(keep_while_asking_in(&r, true, "started"), None);
+    fn a_marker_held_for_a_moment_is_written_after_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let r = plain_root("held-marker");
+        fs::write(r.join("started"), "").unwrap();
+        let held = fs::File::options().read(true).share_mode(1).open(r.join("started")).unwrap();
+        let letting_go = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(500)); drop(held) });
+        let (mut kept, mut skipped) = (false, false);
+        started_ok_in(&r, "started", || kept = true, || skipped = true);
+        letting_go.join().unwrap();
+        assert!(kept && !skipped);
         assert_eq!(fs::read(r.join("started")).unwrap(), crate::xtra_edition::NAME.as_bytes());
-        let _ = fs::remove_dir_all(r.parent().unwrap());
-    }
-
-    #[test]
-    fn an_installer_start_says_it_is_asking_and_leaves_the_marker_to_the_window() {
-        let r = plain_root("asking-inst");
-        let asking = keep_while_asking_in(&r, true, "started-0123456789abcdef0123456789abcdef");
-        assert_eq!(asking.as_deref(), Some(r.join("asking-0123456789abcdef0123456789abcdef").as_path()));
-        assert!(asking.unwrap().exists());
-        assert!(!r.join("started-0123456789abcdef0123456789abcdef").exists(), "moving shortcuts waits for the window");
         let _ = fs::remove_dir_all(r.parent().unwrap());
     }
 
@@ -1175,21 +1168,15 @@ mod tests {
         assert!(fs::read_dir(&r).unwrap().next().is_none(), "a zip start that could still crash keeps its way back");
         run("started", ZIP_TELLS_AT);
         assert!(r.join("started").is_file(), "then it says so before the 60 s end");
-        run("started-0123456789abcdef0123456789abcdef", 0);
-        assert_eq!(fs::read(r.join("asking-0123456789abcdef0123456789abcdef")).unwrap(), b"answered");
+        let (asking, seen) = (r.join("asking-0123456789abcdef0123456789abcdef"), std::cell::RefCell::new(Vec::new()));
+        beat(&r, "started-0123456789abcdef0123456789abcdef", || 0, std::time::Duration::ZERO, || {
+            seen.borrow_mut().push(fs::read_to_string(&asking).unwrap_or_default());
+            seen.borrow().len() > 1
+        });
+        assert_eq!(*seen.borrow(), ["", "open"], "the script waits while it works");
+        assert_eq!(fs::read(&asking).unwrap(), b"answered");
         assert!(!r.join("started-0123456789abcdef0123456789abcdef").exists(), "only the window keeps a setup's install");
         let _ = fs::remove_dir_all(r.parent().unwrap());
-    }
-
-    #[test]
-    fn a_setup_start_slower_than_the_wait_is_kept_while_it_says_it_is_alive() {
-        // what beat() does, for longer than the script waits
-        let say = "@echo answered> \"%RX_TEMP%\\asking-%REPAKXTRA_INSTALL_READY%\"\r\n@ping -n 3 127.0.0.1 >nul\r\n";
-        let slow = format!("{}{}", say.repeat(5), String::from_utf8(says_edition()).unwrap());
-        let (code, app, target) = install("inst-slow", slow.as_bytes(), crate::xtra_edition::NAME, 0, false);
-        assert_eq!(code, Some(0));
-        assert!(!app.join("old-started.txt").exists());
-        let _ = fs::remove_dir_all(target.parent().unwrap().parent().unwrap().parent().unwrap());
     }
 
     #[test]

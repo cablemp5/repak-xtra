@@ -9,8 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MARKER: &str = "repakxtra-moved.json";
 /// Repak X's own, never moved (lowercase; mods.db*, logs and character data backups are matched in `kept`).
 const KEEP: [&str; 5] = ["state.json", "last_seen_version.txt", "pending_custom_tags.json", "temp", "character_data_starsong_pin.txt"];
-/// Read by both apps: copied, and the old one stays for Repak X.
-const COPY: [&str; 6] = ["hero", "hero_cache.json", "usmap", "character_data.json", "vfx_settings.json", "character_data_last_check.txt"];
+/// Copied, and the old one stays: read by Repak X too, or the settings of an older copy an update that fails goes back to.
+const COPY: [&str; 8] = ["repakxtra-state.json", "webview-storage.json", "hero", "hero_cache.json", "usmap", "character_data.json", "vfx_settings.json", "character_data_last_check.txt"];
 /// Without these the app starts without its settings, loadouts, install sources, or Recently deleted: asked about.
 const NEEDED: [&str; 4] = ["repakxtra-state.json", "webview-storage.json", "installed_sources.json", "trash"];
 /// Programs, not data: moved whole or not at all, so a half-moved kit never counts as installed.
@@ -1018,7 +1018,8 @@ mod tests {
 
         assert_eq!(move_between(&old, &new).unwrap(), Some(vec![]));
         assert_eq!(read(&new.join("repakxtra-state.json")), "settings");
-        assert!(!old.join("repakxtra-state.json").exists() && !old.join("previews").exists());
+        assert_eq!(read(&old.join("repakxtra-state.json")), "settings", "an update that goes back opens the older copy with them");
+        assert!(!old.join("previews").exists());
         assert_eq!(read(&new.join(r"previews\a.png")), "png");
         assert!(new.join(r"preview-kit\python\python.exe").exists());
         for keep in ["state.json", "mods.db-wal", "pending_custom_tags.json", "repak_vfx.log", "character_data_backup_1.json", "character_data_backup.json"] {
