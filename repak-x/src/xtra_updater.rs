@@ -235,7 +235,7 @@ function Show-Message([string]$msg, [string]$link) {
         $w.Add_MouseLeftButtonDown({ $w.DragMove() })
         $w.FindName('Shut').Add_Click({ $w.Close() })
         if ($link) {
-            $w.FindName('N').Text = "$msg You can also install it yourself with the setup file."
+            $w.FindName('N').Text = "$($msg.TrimEnd('.')). You can also install it yourself with the setup file."
             $w.FindName('Get').Visibility = 'Visible'
             $w.FindName('Get').Add_Click({ Start-Process $link; $w.Close() })
         }
