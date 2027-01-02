@@ -128,7 +128,10 @@ try {
         @(Get-Process | Where-Object {
             $p = try { $_.Path } catch { $null }
             if ($p) { $p = & $long $p }
-            $p -and $shipped -contains (Split-Path $p -Leaf) -and @($roots | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count
+            # only where the app ships them, the folder itself or data\, so a loose copy in Downloads never stops another program's python
+            $p -and $shipped -contains (Split-Path $p -Leaf) -and @($roots | Where-Object {
+                $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) -and ($p.Substring($_.Length) -notmatch '\\' -or $p.Substring($_.Length) -match '^data\\')
+            }).Count
         })
     }
     $deadline = (Get-Date).AddSeconds($(if ($env:RX_WAIT) { [int]$env:RX_WAIT } else { 30 }))
@@ -1591,6 +1594,23 @@ mod tests {
         let _ = busy.kill();
         assert_eq!(code, Some(0));
         assert!(stopped, "the preview was stopped");
+        let _ = fs::remove_dir_all(app.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn another_programs_python_under_the_copy_keeps_running() {
+        let (mut script, app, _, mut busy) = install_start_with("inst-other", &says_edition(), crate::xtra_edition::NAME, "exit /b 0", true, &[], |temp| {
+            let dir = temp.parent().unwrap().join("app").join(r"other-project\venv\Scripts");
+            fs::create_dir_all(&dir).unwrap();
+            fs::copy(r"C:\Windows\System32\PING.EXE", dir.join("python.exe")).unwrap();
+            crate::hidden_command(dir.join("python.exe")).args(["-n", "600", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap()
+        });
+        let code = script.wait().unwrap().code();
+        let running = busy.try_wait().unwrap().is_none();
+        let _ = busy.kill();
+        let _ = busy.wait();
+        assert_eq!(code, Some(0));
+        assert!(running, "a python outside the app's own folders was left alone");
         let _ = fs::remove_dir_all(app.parent().unwrap().parent().unwrap());
     }
 

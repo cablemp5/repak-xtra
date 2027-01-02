@@ -13,7 +13,8 @@ import ConfirmRow from '../custom/ConfirmRow' // repakxtra: Auto-detect asks bef
 import { FaDiscord, FaSteam } from "react-icons/fa"
 import { SiEpicgames } from "react-icons/si"
 import { LoadingBayIcon } from "../custom/icons/loadingBay" // repakxtra
-import { REPAKXTRA_VERSION } from '../custom/version' // repakxtra
+import { BUILD, REPAKXTRA_VERSION } from '../custom/version' // repakxtra
+import { EDITION } from '../custom/edition' // repakxtra
 import CableDiscord, { RepakXDiscord } from '../custom/CableDiscord' // repakxtra: both servers as quiet cards
 import CopySetupReport, { reportHint } from '../custom/CopySetupReport' // repakxtra: setup report for help channels
 import AppFiles from '../custom/AppFiles' // repakxtra: Check app files and Repair
@@ -365,7 +366,8 @@ export default function SettingsPanel({ page, settings, onSave, onClose, gamePat
                       </button>
                     </div>
                   </div>
-                  <div className="setting-group"><AutoUpdatePref check={autoCheckUpdates} setCheck={live('autoCheckUpdates', setAutoCheckUpdates)} /></div>
+                  {/* a release repakxtra installs every new version at start, so there is nothing to choose */}
+                  {(BUILD || EDITION !== 'standard') && <div className="setting-group"><AutoUpdatePref check={autoCheckUpdates} setCheck={live('autoCheckUpdates', setAutoCheckUpdates)} /></div>}
                 </div>
 
                 <ShortcutSetting />{/* repakxtra: desktop shortcut */}
