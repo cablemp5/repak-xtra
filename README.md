@@ -50,18 +50,22 @@ before you install, switch, or delete mods.
 - **[Previews](https://cablemp5.github.io/repak-xtra/how-to.html#previews):** preview every mod before you play, watch
   emotes as short clips with sound, and turn the hero around in [3D](https://cablemp5.github.io/repak-xtra/how-to.html#rotate-3d).
 - **[Mod Updater](https://cablemp5.github.io/repak-xtra/how-to.html#mod-updater):** rebuilds VFX, material, UI, emote,
-  and KO prompt mods on the new game files after a patch, and keeps their names and loadouts.
+  and KO prompt mods on the new game files after a patch, and keeps their names and loadouts. A new mod that needs it is
+  updated right after you install it. The website has [update times next to Repak X](https://cablemp5.github.io/repak-xtra/#compare).
 - **[Conflicts and crashes](https://cablemp5.github.io/repak-xtra/how-to.html#conflicts):** finds mods that change the
   same files, explains the likely cause of a crash, and narrows a crash down to one mod.
 - **[Sound Editor](https://cablemp5.github.io/repak-xtra/how-to.html#sound-editor):** replaces hit, kill, announcer, and
-  ult voice sounds with your own files and installs them as one mod.
+  ult voice sounds with your own files, trims them, sets their volume, and installs them as one mod.
 - **[KO Editor](https://cablemp5.github.io/repak-xtra/how-to.html#ko-editor):** recolors a hero's KO prompt and installs
   it as a mod.
 - **[Stretched resolution](https://cablemp5.github.io/repak-xtra/how-to.html#stretched-resolution) (experimental):**
   plays Rivals at 16:10 or 4:3, stretched to fill your screen, and puts your desktop back when you close the game.
+- **Game tweaks:** skip the startup logos, show ATTACK or DEFEND as your objective, and keep modded skins in their real
+  colors in MVP scenes. Each has a switch in **Settings > In-game**.
 - **[Mod setup](https://cablemp5.github.io/repak-xtra/how-to.html#mod-setup):** says whether your mods will load and
   which part to fix when they will not.
-- **Library:** filter by hero and type, search with typos or words in any order, and get deleted mods back for 7 days.
+- **Library:** filter by hero and type, find a hero's mods by typing the hero's name, search with typos or words in any
+  order, and get deleted mods back for 7 days.
   **Backups** in Mod setup bring back mods, loadouts, tags, and most settings that go missing.
 
 Press `F1` in the app for every keyboard shortcut.
