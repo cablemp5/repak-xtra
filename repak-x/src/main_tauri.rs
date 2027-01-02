@@ -6847,7 +6847,7 @@ async fn launch_game(app: tauri::AppHandle, state: State<'_, Arc<Mutex<AppState>
                 return Err(failed(format!("Could not launch the game ({e}) or restore launch_record ({restore}).")));
             }
             Err(failed(format!(
-                "Failed to launch game. Please ensure Steam is installed. Error: {}",
+                "Failed to launch game. Check that its launcher is installed. Error: {}",
                 e
             )))
         }

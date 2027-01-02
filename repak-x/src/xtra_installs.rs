@@ -111,6 +111,15 @@ fn epic_link(manifests: &Path, selected: &Path) -> Option<String> {
     })
 }
 
+/// Whether the game is in the install of this Paks folder: mods keep a folder there after the game moved or was uninstalled.
+#[cfg(windows)]
+fn has_game(paks: &Path) -> bool {
+    let Some(install) = paks.ancestors().nth(4) else { return false };
+    ["MarvelRivals_Launcher.exe", r"MarvelGame\Marvel\Binaries\Win64\Marvel-Win64-Shipping.exe"]
+        .iter()
+        .any(|exe| install.join(exe).is_file())
+}
+
 /// Why Epic would start another copy than the selected one. A folder in no record passes: Epic has moved its records before.
 #[cfg(windows)]
 fn epic_mismatch(epic: &[(PathBuf, &'static str)], all: &[(PathBuf, &'static str)], selected: &Path) -> Option<String> {
@@ -129,11 +138,19 @@ fn epic_mismatch(epic: &[(PathBuf, &'static str)], all: &[(PathBuf, &'static str
 /// The link that starts the selected copy, by the game's own catalog IDs when no manifest holds them.
 #[cfg(windows)]
 pub fn epic_start(selected: &Path) -> Result<String, String> {
+    use winreg::{enums::HKEY_CLASSES_ROOT, RegKey};
+    if !has_game(selected) {
+        return Err("Marvel Rivals is not in the install the mods folder belongs to. Check Mods folder in Settings.".into());
+    }
+    if RegKey::predef(HKEY_CLASSES_ROOT).open_subkey(r"com.epicgames.launcher\shell\open\command").is_err() {
+        return Err("The Epic Games Launcher was not found on this PC. Install it, or check Launcher in Settings.".into());
+    }
     if let Some(link) = epic_link(&epic_manifests(), selected) {
         return Ok(link);
     }
     let mut epic = Vec::new();
     epic_installs(&mut epic);
+    epic.retain(|(paks, _)| has_game(paks));
     match epic_mismatch(&epic, &crate::utils::find_marvel_rivals(), selected) {
         Some(why) => Err(why),
         None => Ok(epic_app("38e211ced4e448a5a653a8d1e13fef18", "27556e7cd968479daee8cc7bd77aebdd", "575efd0b5dd54429b035ffc8fe2d36d0")),
@@ -349,6 +366,9 @@ mod tests {
         fs::create_dir_all(local.join("com.epicgames.eglv2")).unwrap();
         fs::write(local.join(r"com.epicgames.eglv2\installations.jsonl"), log.join("\r\n")).unwrap();
         assert_eq!(found(), [(helper, "epic"), (moved, "epic")]);
+        // Epic writes an installed game as incomplete while it changes it
+        fs::write(local.join(r"com.epicgames.eglv2\installations.jsonl"), log[..5].join("\n") + "\n" + &log[2]).unwrap();
+        assert_eq!(found().len(), 3, "the last line of each: A complete, B incomplete");
         assert!(old.is_dir(), "left out for its last line, not for a missing folder");
     }
 
@@ -367,6 +387,23 @@ mod tests {
         assert_eq!(epic_mismatch(&[], &all[..1], &by_hand), None);
         // one folder both launchers use is listed once, as Steam's
         assert_eq!(epic_mismatch(&[(steam.0.clone(), "epic")], &all[..1], &steam.0), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_without_the_game_is_never_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let paks = install(&dir.path().join("Left behind"));
+        fs::create_dir_all(paks.join("~mods")).unwrap();
+        assert!(!has_game(&paks) && !has_game(Path::new(r"D:\My mods")));
+        assert!(epic_start(&paks).unwrap_err().contains("is not in the install"));
+        fs::write(dir.path().join("Left behind").join("MarvelRivals_Launcher.exe"), b"").unwrap();
+        assert!(has_game(&paks));
+        let other = install(&dir.path().join("No launcher file"));
+        let bin = dir.path().join("No launcher file").join(r"MarvelGame\Marvel\Binaries\Win64");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("Marvel-Win64-Shipping.exe"), b"").unwrap();
+        assert!(has_game(&other));
     }
 
     #[test]
