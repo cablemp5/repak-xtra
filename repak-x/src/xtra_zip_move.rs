@@ -1,5 +1,4 @@
-//! repakxtra: at each start a release copy installs itself when it runs from an unzipped folder, or updates to a newer
-//! release, and a zip copy the old updater just updated moves itself to the installed app. Anything unsure stays put.
+//! repakxtra: at start a release copy installs itself from an unzipped folder or updates, anything unsure stays put
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,8 +18,7 @@ pub enum Phase { Waiting, Downloading, Ready, Restarting, Failed, Complete }
 #[serde(rename_all = "camelCase")]
 pub struct Status { phase: Phase, restart_at: Option<u64>, kind: Kind, version: String }
 
-/// Move: the old updater's zip update moves to the installed app. Install: an unzipped copy installs itself at start.
-/// Update: an installed copy updates to a newer release at start.
+/// Move: after the old updater's zip update. Install: an unzipped copy at start. Update: an installed copy at start.
 #[derive(Clone, Copy, PartialEq, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind { #[default] Move, Install, Update }
@@ -71,8 +69,7 @@ fn publish(status: Option<Status>) {
 /// Only the standard edition's release copies install and update themselves.
 fn owns_updates() -> bool { crate::xtra_updater::installs_itself() && crate::xtra_edition::NAME == "standard" }
 
-/// What this start does on its own: an unzipped copy installs (the newest release, else its own version), an installed
-/// copy updates when a newer release is out.
+/// An unzipped copy installs the newest release or its own version, an installed one updates when a newer one is out.
 fn plan(installed: bool, own: &semver::Version, newest: Option<&semver::Version>) -> Option<(Kind, semver::Version)> {
     let newer = newest.filter(|v| *v > own).cloned();
     if !installed { return Some((Kind::Install, newer.unwrap_or_else(|| own.clone()))) }
@@ -190,8 +187,7 @@ fn after(r: &Record, me: &Path, version: &semver::Version, installed: bool, move
         };
     }
     if r.version != version.to_string() { return None }
-    // an unzipped copy that still opens after its install said done: the installed copy was rolled back (an installed
-    // one forwards this exe before capture runs), so say it once instead of installing again at once
+    // done yet still unzipped and not forwarded: the installed copy was rolled back, said once instead of a loop
     if r.result == "done" {
         return (!installed && !forwarded && same(&r.exe, me) && r.kind != Kind::Update).then_some(("failed", false, Some(Phase::Failed)));
     }
@@ -221,8 +217,7 @@ pub fn idle() -> Result<(), String> {
 /// The window hides instead of closing while the move runs, and the move goes on.
 pub fn keeps_running() -> bool { idle().is_err() }
 
-/// setup(): starts the move this start captured, else this start's own install or update. The Settings switch for
-/// update checks never stops it: every copy ends up installed and current.
+/// setup(): the captured move, else this start's install or update, which the Settings update switch never stops.
 pub fn start(app: tauri::AppHandle) {
     let _ = APP.set(app.clone());
     let script = *SCRIPT.lock().unwrap();
@@ -238,8 +233,7 @@ pub fn start(app: tauri::AppHandle) {
 
 static DECIDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// check_for_updates: None while this start installs or updates on its own, which owns the download folder then. A check
-/// that waited for it is the start's own and answers None too: its page was replaced, and a reloaded page checks again.
+/// check_for_updates: None while this start's own update owns the download folder, or replaced the page that asked.
 pub async fn owns_the_check() -> bool {
     if DECIDING.try_lock().is_err() {
         let _ = DECIDING.lock().await;
